@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "czV4e2gDm+M=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\proofreader_practicing\\csharp_dev\\proofreader_project\\proofreader_project.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\anthropic\\13.6.0\\anthropic.13.6.0.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512"
+  ],
+  "logs": []
+}
