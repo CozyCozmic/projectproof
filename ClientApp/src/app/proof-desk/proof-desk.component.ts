@@ -36,6 +36,9 @@ export class ProofDeskComponent {
   selectedFile: File | null = null;
   isLoading: boolean = false;
   proofResult: ProofFormat | null = null;
+  
+  // 1. Add this new variable to hold the raw text dump
+  rawJsonDump: string = '';
 
   onFileSelected(event: any) {
     const file = event.target.files[0];
@@ -44,9 +47,33 @@ export class ProofDeskComponent {
     }
   }
 
-  onSubmitProof() {
-    if (!this.selectedFile) return;
+  // 2. Make the function async and use your fetch logic
+  async onSubmitProof() {
     this.isLoading = true;
-    console.log('Ready to send file to /api/proof:', this.selectedFile.name);
+    this.rawJsonDump = ''; // Clear previous results
+
+    try {
+      // Note: You may need to change "/api/proof" to "http://localhost:5000/api/proof" 
+      // if your C# backend is running on a different port than Angular.
+      const response = await fetch("/api/proof", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        // Using searchQuery as the dummy question input for testing
+        body: JSON.stringify({ question: this.searchQuery }) 
+      });
+      
+      const data = await response.json();
+      
+      // Dump the raw JSON into our new variable with 2-space formatting
+      this.rawJsonDump = JSON.stringify(data, null, 2);
+      
+    } catch (error: any) {
+      this.rawJsonDump = "Error: " + error.message;
+    } finally {
+      // Stop the loading spinner whether it succeeds or fails
+      this.isLoading = false; 
+    }
   }
 }
