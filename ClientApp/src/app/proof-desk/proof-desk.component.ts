@@ -61,7 +61,9 @@ export class ProofDeskComponent {
           "Content-Type": "application/json"
         },
         // Using searchQuery as the dummy question input for testing
-        body: JSON.stringify({ question: this.searchQuery }) 
+        body: JSON.stringify({ 
+            question: this.searchQuery || "Job: 1234. Client: Test Client. Project: Menu Update. Proof: 1. Text to proof: Appetizers - Salmon Rilettes $15." 
+        })
       });
       
       const data = await response.json();

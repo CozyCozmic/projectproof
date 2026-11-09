@@ -87,10 +87,10 @@ var schema = new Dictionary<string, JsonElement>
             type = "array",
             items = new { type = "string" }
         },
-        verified = new { type = "string" },
+        @checked = new { type = "string" },
     }),
     ["required"] = JsonSerializer.SerializeToElement(
-        new[] { "job", "client", "project", "proof", "verified" }),
+        new[] { "job", "client", "project", "proof", "checked" }),
     ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
 };
 
@@ -219,15 +219,18 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
     }
     catch (AnthropicException ex)
     {
+        Console.WriteLine($"\n--> ANTHROPIC API ERROR: {ex.Message}");
         return Results.Problem(ex.Message, statusCode: 502);
     }
-    catch (JsonException)
+    catch (JsonException ex)
     {
+        Console.WriteLine($"\n--> JSON PARSING ERROR: {ex.Message}");
         return Results.Problem("invalid_json", statusCode: 502);
     }
-    catch (NullReferenceException)
+    catch (Exception ex)
     {
-        return Results.Problem("null reference exception", statusCode: 502);
+        Console.WriteLine($"\n--> GENERAL CRASH: {ex.Message}");
+        return Results.Problem(ex.Message, statusCode: 502);
     }
 });
 app.Run();
