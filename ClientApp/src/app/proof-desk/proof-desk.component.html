@@ -8,7 +8,11 @@
     <aside class="sidebar">
       <div class="upload-section">
         <h2>Drop a menu proof here</h2>
-        <input type="file" (change)="onFileSelected($event)" accept=".pdf, .jpg, .png" />
+        <input
+            type="file"
+            (change)="onFileSelected($event)"
+            accept=".pdf,application/pdf"
+        />
         <button (click)="onSubmitProof()" [disabled]="!selectedFile || isLoading">
           {{ isLoading ? 'Processing...' : 'Run Proof' }}
         </button>
@@ -21,67 +25,221 @@
       </div>
     </aside>
 
+    
     <main class="content-area">
-      
-      <!-- INSTRUCTIONS BLOCK -->
-      @if (!proofResult && !isLoading) {
-        <div class="instructions">
-          <h2>Menu proofing, the way a menu editor reads</h2>
-          <ol>
-            <li><strong>Drop the PageProof PDF</strong> on the left...</li>
-            <li><strong>Claude checks</strong> spelling of dishes, brands...</li>
-            <li><strong>It skips book rules</strong>...</li>
-            <li><strong>Your designer works the sheet</strong>...</li>
-          </ol>
-        </div>
-      }
 
-      <!-- RESULTS BLOCK -->
-      @if (proofResult) {
+    <!-- ==========================================
+        INSTRUCTIONS BLOCK
+    =========================================== -->
+    @if (!proofResult && !isLoading) {
+        <section class="instructions">
+        <h2>Menu proofing, the way a menu editor reads</h2>
+
+        <ol>
+            <li>
+            <strong>Drop the PageProof PDF</strong> on the left...
+            </li>
+            <li>
+            <strong>Claude checks</strong> spelling of dishes, brands...
+            </li>
+            <li>
+            <strong>It skips book rules</strong>...
+            </li>
+            <li>
+            <strong>Your designer works the sheet</strong>...
+            </li>
+        </ol>
+        </section>
+    }
+
+
+    <!-- ==========================================
+        PROOFING RESULTS
+    =========================================== -->
+    @if (proofResult) {
         <div class="results">
-          <h2>Results for Job #{{ proofResult.job }}</h2>
-          <p>Client: {{ proofResult.client }} | Project: {{ proofResult.project }}</p>
-          
-          <h3>Must Fix</h3>
-          <ul>
-            @for (item of proofResult.mustFix; track $index) {
-              <li>
-                <strong>{{ $index + 1 }}. {{ item.where }}</strong><br>
-                Problem: {{ item.problem }}<br>
-                Correction: {{ item.correction }}<br>
-                Why: {{ item.why }}
-                
-                @if (item.confirm) {
-                  <span>(Needs Confirmation)</span>
+
+        <!-- JOB INFORMATION -->
+        <header class="results-header">
+            <h2>Results for Job #{{ proofResult.job }}</h2>
+
+            <p>
+            <strong>Client:</strong> {{ proofResult.client }}
+            |
+            <strong>Project:</strong> {{ proofResult.project }}
+            |
+            <strong>Proof:</strong> {{ proofResult.proof }}
+            </p>
+        </header>
+
+
+        <!-- ======================================
+            1. MUST FIX
+        ======================================= -->
+        <section class="result-section">
+            <h3>1. Must Fix</h3>
+
+            @if (proofResult.mustFix.length > 0) {
+            <ul>
+                @for (item of proofResult.mustFix; track $index) {
+                <li class="finding">
+
+                    <strong>
+                    {{ $index + 1 }}. {{ item.where }}
+                    </strong>
+
+                    <p>
+                    <strong>Problem:</strong>
+                    {{ item.problem }}
+                    </p>
+
+                    <p>
+                    <strong>Correction:</strong>
+                    {{ item.correction }}
+                    </p>
+
+                    <p>
+                    <strong>Why:</strong>
+                    {{ item.why }}
+                    </p>
+
+                    @if (item.confirm) {
+                    <span class="confirmation-required">
+                        Needs Confirmation
+                    </span>
+                    }
+
+                </li>
                 }
-              </li>
+            </ul>
+            } @else {
+            <p>No must-fix corrections found.</p>
             }
-          </ul>
+        </section>
 
-          <h3>Consistency</h3>
-          <ul>
-            @for (item of proofResult.consistency; track $index) {
-              <li>
-                 {{ item.where }} - {{ item.correction }} ({{ item.why }})
-              </li>
+
+        <!-- ======================================
+            2. CONSISTENCY
+        ======================================= -->
+        <section class="result-section">
+            <h3>2. Consistency</h3>
+
+            @if (proofResult.consistency.length > 0) {
+            <ul>
+                @for (item of proofResult.consistency; track $index) {
+                <li class="finding">
+
+                    <strong>
+                    {{ $index + 1 }}. {{ item.where }}
+                    </strong>
+
+                    <p>
+                    <strong>Problem:</strong>
+                    {{ item.problem }}
+                    </p>
+
+                    <p>
+                    <strong>Correction:</strong>
+                    {{ item.correction }}
+                    </p>
+
+                    <p>
+                    <strong>Why:</strong>
+                    {{ item.why }}
+                    </p>
+
+                    @if (item.confirm) {
+                    <span class="confirmation-required">
+                        Needs Confirmation
+                    </span>
+                    }
+
+                </li>
+                }
+            </ul>
+            } @else {
+            <p>No consistency issues found.</p>
             }
-          </ul>
+        </section>
+
+
+        <!-- ======================================
+            3. CLIENT REVIEW
+        ======================================= -->
+        <section class="result-section">
+            <h3>3. Client Review</h3>
+
+            @if (proofResult.clientReview.length > 0) {
+            <ul>
+                @for (item of proofResult.clientReview; track $index) {
+                <li>{{ item }}</li>
+                }
+            </ul>
+            } @else {
+            <p>No client review notes.</p>
+            }
+        </section>
+
+
+        <!-- ======================================
+            4. COVER PAGE
+        ======================================= -->
+        <section class="result-section">
+            <h3>4. Cover Page</h3>
+
+            @if (proofResult.coverPage.length > 0) {
+            <ul>
+                @for (item of proofResult.coverPage; track $index) {
+                <li>{{ item }}</li>
+                }
+            </ul>
+            } @else {
+            <p>No cover page issues found.</p>
+            }
+        </section>
+
+
+        <!-- ======================================
+            5. VERIFIED TERMS
+        ======================================= -->
+        <section class="result-section">
+            <h3>5. Verified Terms</h3>
+
+            <p>{{ proofResult.checked }}</p>
+        </section>
+
         </div>
-      }
-            
-      <!-- Loading Spinner -->
-      @if (isLoading) {
+    }
+
+
+    <!-- ==========================================
+        LOADING SPINNER & STATUS
+    =========================================== -->
+    @if (isLoading) {
+        <div class="spinner-container"
+            style="text-align: center; margin-top: 1rem;">
+
         <div class="spinner"></div>
-      }
 
-      <!-- Raw Text Dump -->
-      @if (rawJsonDump) {
-        <div class="raw-dump">
-          <h3>Raw Output:</h3>
-          <pre>{{ rawJsonDump }}</pre>
+        <p style="color: #a5d6ff; font-style: italic; margin-top: 0.5rem;">
+            {{ statusMessage }}
+        </p>
+
         </div>
-      }
-      
+    }
+
+
+    <!-- ==========================================
+        RAW OUTPUT / ERROR DISPLAY
+    =========================================== -->
+    @if (rawJsonDump) {
+        <section class="raw-dump">
+        <h3>Raw Output:</h3>
+
+        <pre>{{ rawJsonDump }}</pre>
+        </section>
+    }
+
     </main>
   </div>
 </div>

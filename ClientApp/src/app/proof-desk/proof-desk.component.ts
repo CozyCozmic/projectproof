@@ -1,6 +1,7 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+
 
 interface ReviewItem {
   where: string;
@@ -19,7 +20,7 @@ interface ProofFormat {
   consistency: ReviewItem[];
   clientReview: string[];
   coverPage: string[];
-  verified: string;
+  checked: string;
 }
 
 @Component({
@@ -29,15 +30,14 @@ interface ProofFormat {
   templateUrl: './proof-desk.component.html',
   styleUrls: ['./proof-desk.component.css']
 })
-
-
 export class ProofDeskComponent {
+  constructor(private cdr: ChangeDetectorRef) {}
+
   searchQuery: string = '';
   selectedFile: File | null = null;
   isLoading: boolean = false;
+  statusMessage: string = '';
   proofResult: ProofFormat | null = null;
-  
-  // 1. Add this new variable to hold the raw text dump
   rawJsonDump: string = '';
 
   onFileSelected(event: any) {
@@ -47,33 +47,91 @@ export class ProofDeskComponent {
     }
   }
 
-  // 2. Make the function async and use your fetch logic
-  async onSubmitProof() {
-    this.isLoading = true;
-    this.rawJsonDump = ''; // Clear previous results
+  
+    
+    async onSubmitProof() 
+    {
+        this.isLoading = true;
+        this.proofResult = null;
+        this.rawJsonDump = '';
+        this.statusMessage = 'Reading PDF in browser...';
 
-    try {
-      // Note: You may need to change "/api/proof" to "http://localhost:5000/api/proof" 
-      // if your C# backend is running on a different port than Angular.
-      const response = await fetch("http://localhost:5102/api/proof", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        // Using searchQuery as the dummy question input for testing
-        body: JSON.stringify({ question: this.searchQuery }) 
-      });
-      
-      const data = await response.json();
-      
-      // Dump the raw JSON into our new variable with 2-space formatting
-      this.rawJsonDump = JSON.stringify(data, null, 2);
-      
-    } catch (error: any) {
-      this.rawJsonDump = "Error: " + error.message;
-    } finally {
-      // Stop the loading spinner whether it succeeds or fails
-      this.isLoading = false; 
+        console.log('[Proof Desk] 1. Started');
+
+        try {
+            let fileBase64 = '';
+            let fileName = '';
+
+            if (this.selectedFile) {
+            const reader = new FileReader();
+
+            fileBase64 = await new Promise<string>((resolve, reject) => {
+                reader.onload = () => {
+                console.log('[Proof Desk] 2. PDF reading complete');
+                this.statusMessage = 'Preparing upload...';
+
+                const result = reader.result as string;
+                resolve(result.split(',')[1]);
+                };
+
+                reader.onerror = () => reject(reader.error);
+
+                reader.readAsDataURL(this.selectedFile as Blob);
+            });
+
+            fileName = this.selectedFile.name;
+            }
+
+            console.log('[Proof Desk] 3. Sending request');
+            this.statusMessage = 'Sending PDF to backend...';
+
+            const response = await fetch('http://localhost:5102/api/proof', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                question: this.searchQuery || '',
+                fileBase64,
+                fileName
+            })
+            });
+
+            console.log('[Proof Desk] 4. Backend responded:', response.status);
+            this.statusMessage = 'Receiving Claude results...';
+
+            const data = await response.json();
+
+            console.log('[Proof Desk] 5. JSON successfully parsed:', data);
+
+            if (!response.ok) {
+            throw new Error(data.detail || data.title || 'Failed to process PDF');
+            }
+
+            if (!data.result) {
+            throw new Error('Claude returned no structured results.');
+            }
+
+            this.proofResult = data.result;
+
+            console.log('[Proof Desk] 6. Results assigned to Angular');
+
+        } catch (error: any) {
+            console.error('[Proof Desk] ERROR:', error);
+            this.rawJsonDump = 'Error: ' + error.message;
+
+        } finally 
+        {
+            console.log('[Proof Desk] 7. FINALLY REACHED, stopping spinner');
+
+            this.isLoading = false;
+            this.statusMessage = '';
+
+            this.cdr.detectChanges();
+
+            console.log('[Proof Desk] Loading state:', this.isLoading);
+        }
     }
-  }
+
+
 }
