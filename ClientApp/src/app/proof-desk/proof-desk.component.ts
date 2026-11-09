@@ -19,7 +19,7 @@ interface ProofFormat {
   consistency: ReviewItem[];
   clientReview: string[];
   coverPage: string[];
-  checked: string;
+  verified: string;
 }
 
 @Component({

@@ -166,7 +166,7 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
              "consistency":[{"where":"…","problem":"…","correction":"…","why":"…","confirm":false}],
              "clientReview":["…"],
              "coverPage":["…"],
-             "checked":"One short paragraph listing tricky names and accents you verified as correct."}
+             "verified":"One short paragraph listing tricky names and accents you verified as correct."}
 
             Rules: "problem" must quote the menu text exactly so the designer can search for it. Set "confirm":true when a client decision is needed (a price, a name, a missing value). Order the items in each list by page, first page to last (left page before right page on spreads), so the designer works through the proof front to back. Leave arrays empty when nothing applies. Be thorough but do not invent problems.
             """;
@@ -219,6 +219,7 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
     }
     catch (AnthropicException ex)
     {
+        Console.Log()
         return Results.Problem(ex.Message, statusCode: 502);
     }
     catch (JsonException)
@@ -268,7 +269,7 @@ public record ProofFormat
     public List<string> clientReview { get; init; } = [];
     public List<string> coverPage { get; init; } = [];
 
-    public string Checked { get; init; } = "";
+    public string verified { get; init; } = "";
 }
 
 public record ReviewItem
