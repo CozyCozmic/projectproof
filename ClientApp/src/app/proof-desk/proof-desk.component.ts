@@ -55,7 +55,7 @@ export class ProofDeskComponent {
     try {
       // Note: You may need to change "/api/proof" to "http://localhost:5000/api/proof" 
       // if your C# backend is running on a different port than Angular.
-      const response = await fetch("/api/proof", {
+      const response = await fetch("http://localhost:5102/api/proof", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"

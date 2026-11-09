@@ -4,3 +4,27 @@
   min-height: 100vh;
   padding: 2rem;
 }
+
+.spinner {
+  border: 4px solid #2d3142;
+  border-left-color: #ffffff;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  animation: spin 1s linear infinite;
+  margin: 2rem auto;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+pre {
+  background-color: #0f111a;
+  padding: 1rem;
+  border-radius: 4px;
+  overflow-x: auto;
+  border: 1px solid #2d3142;
+  color: #a5d6ff;
+}

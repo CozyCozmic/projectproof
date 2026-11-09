@@ -117,6 +117,7 @@ if (!string.IsNullOrWhiteSpace(API_Key))
 
 //add client
 builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key});
+builder.Services.AddCors(); //Cross Origin Resource Sharing
 
 //build app
 var app = builder.Build();
@@ -124,6 +125,8 @@ var app = builder.Build();
 //localhost html page
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
 //post endpoint (make request)
 app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogger<Program> log) => 

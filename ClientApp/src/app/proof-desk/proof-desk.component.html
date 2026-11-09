@@ -22,38 +22,66 @@
     </aside>
 
     <main class="content-area">
-      <div class="instructions" *ngIf="!proofResult && !isLoading">
-        <h2>Menu proofing, the way a menu editor reads</h2>
-        <ol>
-          <li><strong>Drop the PageProof PDF</strong> on the left...</li>
-          <li><strong>Claude checks</strong> spelling of dishes, brands...</li>
-          <li><strong>It skips book rules</strong>...</li>
-          <li><strong>Your designer works the sheet</strong>...</li>
-        </ol>
-      </div>
+      
+      <!-- INSTRUCTIONS BLOCK -->
+      @if (!proofResult && !isLoading) {
+        <div class="instructions">
+          <h2>Menu proofing, the way a menu editor reads</h2>
+          <ol>
+            <li><strong>Drop the PageProof PDF</strong> on the left...</li>
+            <li><strong>Claude checks</strong> spelling of dishes, brands...</li>
+            <li><strong>It skips book rules</strong>...</li>
+            <li><strong>Your designer works the sheet</strong>...</li>
+          </ol>
+        </div>
+      }
 
-      <div class="results" *ngIf="proofResult">
-        <h2>Results for Job #{{ proofResult.job }}</h2>
-        <p>Client: {{ proofResult.client }} | Project: {{ proofResult.project }}</p>
-        
-        <h3>Must Fix</h3>
-        <ul>
-          <li *ngFor="let item of proofResult.mustFix; let i = index">
-            <strong>{{ i + 1 }}. {{ item.where }}</strong><br>
-            Problem: {{ item.problem }}<br>
-            Correction: {{ item.correction }}<br>
-            Why: {{ item.why }}
-            <span *ngIf="item.confirm">(Needs Confirmation)</span>
-          </li>
-        </ul>
+      <!-- RESULTS BLOCK -->
+      @if (proofResult) {
+        <div class="results">
+          <h2>Results for Job #{{ proofResult.job }}</h2>
+          <p>Client: {{ proofResult.client }} | Project: {{ proofResult.project }}</p>
+          
+          <h3>Must Fix</h3>
+          <ul>
+            @for (item of proofResult.mustFix; track $index) {
+              <li>
+                <strong>{{ $index + 1 }}. {{ item.where }}</strong><br>
+                Problem: {{ item.problem }}<br>
+                Correction: {{ item.correction }}<br>
+                Why: {{ item.why }}
+                
+                @if (item.confirm) {
+                  <span>(Needs Confirmation)</span>
+                }
+              </li>
+            }
+          </ul>
 
-        <h3>Consistency</h3>
-        <ul>
-          <li *ngFor="let item of proofResult.consistency">
-             {{ item.where }} - {{ item.correction }} ({{ item.why }})
-          </li>
-        </ul>
-      </div>
+          <h3>Consistency</h3>
+          <ul>
+            @for (item of proofResult.consistency; track $index) {
+              <li>
+                 {{ item.where }} - {{ item.correction }} ({{ item.why }})
+              </li>
+            }
+          </ul>
+        </div>
+      }
+            
+      <!-- Loading Spinner -->
+      @if (isLoading) {
+        <div class="spinner"></div>
+      }
+
+      <!-- Raw Text Dump -->
+      @if (rawJsonDump) {
+        <div class="raw-dump">
+          <h3>Raw Output:</h3>
+          <pre>{{ rawJsonDump }}</pre>
+        </div>
+      }
+      
     </main>
   </div>
 </div>
