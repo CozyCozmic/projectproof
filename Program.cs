@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
-using Anthropic.Models.Beta.Environments.Work;
 using Anthropic.Models.Messages;
 using Anthropic.Services;
 
@@ -151,7 +150,39 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
 
             Items covered by a "NOT PRINTING" mask: still proofread any visible parts, and put notes about them in clientReview.
 
-            Each page below has extracted text (reliable for exact spelling and spacing; " | " marks a wide horizontal gap) and a matching image (use it for layout). Refer to locations as "p4 left – Lunch – Fairmont Fit" style: page label, then section heading.
+            PDF INPUT INSTRUCTIONS:
+
+The user message contains the original PDF document.
+
+You must inspect the entire PDF, including every page.
+
+Use both the document's readable text and its visual appearance.
+
+TEXT REVIEW:
+- Carefully inspect spelling, punctuation, spacing, accents, prices and wording.
+- Quote the EXACT text as it appears in the PDF.
+- Preserve capitalization and punctuation when quoting errors.
+- Never invent text that cannot be confidently read.
+
+VISUAL REVIEW:
+- Inspect the actual page layouts.
+- Identify overlapping text, clipped content, incorrect line breaks,
+  misplaced prices, masks, watermarks and layout inconsistencies.
+- Pay attention to columns, spacing and alignment.
+- Review both left and right pages of spreads.
+
+PAGE REFERENCES:
+- Reference the physical PDF page number.
+- Use the section heading and item name to identify the location.
+- The first page may be a non-printing Proofing Guide cover.
+- Follow the existing coverPage instructions for identifying job,
+  client, project and proof information.
+
+IMPORTANT:
+Do not assume separately extracted text or individual page images
+are being supplied. The original PDF is the document you must inspect.
+
+Review every page before producing your final JSON response.
 
             Every item has three parts that a designer reads side by side:
             - "problem": the EXACT text as printed on the proof, copied character for character (keep the error in it), short enough to search for: just the word or phrase plus a few words of context, not the whole description. For a layout issue with no single text, name the element briefly (e.g. "Adobe Stock watermark on cocktail photo").
@@ -169,22 +200,70 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
              "checked":"One short paragraph listing tricky names and accents you verified as correct."}
 
             Rules: "problem" must quote the menu text exactly so the designer can search for it. Set "confirm":true when a client decision is needed (a price, a name, a missing value). Order the items in each list by page, first page to last (left page before right page on spreads), so the designer works through the proof front to back. Leave arrays empty when nothing applies. Be thorough but do not invent problems.
-            """;
-    MessageCreateParams parameters = new()
+""";
+   // Build the user message payload cleanly for the Anthropic SDK
+   // Build parameters natively using verified SDK types
+    MessageCreateParams parameters;
+
+    if (!string.IsNullOrWhiteSpace(req.fileBase64))
     {
-        MaxTokens = 20000,
+        string promptText = !string.IsNullOrWhiteSpace(req.question)
+            ? req.question
+            : "Please proofread the attached menu PDF.";
 
-        System = rules,
-        Messages = [new UserMessageParam {
-            Content = req.question,
-        }],
-        Model = Model.ClaudeHaiku5_5,
-        OutputConfig = new OutputConfig
+        parameters = new()
         {
-            Format = new JsonOutputFormat { Schema = schema }
-        }
-    };
+            MaxTokens = 20000,
+            System = rules,
 
+            Messages =
+            [
+                new UserMessageParam
+                {
+                    Content = new List<ContentBlockParam>
+                    {
+                        new DocumentBlockParam
+                        {
+                            Source = new Base64PdfSource
+                            {
+                                Data = req.fileBase64
+                            }
+                        },
+
+                        new TextBlockParam
+                        {
+                            Text = promptText
+                        }
+                    }
+                }
+            ],
+
+            Model = Model.ClaudeHaiku5_5,
+
+            OutputConfig = new OutputConfig
+            {
+                Format = new JsonOutputFormat { Schema = schema }
+            }
+        };
+    }
+    else
+    {
+        // Fallback to text prompt if no file was attached
+        string promptText = !string.IsNullOrWhiteSpace(req.question) ? req.question : "Please proof this document.";
+        parameters = new()
+        {
+            MaxTokens = 20000,
+            System = rules,
+            Messages = [new UserMessageParam {
+                Content = promptText
+            }],
+            Model = Model.ClaudeHaiku5_5,
+            OutputConfig = new OutputConfig
+            {
+                Format = new JsonOutputFormat { Schema = schema }
+            }
+        };
+    }
     //send out message
     try 
     {
@@ -235,7 +314,7 @@ app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogg
 });
 app.Run();
 
-public record ProofRequest(string question);
+public record ProofRequest(string question, string fileBase64, string fileName);
 
 //testing
 /*
