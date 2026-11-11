@@ -51,6 +51,11 @@ export class ProofDeskComponent {
     
     async onSubmitProof() 
     {
+        if (!this.selectedFile) {
+          this.rawJsonDump = "Please select a PDF first.";
+          return;
+        }
+
         this.isLoading = true;
         this.proofResult = null;
         this.rawJsonDump = '';
@@ -58,45 +63,50 @@ export class ProofDeskComponent {
 
         console.log('[Proof Desk] 1. Started');
 
-        try {
+      try {
+        const formData = new FormData();
+        formData.append("file", this.selectedFile);
             let fileBase64 = '';
             let fileName = '';
 
-            if (this.selectedFile) {
-            const reader = new FileReader();
+        if (this.selectedFile) {
+          const reader = new FileReader();
 
-            fileBase64 = await new Promise<string>((resolve, reject) => {
-                reader.onload = () => {
-                console.log('[Proof Desk] 2. PDF reading complete');
-                this.statusMessage = 'Preparing upload...';
+          console.log('[Proof Desk] 2. PDF reading complete');
+          /*
+        fileBase64 = await new Promise<string>((resolve, reject) => {
+            reader.onload = () => {
+            console.log('[Proof Desk] 2. PDF reading complete');
+            this.statusMessage = 'Preparing upload...';
 
-                const result = reader.result as string;
-                resolve(result.split(',')[1]);
-                };
+            const result = reader.result as string;
+            resolve(result.split(',')[1]);
+            };
 
-                reader.onerror = () => reject(reader.error);
+            reader.onerror = () => reject(reader.error);
 
-                reader.readAsDataURL(this.selectedFile as Blob);
-            });
+            reader.readAsDataURL(this.selectedFile as Blob);
+        });
 
-            fileName = this.selectedFile.name;
-            }
-
+        fileName = this.selectedFile.name;
+        }
+        */
+        }
             console.log('[Proof Desk] 3. Sending request');
             this.statusMessage = 'Sending PDF to backend...';
 
-            const response = await fetch('http://localhost:5102/api/proof', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                question: this.searchQuery || '',
-                fileBase64,
-                fileName
-            })
-            });
-
+              const response = await fetch('http://localhost:5102/api/proof', {
+                method: 'POST',
+                //headers: {'Content-Type': 'application/json'},
+                body: formData
+                /*JSON.stringify({
+                    question: this.searchQuery || '',
+                    fileBase64,
+                    fileName
+                })
+                */
+              });
+     
             console.log('[Proof Desk] 4. Backend responded:', response.status);
             this.statusMessage = 'Receiving Claude results...';
 
@@ -112,8 +122,8 @@ export class ProofDeskComponent {
             throw new Error('Claude returned no structured results.');
             }
 
-            this.proofResult = data.result;
-
+            //this.proofResult = data.result;
+        this.rawJsonDump = JSON.stringify(data, null, 2);
             console.log('[Proof Desk] 6. Results assigned to Angular');
 
         } catch (error: any) {

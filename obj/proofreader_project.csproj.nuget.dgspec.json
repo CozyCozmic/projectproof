@@ -55,6 +55,10 @@
             "Anthropic": {
               "target": "Package",
               "version": "[13.6.0, )"
+            },
+            "PdfPig": {
+              "target": "Package",
+              "version": "[0.1.16, )"
             }
           },
           "imports": [

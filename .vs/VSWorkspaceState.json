@@ -1,7 +1,14 @@
 {
   "ExpandedNodes": [
-    ""
+    "",
+    "\\ClientApp",
+    "\\ClientApp\\.angular",
+    "\\ClientApp\\public",
+    "\\ClientApp\\src",
+    "\\ClientApp\\src\\app",
+    "\\ClientApp\\src\\app\\proof-desk",
+    "\\wwwroot"
   ],
-  "SelectedNode": "\\proofreader_project.csproj",
+  "SelectedNode": "\\Program.cs",
   "PreviewInSolutionExplorer": false
 }

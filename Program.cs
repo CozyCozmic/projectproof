@@ -4,6 +4,7 @@ using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using Anthropic.Services;
+using UglyToad.PdfPig;
 
 //config (api key, schema, json options)
 var builder = WebApplication.CreateBuilder(args);
@@ -117,19 +118,30 @@ if (!string.IsNullOrWhiteSpace(API_Key))
 //add client
 builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key});
 builder.Services.AddCors(); //Cross Origin Resource Sharing
-
+//antiforgery for IFormFile
+builder.Services.AddAntiforgery();
 //build app
 var app = builder.Build();
 
 //localhost html page
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseAntiforgery();
 
 app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
 //post endpoint (make request)
-app.MapPost("/api/proof", async (ProofRequest req, AnthropicClient client, ILogger<Program> log) => 
+app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log) => 
 {
+    if (file is null || file.Length == 0)
+    {
+        return Results.BadRequest("No PDF uploaded.");
+    }
+    using var stream = file.OpenReadStream();
+    using var document = PdfDocument.Open(stream);
+
+    var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
+
     //define rules and limits
     const string rules = """
                 You are a senior menu proofreader at Cleveland Menu, a menu printing and design company. Proofread this menu proof the way a menu editor would, not a book editor, and produce a corrections list a designer can work through line by line.
@@ -204,66 +216,21 @@ Review every page before producing your final JSON response.
    // Build the user message payload cleanly for the Anthropic SDK
    // Build parameters natively using verified SDK types
     MessageCreateParams parameters;
-
-    if (!string.IsNullOrWhiteSpace(req.fileBase64))
+    // Fallback to text prompt if no file was attached
+    string promptText = !string.IsNullOrWhiteSpace(extractedText) ? extractedText : "Please proof this document.";
+    parameters = new()
     {
-        string promptText = !string.IsNullOrWhiteSpace(req.question)
-            ? req.question
-            : "Please proofread the attached menu PDF.";
-
-        parameters = new()
+        MaxTokens = 20000,
+        System = rules,
+        Messages = [new UserMessageParam {
+            Content = promptText
+        }],
+        Model = Model.ClaudeHaiku5_5,
+        OutputConfig = new OutputConfig
         {
-            MaxTokens = 20000,
-            System = rules,
-
-            Messages =
-            [
-                new UserMessageParam
-                {
-                    Content = new List<ContentBlockParam>
-                    {
-                        new DocumentBlockParam
-                        {
-                            Source = new Base64PdfSource
-                            {
-                                Data = req.fileBase64
-                            }
-                        },
-
-                        new TextBlockParam
-                        {
-                            Text = promptText
-                        }
-                    }
-                }
-            ],
-
-            Model = Model.ClaudeHaiku5_5,
-
-            OutputConfig = new OutputConfig
-            {
-                Format = new JsonOutputFormat { Schema = schema }
-            }
-        };
-    }
-    else
-    {
-        // Fallback to text prompt if no file was attached
-        string promptText = !string.IsNullOrWhiteSpace(req.question) ? req.question : "Please proof this document.";
-        parameters = new()
-        {
-            MaxTokens = 20000,
-            System = rules,
-            Messages = [new UserMessageParam {
-                Content = promptText
-            }],
-            Model = Model.ClaudeHaiku5_5,
-            OutputConfig = new OutputConfig
-            {
-                Format = new JsonOutputFormat { Schema = schema }
-            }
-        };
-    }
+            Format = new JsonOutputFormat { Schema = schema }
+        }
+    };
     //send out message
     try 
     {
@@ -311,7 +278,7 @@ Review every page before producing your final JSON response.
         Console.WriteLine($"\n--> GENERAL CRASH: {ex.Message}");
         return Results.Problem(ex.Message, statusCode: 502);
     }
-});
+}).DisableAntiforgery();
 app.Run();
 
 public record ProofRequest(string question, string fileBase64, string fileName);

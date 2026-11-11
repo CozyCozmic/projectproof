@@ -114,3 +114,10 @@ C:\Users\Danny.Higley\Desktop\Projects\projectproof\obj\Debug\net10.0\refint\pro
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\obj\Debug\net10.0\proofreader_project.pdb
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\obj\Debug\net10.0\proofreader_project.genruntimeconfig.cache
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\obj\Debug\net10.0\ref\proofreader_project.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Core.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.DocumentLayoutAnalysis.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Fonts.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Package.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokenization.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokens.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.dll
