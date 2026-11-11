@@ -1,14 +1,17 @@
 {
   "ExpandedNodes": [
     "",
+    "\\BackendServices",
+    "\\bin",
     "\\ClientApp",
-    "\\ClientApp\\.angular",
-    "\\ClientApp\\public",
+    "\\ClientApp\\.angular\\cache\\22.2.6",
+    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp",
+    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp\\vite",
+    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp\\vite\\deps",
     "\\ClientApp\\src",
     "\\ClientApp\\src\\app",
-    "\\ClientApp\\src\\app\\proof-desk",
-    "\\wwwroot"
+    "\\ClientApp\\src\\app\\proof-desk"
   ],
-  "SelectedNode": "\\Program.cs",
+  "SelectedNode": "\\BackendServices\\PDFPageRender.cs",
   "PreviewInSolutionExplorer": false
 }

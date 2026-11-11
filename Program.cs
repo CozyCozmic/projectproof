@@ -90,7 +90,7 @@ var schema = new Dictionary<string, JsonElement>
         @checked = new { type = "string" },
     }),
     ["required"] = JsonSerializer.SerializeToElement(
-        new[] { "job", "client", "project", "proof", "checked" }),
+        new[] { "job", "client", "project", "proof", "checked", "mustFix", "clientReview", "coverPage", "consistency" }),
     ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
 };
 
@@ -225,7 +225,7 @@ Review every page before producing your final JSON response.
         Messages = [new UserMessageParam {
             Content = promptText
         }],
-        Model = Model.ClaudeHaiku5_5,
+        Model = Model.ClaudeSonnet5_5,
         OutputConfig = new OutputConfig
         {
             Format = new JsonOutputFormat { Schema = schema }
@@ -281,6 +281,7 @@ Review every page before producing your final JSON response.
 }).DisableAntiforgery();
 app.Run();
 
+//unused right now
 public record ProofRequest(string question, string fileBase64, string fileName);
 
 //testing

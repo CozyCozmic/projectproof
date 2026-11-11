@@ -1,12 +1,20 @@
 {
   "version": 2,
-  "dgSpecHash": "73Uhglct+f4=",
+  "dgSpecHash": "bWLMfwvKlZ4=",
   "success": true,
-  "projectFilePath": "C:\\Users\\alexander.hrytsyuk\\Documents\\GitHub\\projectproof\\proofreader_project.csproj",
+  "projectFilePath": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
   "expectedPackageFiles": [
-    "C:\\Users\\alexander.hrytsyuk\\.nuget\\packages\\anthropic\\13.6.0\\anthropic.13.6.0.nupkg.sha512",
-    "C:\\Users\\alexander.hrytsyuk\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512",
-    "C:\\Users\\alexander.hrytsyuk\\.nuget\\packages\\pdfpig\\0.1.16\\pdfpig.0.1.16.nupkg.sha512"
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\anthropic\\13.6.0\\anthropic.13.6.0.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\bblanchon.pdfium.linux\\152.0.7961\\bblanchon.pdfium.linux.152.0.7961.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\bblanchon.pdfium.macos\\152.0.7961\\bblanchon.pdfium.macos.152.0.7961.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\bblanchon.pdfium.win32\\152.0.7961\\bblanchon.pdfium.win32.152.0.7961.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\pdfpig\\0.1.16\\pdfpig.0.1.16.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\pdftoimage\\5.4.0\\pdftoimage.5.4.0.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\skiasharp\\4.150.1\\skiasharp.4.150.1.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\skiasharp.nativeassets.linux.nodependencies\\4.150.1\\skiasharp.nativeassets.linux.nodependencies.4.150.1.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\skiasharp.nativeassets.macos\\4.150.1\\skiasharp.nativeassets.macos.4.150.1.nupkg.sha512",
+    "C:\\Users\\Danny.Higley\\.nuget\\packages\\skiasharp.nativeassets.win32\\4.150.1\\skiasharp.nativeassets.win32.4.150.1.nupkg.sha512"
   ],
   "logs": []
 }
