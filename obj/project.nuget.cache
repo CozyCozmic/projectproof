@@ -1,11 +1,11 @@
 {
   "version": 2,
-  "dgSpecHash": "xMPg2D+cusg=",
+  "dgSpecHash": "eqmI71pmxyA=",
   "success": true,
-  "projectFilePath": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
+  "projectFilePath": "C:\\Users\\alexander.hrytsyuk\\Documents\\GitHub\\projectproof\\proofreader_project.csproj",
   "expectedPackageFiles": [
-    "C:\\Users\\Danny.Higley\\.nuget\\packages\\anthropic\\13.6.0\\anthropic.13.6.0.nupkg.sha512",
-    "C:\\Users\\Danny.Higley\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512"
+    "C:\\Users\\alexander.hrytsyuk\\.nuget\\packages\\anthropic\\13.6.0\\anthropic.13.6.0.nupkg.sha512",
+    "C:\\Users\\alexander.hrytsyuk\\.nuget\\packages\\microsoft.extensions.ai.abstractions\\10.5.1\\microsoft.extensions.ai.abstractions.10.5.1.nupkg.sha512"
   ],
   "logs": []
 }
