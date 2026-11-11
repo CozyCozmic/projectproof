@@ -1,245 +1,320 @@
 <div class="proof-desk-container">
-  <header>
-    <h1>Proof Desk.</h1>
-    <p>Drop a menu proof. Claude reads every page and writes a numbered corrections sheet...</p>
+  <!-- Top App Navigation / Banner -->
+  <header class="app-header">
+    <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
+    <p class="app-subtitle">
+      Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
+    </p>
   </header>
 
   <div class="main-content-layout">
+    <!-- LEFT SIDEBAR -->
     <aside class="sidebar">
-      <div class="upload-section">
-        <h2>Drop a menu proof here</h2>
+      
+      <!-- Interactive File Drop Zone -->
+      <div class="upload-card">
         <input
-            type="file"
-            (change)="onFileSelected($event)"
-            accept=".pdf,application/pdf"
+          type="file"
+          (change)="onFileSelected($event)"
+          accept=".pdf,application/pdf,image/png,image/jpeg"
         />
-        <button (click)="onSubmitProof()" [disabled]="!selectedFile || isLoading">
-          {{ isLoading ? 'Processing...' : 'Run Proof' }}
-        </button>
+
+        <div class="drop-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <path d="M9 15l2 2 4-4"></path>
+          </svg>
+        </div>
+
+        @if (selectedFile(); as file) {
+          <h2 class="selected-filename">{{ file.name }}</h2>
+          <p class="selected-meta">{{ (file.size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
+        } @else {
+          <h2>Drop a menu proof here</h2>
+          <p>PDF from InDesign, or JPG/PNG page images &middot; or click to choose</p>
+        }
       </div>
 
-      <div class="history-section">
+      <!-- Execution Action Button -->
+      <button
+        class="run-proof-btn"
+        (click)="onSubmitProof()"
+        [disabled]="!selectedFile() || isLoading()"
+      >
+        {{ isLoading() ? 'Processing...' : 'Run Proof' }}
+      </button>
+
+      <!-- Historical Proof Search Filter -->
+      <div class="history-card">
         <h3>Team proofs</h3>
-        <label for="search">Search the history</label>
-        <input type="text" id="search" placeholder="Job #, client or project" [(ngModel)]="searchQuery" />
+        <label for="search" class="search-field-label">Search the history</label>
+        <div class="search-wrapper">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            id="search"
+            placeholder="Job #, client or project"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+          />
+        </div>
+        <div class="history-card-footer">
+          Open this page in Claude to use it.
+        </div>
       </div>
     </aside>
 
-    
+    <!-- RIGHT CONTENT AREA -->
     <main class="content-area">
 
-    <!-- ==========================================
-        INSTRUCTIONS BLOCK
-    =========================================== -->
-    @if (!proofResult && !isLoading) {
+      <!-- DEFAULT STATE: How it works -->
+      @if (!proofResult() && !isLoading()) {
         <section class="instructions">
-        <h2>Menu proofing, the way a menu editor reads</h2>
+          <p class="section-badge">How it works</p>
+          <h2>Menu proofing, the way a menu editor reads</h2>
+          <div class="divider"></div>
 
-        <ol>
+          <ol class="instructions-list">
             <li>
-            <strong>Drop the PageProof PDF</strong> on the left...
+              <strong>Drop the PageProof PDF</strong> on the left. Spreads are split into left and right pages automatically.
             </li>
             <li>
-            <strong>Claude checks</strong> spelling of dishes, brands...
+              <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
             </li>
             <li>
-            <strong>It skips book rules</strong>...
+              <strong>It skips book rules:</strong> lowercase descriptions, fragments, no $ signs and missing periods are fine on a menu.
             </li>
             <li>
-            <strong>Your designer works the sheet</strong>...
+              <strong>Your designer works the sheet:</strong> each fix is numbered, quotes the exact text to search for, and has a checkbox the whole team sees.
             </li>
-        </ol>
+          </ol>
+
+          <p class="instructions-footer">
+            Each proof run uses the Claude plan of whoever drops the file. Claude will ask permission the first time. Always do a final human read before approving.
+          </p>
         </section>
-    }
+      }
 
+      <!-- LOADING SPINNER -->
+      @if (isLoading()) {
+        <div class="spinner-container">
+          <div class="spinner"></div>
+          <p class="status-text">{{ statusMessage() }}</p>
+        </div>
+      }
 
-    <!-- ==========================================
-        PROOFING RESULTS
-    =========================================== -->
-    @if (proofResult) {
+      <!-- PROOF RESULTS VIEW -->
+      @if (proofResult(); as result) {
         <div class="results">
 
-        <!-- JOB INFORMATION -->
-        <header class="results-header">
-            <h2>Results for Job #{{ proofResult.job }}</h2>
+          <!-- Job Metadata Header -->
+          <header class="results-header">
+            <div class="header-job-info">
+              <span class="job-tag">Job #{{ result.job || 'N/A' }}</span>
+              <h2>{{ result.project || 'Untitled Project' }}</h2>
+            </div>
+            <div class="results-meta">
+              <span><strong>Client:</strong> {{ result.client }}</span>
+              <span class="meta-separator">&bull;</span>
+              <span><strong>Proof:</strong> {{ result.proof }}</span>
+            </div>
+          </header>
 
-            <p>
-            <strong>Client:</strong> {{ proofResult.client }}
-            |
-            <strong>Project:</strong> {{ proofResult.project }}
-            |
-            <strong>Proof:</strong> {{ proofResult.proof }}
-            </p>
-        </header>
+          <!-- ======================================
+               1. MUST FIX ACCORDION
+          ======================================= -->
+          <details open class="result-accordion">
+            <summary class="accordion-summary">
+              <span class="summary-title">1. Must Fix</span>
+              <span class="count-pill danger">{{ result.mustFix.length }} issues</span>
+            </summary>
 
+            <div class="accordion-body">
+              @if (result.mustFix.length > 0) {
+                <div class="issues-list">
+                  @for (item of result.mustFix; track $index) {
+                    <article class="issue-card">
+                      <div class="issue-top-bar">
+                        <div class="issue-index">#{{ $index + 1 }}</div>
+                        <div class="issue-location">{{ item.where }}</div>
+                        @if (item.confirm) {
+                          <span class="confirmation-badge">Needs Confirmation</span>
+                        }
+                      </div>
 
-        <!-- ======================================
-            1. MUST FIX
-        ======================================= -->
-        <section class="result-section">
-            <h3>1. Must Fix</h3>
+                      <div class="issue-body">
+                        <div class="diff-block original">
+                          <span class="diff-label">Current text</span>
+                          <div class="diff-text">{{ item.problem }}</div>
+                        </div>
+                        <div class="diff-block replacement">
+                          <span class="diff-label">Recommended fix</span>
+                          <div class="diff-text highlight">{{ item.correction }}</div>
+                        </div>
+                      </div>
 
-            @if (proofResult.mustFix.length > 0) {
-            <ul>
-                @for (item of proofResult.mustFix; track $index) {
-                <li class="finding">
+                      @if (item.why) {
+                        <div class="issue-reason">
+                          <span class="reason-label">Editorial note:</span> {{ item.why }}
+                        </div>
+                      }
+                    </article>
+                  }
+                </div>
+              } @else {
+                <p class="empty-state-text">No must-fix corrections found.</p>
+              }
+            </div>
+          </details>
 
-                    <strong>
-                    {{ $index + 1 }}. {{ item.where }}
-                    </strong>
+          <!-- ======================================
+               2. CONSISTENCY ACCORDION
+          ======================================= -->
+          <details open class="result-accordion">
+            <summary class="accordion-summary">
+              <span class="summary-title">2. Consistency</span>
+              <span class="count-pill warning">{{ result.consistency.length }} issues</span>
+            </summary>
 
-                    <p>
-                    <strong>Problem:</strong>
-                    {{ item.problem }}
-                    </p>
+            <div class="accordion-body">
+              @if (result.consistency.length > 0) {
+                <div class="issues-list">
+                  @for (item of result.consistency; track $index) {
+                    <article class="issue-card">
+                      <div class="issue-top-bar">
+                        <div class="issue-index">#{{ $index + 1 }}</div>
+                        <div class="issue-location">{{ item.where }}</div>
+                        @if (item.confirm) {
+                          <span class="confirmation-badge">Needs Confirmation</span>
+                        }
+                      </div>
 
-                    <p>
-                    <strong>Correction:</strong>
-                    {{ item.correction }}
-                    </p>
+                      <div class="issue-body">
+                        <div class="diff-block original">
+                          <span class="diff-label">Current text</span>
+                          <div class="diff-text">{{ item.problem }}</div>
+                        </div>
+                        <div class="diff-block replacement">
+                          <span class="diff-label">Consistent standard</span>
+                          <div class="diff-text highlight">{{ item.correction }}</div>
+                        </div>
+                      </div>
 
-                    <p>
-                    <strong>Why:</strong>
-                    {{ item.why }}
-                    </p>
+                      @if (item.why) {
+                        <div class="issue-reason">
+                          <span class="reason-label">Reason:</span> {{ item.why }}
+                        </div>
+                      }
+                    </article>
+                  }
+                </div>
+              } @else {
+                <p class="empty-state-text">No consistency issues found.</p>
+              }
+            </div>
+          </details>
 
-                    @if (item.confirm) {
-                    <span class="confirmation-required">
-                        Needs Confirmation
-                    </span>
-                    }
+          <!-- ======================================
+               3. CLIENT REVIEW ACCORDION
+          ======================================= -->
+          <details open class="result-accordion">
+            <summary class="accordion-summary">
+              <span class="summary-title">3. Client Review</span>
+              <span class="count-pill neutral">{{ result.clientReview.length }} notes</span>
+            </summary>
 
-                </li>
-                }
-            </ul>
-            } @else {
-            <p>No must-fix corrections found.</p>
-            }
-        </section>
+            <div class="accordion-body">
+              @if (result.clientReview.length > 0) {
+                <ul class="bullet-list-card">
+                  @for (item of result.clientReview; track $index) {
+                    <li>{{ item }}</li>
+                  }
+                </ul>
+              } @else {
+                <p class="empty-state-text">No client review notes.</p>
+              }
+            </div>
+          </details>
 
+          <!-- ======================================
+               4. COVER PAGE ACCORDION
+          ======================================= -->
+          <details open class="result-accordion">
+            <summary class="accordion-summary">
+              <span class="summary-title">4. Cover Page</span>
+              <span class="count-pill neutral">{{ result.coverPage.length }} items</span>
+            </summary>
 
-        <!-- ======================================
-            2. CONSISTENCY
-        ======================================= -->
-        <section class="result-section">
-            <h3>2. Consistency</h3>
+            <div class="accordion-body">
+              @if (result.coverPage.length > 0) {
+                <ul class="bullet-list-card">
+                  @for (item of result.coverPage; track $index) {
+                    <li>{{ item }}</li>
+                  }
+                </ul>
+              } @else {
+                <p class="empty-state-text">No cover page issues found.</p>
+              }
+            </div>
+          </details>
 
-            @if (proofResult.consistency.length > 0) {
-            <ul>
-                @for (item of proofResult.consistency; track $index) {
-                <li class="finding">
+          <!-- ======================================
+               5. VERIFIED TERMS ACCORDION
+          ======================================= -->
+          <details open class="result-accordion">
+            <summary class="accordion-summary">
+              <span class="summary-title">5. Verified Terms</span>
+              <span class="count-pill neutral">Checked</span>
+            </summary>
 
-                    <strong>
-                    {{ $index + 1 }}. {{ item.where }}
-                    </strong>
-
-                    <p>
-                    <strong>Problem:</strong>
-                    {{ item.problem }}
-                    </p>
-
-                    <p>
-                    <strong>Correction:</strong>
-                    {{ item.correction }}
-                    </p>
-
-                    <p>
-                    <strong>Why:</strong>
-                    {{ item.why }}
-                    </p>
-
-                    @if (item.confirm) {
-                    <span class="confirmation-required">
-                        Needs Confirmation
-                    </span>
-                    }
-
-                </li>
-                }
-            </ul>
-            } @else {
-            <p>No consistency issues found.</p>
-            }
-        </section>
-
-
-        <!-- ======================================
-            3. CLIENT REVIEW
-        ======================================= -->
-        <section class="result-section">
-            <h3>3. Client Review</h3>
-
-            @if (proofResult.clientReview.length > 0) {
-            <ul>
-                @for (item of proofResult.clientReview; track $index) {
-                <li>{{ item }}</li>
-                }
-            </ul>
-            } @else {
-            <p>No client review notes.</p>
-            }
-        </section>
-
-
-        <!-- ======================================
-            4. COVER PAGE
-        ======================================= -->
-        <section class="result-section">
-            <h3>4. Cover Page</h3>
-
-            @if (proofResult.coverPage.length > 0) {
-            <ul>
-                @for (item of proofResult.coverPage; track $index) {
-                <li>{{ item }}</li>
-                }
-            </ul>
-            } @else {
-            <p>No cover page issues found.</p>
-            }
-        </section>
-
-
-        <!-- ======================================
-            5. VERIFIED TERMS
-        ======================================= -->
-        <section class="result-section">
-            <h3>5. Verified Terms</h3>
-
-            <p>{{ proofResult.checked }}</p>
-        </section>
+            <div class="accordion-body">
+              <div class="verified-terms-box">
+                {{ result.checked }}
+              </div>
+            </div>
+          </details>
 
         </div>
-    }
+      }
 
-
-    <!-- ==========================================
-        LOADING SPINNER & STATUS
-    =========================================== -->
-    @if (isLoading) {
-        <div class="spinner-container"
-            style="text-align: center; margin-top: 1rem;">
-
-        <div class="spinner"></div>
-
-        <p style="color: #a5d6ff; font-style: italic; margin-top: 0.5rem;">
-            {{ statusMessage }}
-        </p>
-
-        </div>
-    }
-
-
-    <!-- ==========================================
-        RAW OUTPUT / ERROR DISPLAY
-    =========================================== -->
-    @if (rawJsonDump) {
+      <!-- ADMIN DEBUG DRAWER -->
+      @if (rawJsonDump()) {
         <section class="raw-dump">
-        <h3>Raw Output:</h3>
+          <div class="raw-dump-header">
+            <button 
+              type="button" 
+              class="debug-toggle-btn" 
+              (click)="toggleRawOutput()"
+              aria-label="Toggle developer logs"
+            >
+              <svg 
+                class="debug-toggle-icon" 
+                [class.rotated]="showRawOutput()"
+                width="14" 
+                height="14" 
+                viewBox="0 0 24 24" 
+                fill="none" 
+                stroke="currentColor" 
+                stroke-width="2.5" 
+                stroke-linecap="round" 
+                stroke-linejoin="round"
+              >
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+              <span>Developer / Raw Output</span>
+            </button>
+            <span class="debug-badge">Admin</span>
+          </div>
 
-        <pre>{{ rawJsonDump }}</pre>
+          @if (showRawOutput()) {
+            <pre>{{ rawJsonDump() }}</pre>
+          }
         </section>
-    }
-
+      }
     </main>
   </div>
 </div>

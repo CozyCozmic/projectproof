@@ -121,3 +121,10 @@ C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.P
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokenization.dll
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokens.dll
 C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Core.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.DocumentLayoutAnalysis.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Fonts.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Package.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokenization.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.Tokens.dll
+C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\UglyToad.PdfPig.dll
