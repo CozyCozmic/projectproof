@@ -9,6 +9,8 @@ using projectproof.Models;
 using projectproof.Services;
 using UglyToad.PdfPig;
 
+using projectproof.BackendServices;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Configuration (API key, schema, JSON options)
@@ -211,6 +213,7 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
 
         stopwatch.Stop();
         var tokens_used = response.Usage;
+        log.LogInformation($"num tokens used: \n\t\tInput: {tokens_used.InputTokens}\n\t\tOutput: {tokens_used.OutputTokens}");
 
         // Persist run metrics and results into repository
         var record = new ProofRecord

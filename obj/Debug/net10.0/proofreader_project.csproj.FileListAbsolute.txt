@@ -198,3 +198,5 @@ C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\runt
 C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\runtimes\win-x64\native\libSkiaSharp.pdb
 C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\runtimes\win-x86\native\libSkiaSharp.dll
 C:\Users\alexander.hrytsyuk\Documents\GitHub\projectproof\bin\Debug\net10.0\runtimes\win-x86\native\libSkiaSharp.pdb
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\Microsoft.EntityFrameworkCore.dll
+C:\Users\Danny.Higley\Desktop\Projects\projectproof\bin\Debug\net10.0\Microsoft.EntityFrameworkCore.Abstractions.dll
