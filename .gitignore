@@ -5,3 +5,12 @@
 /.vs/projectproof/FileContentIndex
 /.vs
 /obj
+/.vs/projectproof
+.vs/projectproof/v18/.wsuo
+.vs/projectproof/v18/DocumentLayout.backup.json
+.vs/projectproof/v18/DocumentLayout.json
+.vs/slnx.sqlite
+obj/Debug/net10.0/proofreader_project.AssemblyInfo.cs
+obj/Debug/net10.0/proofreader_project.AssemblyInfoInputs.cache
+obj/Release/net10.0/proofreader_project.AssemblyInfo.cs
+obj/Release/net10.0/proofreader_project.AssemblyInfoInputs.cache

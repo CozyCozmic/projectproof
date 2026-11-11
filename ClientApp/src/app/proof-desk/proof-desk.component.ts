@@ -87,10 +87,8 @@ export class ProofDeskComponent {
 
             reader.readAsDataURL(this.selectedFile as Blob);
         });
-
-        fileName = this.selectedFile.name;
-        }
         */
+        fileName = this.selectedFile.name;
         }
             console.log('[Proof Desk] 3. Sending request');
             this.statusMessage = 'Sending PDF to backend...';
