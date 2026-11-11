@@ -1,54 +1,23 @@
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
 using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using Anthropic.Services;
+using projectproof.Models;
+using projectproof.Services;
 using UglyToad.PdfPig;
 
-//config (api key, schema, json options)
 var builder = WebApplication.CreateBuilder(args);
+
+// Configuration (API key, schema, JSON options)
 var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
 if (string.IsNullOrWhiteSpace(API_Key))
 {
     throw new NullReferenceException("ANTHROPIC_API_KEY is empty.");
 }
-//string rulesPath = Path.Combine(builder.Environment.ContentRootPath, "RulesTest.txt");
-//no
-//string rules = "";
-//test schema
-/*var schema = new Dictionary<string, JsonElement>
-{
-    ["type"] = JsonSerializer.SerializeToElement("object"),
-    ["properties"] = JsonSerializer.SerializeToElement(new
-    {
-        modelName = new { type = "string" },
-        question = new { type = "string" },
-        answer = new { type = "string" },
-        wordCount = new { type = "integer" },
-        isCertain = new { type = "boolean" },
-        tags = new { type = "array", items = new { type = "string" } },
-        keyPoints = new
-        {
-            type = "array",
-            items = new
-            {
-                type = "object",
-                properties = new
-                {
-                    point = new { type = "string" },
-                    important = new { type = "boolean" },
-                },
-                required = new[] { "point", "important" },
-                additionalProperties = false,
-            },
-        },
-    }),
-    ["required"] = JsonSerializer.SerializeToElement(
-        new[] { "modelName", "question", "answer", "wordCount", "isCertain", "tags", "keyPoints" }),
-    ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
-};
-*/
+
 var reviewItem = new
 {
     type = "object",
@@ -94,57 +63,51 @@ var schema = new Dictionary<string, JsonElement>
     ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
 };
 
-
 var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
-
-//set env var using user-secrets
+// Set environment variable using user-secrets
 if (!string.IsNullOrWhiteSpace(API_Key))
 {
     Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", API_Key);
-} else
+}
+else
 {
     Console.WriteLine("Missing API key in user-secrets");
 }
-//make sure rules file is findable
-//if (!File.Exists(rulesPath))
-//{
-  //  throw new FileNotFoundException($"File could not be found at path: {rulesPath}.");
-//}
-//deciding against this because how will this work at all for multiple people
-//rules = File.ReadAllText(rulesPath);
 
-
-//add client
-builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key});
-builder.Services.AddCors(); //Cross Origin Resource Sharing
-//antiforgery for IFormFile
+// Register services
+builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
+builder.Services.AddCors();
 builder.Services.AddAntiforgery();
-//build app
+
+// In-memory proof storage (keeps history functional until company DB is linked)
+builder.Services.AddSingleton<IProofRepository, InMemoryProofRepository>();
+
 var app = builder.Build();
 
-//localhost html page
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseAntiforgery();
 
 app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
-//post endpoint (make request)
-app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log) => 
+// POST endpoint: Process proof and save to repository
+app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log, IProofRepository repo) => 
 {
     if (file is null || file.Length == 0)
     {
         return Results.BadRequest("No PDF uploaded.");
     }
+
+    var stopwatch = Stopwatch.StartNew();
+
     using var stream = file.OpenReadStream();
     using var document = PdfDocument.Open(stream);
 
     var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
 
-    //define rules and limits
     const string rules = """
-                You are a senior menu proofreader at Cleveland Menu, a menu printing and design company. Proofread this menu proof the way a menu editor would, not a book editor, and produce a corrections list a designer can work through line by line.
+            You are a senior menu proofreader at Cleveland Menu, a menu printing and design company. Proofread this menu proof the way a menu editor would, not a book editor, and produce a corrections list a designer can work through line by line.
 
             DO NOT FLAG (menu conventions): all-lowercase descriptions or ALL-CAPS item names when applied consistently; sentence fragments; missing periods; missing "and" or Oxford comma in ingredient lists; prices without $ or decimals; abbreviations (oz, BTL, ml, n/a, ca, wa, ita, fra, nzl, MKT); brand stylings that look odd but are correct (Chateau Ste. Michelle has no accent, Mr Black has no period, Espolòn has ò).
 
@@ -163,38 +126,34 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
             Items covered by a "NOT PRINTING" mask: still proofread any visible parts, and put notes about them in clientReview.
 
             PDF INPUT INSTRUCTIONS:
+            The user message contains the original PDF document.
+            You must inspect the entire PDF, including every page.
+            Use both the document's readable text and its visual appearance.
 
-The user message contains the original PDF document.
+            TEXT REVIEW:
+            - Carefully inspect spelling, punctuation, spacing, accents, prices and wording.
+            - Quote the EXACT text as it appears in the PDF.
+            - Preserve capitalization and punctuation when quoting errors.
+            - Never invent text that cannot be confidently read.
 
-You must inspect the entire PDF, including every page.
+            VISUAL REVIEW:
+            - Inspect the actual page layouts.
+            - Identify overlapping text, clipped content, incorrect line breaks,
+              misplaced prices, masks, watermarks and layout inconsistencies.
+            - Pay attention to columns, spacing and alignment.
+            - Review both left and right pages of spreads.
 
-Use both the document's readable text and its visual appearance.
+            PAGE REFERENCES:
+            - Reference the physical PDF page number.
+            - Use the section heading and item name to identify the location.
+            - The first page may be a non-printing Proofing Guide cover.
+            - Follow the existing coverPage instructions for identifying job,
+              client, project and proof information.
 
-TEXT REVIEW:
-- Carefully inspect spelling, punctuation, spacing, accents, prices and wording.
-- Quote the EXACT text as it appears in the PDF.
-- Preserve capitalization and punctuation when quoting errors.
-- Never invent text that cannot be confidently read.
-
-VISUAL REVIEW:
-- Inspect the actual page layouts.
-- Identify overlapping text, clipped content, incorrect line breaks,
-  misplaced prices, masks, watermarks and layout inconsistencies.
-- Pay attention to columns, spacing and alignment.
-- Review both left and right pages of spreads.
-
-PAGE REFERENCES:
-- Reference the physical PDF page number.
-- Use the section heading and item name to identify the location.
-- The first page may be a non-printing Proofing Guide cover.
-- Follow the existing coverPage instructions for identifying job,
-  client, project and proof information.
-
-IMPORTANT:
-Do not assume separately extracted text or individual page images
-are being supplied. The original PDF is the document you must inspect.
-
-Review every page before producing your final JSON response.
+            IMPORTANT:
+            Do not assume separately extracted text or individual page images
+            are being supplied. The original PDF is the document you must inspect.
+            Review every page before producing your final JSON response.
 
             Every item has three parts that a designer reads side by side:
             - "problem": the EXACT text as printed on the proof, copied character for character (keep the error in it), short enough to search for: just the word or phrase plus a few words of context, not the whole description. For a layout issue with no single text, name the element briefly (e.g. "Adobe Stock watermark on cocktail photo").
@@ -213,12 +172,9 @@ Review every page before producing your final JSON response.
 
             Rules: "problem" must quote the menu text exactly so the designer can search for it. Set "confirm":true when a client decision is needed (a price, a name, a missing value). Order the items in each list by page, first page to last (left page before right page on spreads), so the designer works through the proof front to back. Leave arrays empty when nothing applies. Be thorough but do not invent problems.
 """;
-   // Build the user message payload cleanly for the Anthropic SDK
-   // Build parameters natively using verified SDK types
-    MessageCreateParams parameters;
-    // Fallback to text prompt if no file was attached
+
     string promptText = !string.IsNullOrWhiteSpace(extractedText) ? extractedText : "Please proof this document.";
-    parameters = new()
+    MessageCreateParams parameters = new()
     {
         MaxTokens = 20000,
         System = rules,
@@ -231,14 +187,12 @@ Review every page before producing your final JSON response.
             Format = new JsonOutputFormat { Schema = schema }
         }
     };
-    //send out message
+
     try 
     {
         var response = await client.Messages.Create(parameters);
-
         log.LogInformation("stop reason: {Stop}", response.StopReason);
 
-        //message string
         string json = "";
         foreach (var block in response.Content)
         {
@@ -254,10 +208,31 @@ Review every page before producing your final JSON response.
         {
             return Results.Problem("no_structured_result", statusCode: 502);
         }
-        //tokens used
+
+        stopwatch.Stop();
         var tokens_used = response.Usage;
+
+        // Persist run metrics and results into repository
+        var record = new ProofRecord
+        {
+            JobNumber = parsed.job ?? "N/A",
+            ClientName = parsed.client ?? "Unknown",
+            ProjectName = parsed.project ?? "Untitled",
+            OriginalFileName = file.FileName,
+            Status = "Completed",
+            TimeElapsedMs = stopwatch.ElapsedMilliseconds,
+            InputTokens = tokens_used.InputTokens,
+            OutputTokens = tokens_used.OutputTokens,
+            ResultJson = json,
+            CreatedByUserId = "Alex"
+        };
+
+        await repo.SaveAsync(record);
+
         return Results.Ok(new
         {
+            id = record.Id,
+            time_elapsed_ms = record.TimeElapsedMs,
             result = parsed,
             input_tokens = tokens_used.InputTokens,
             output_tokens = tokens_used.OutputTokens
@@ -279,31 +254,53 @@ Review every page before producing your final JSON response.
         return Results.Problem(ex.Message, statusCode: 502);
     }
 }).DisableAntiforgery();
+
+// GET /api/proofs?search=...
+// Returns summaries of recent proof runs for the "Team proofs" sidebar search
+app.MapGet("/api/proofs", async (string? search, IProofRepository repo) =>
+{
+    var records = await repo.GetHistoryAsync(search);
+    var summary = records.Select(r => new
+    {
+        r.Id,
+        r.JobNumber,
+        r.ClientName,
+        r.ProjectName,
+        r.CreatedAtUtc,
+        r.TimeElapsedMs,
+        r.Status
+    });
+
+    return Results.Ok(summary);
+});
+
+// GET /api/proofs/{id}
+// Loads an existing proof from memory without making a new Claude API call
+app.MapGet("/api/proofs/{id:guid}", async (Guid id, IProofRepository repo) =>
+{
+    var record = await repo.GetByIdAsync(id);
+    if (record is null)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Ok(new
+    {
+        record.Id,
+        record.JobNumber,
+        record.ClientName,
+        record.ProjectName,
+        record.TimeElapsedMs,
+        record.CreatedAtUtc,
+        result = JsonSerializer.Deserialize<JsonElement>(record.ResultJson)
+    });
+});
+
+// Start the server
 app.Run();
 
-//unused right now
+// Data Transfer Records
 public record ProofRequest(string question, string fileBase64, string fileName);
-
-//testing
-/*
-public record TestAnswer
-{
-    public string ModelName { get; set; } = "";
-    public string Question { get; set; } = "";
-    public string Answer { get; set; } = "";
-    public int WordCount { get; set; }
-    public bool IsCertain { get; set; }
-    public List<string> Tags { get; set; } = [];
-    public List<KeyPoint> KeyPoints { get; set; } = [];
-}
-
-public record KeyPoint
-{
-    public string Point { get; set; } = "";
-    public bool Important { get; set; }
-}
-*/
-
 
 public record ProofFormat
 {
