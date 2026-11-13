@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("proofreader_project")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6e6c8a6315811b84c98f8b7f20683abdbd11dc26")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d72e3abf76cd114db7e5153fa5de2c5a9c3eb396")]
 [assembly: System.Reflection.AssemblyProductAttribute("proofreader_project")]
 [assembly: System.Reflection.AssemblyTitleAttribute("proofreader_project")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

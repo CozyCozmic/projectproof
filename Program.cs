@@ -13,6 +13,10 @@ using projectproof.BackendServices;
 
 var builder = WebApplication.CreateBuilder(args);
 
+//phase 1 = default direct pdf submission
+//phase 2 = experimental branch focused on optimization (tbd)
+int phase = 1;
+
 // Configuration (API key, schema, JSON options)
 var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
 if (string.IsNullOrWhiteSpace(API_Key))
@@ -98,7 +102,13 @@ app.UseAntiforgery();
 app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
 // POST endpoint: Process proof and save to repository
-app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log, IProofRepository repo, PDFPageReader reader) => 
+app.MapPost("/api/proof", async (
+    IFormFile file, 
+    AnthropicClient client, 
+    ILogger<Program> log, 
+    IProofRepository repo, 
+    PDFPageReader reader
+    ) => 
 {
     if (file is null || file.Length == 0)
     {
@@ -107,34 +117,11 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
 
     var stopwatch = Stopwatch.StartNew();
 
-
-    //read pdf into memory for pdfpig + pdf reader
-    using var stream = new MemoryStream();
-    await file.CopyToAsync(stream);
-
-    byte[] pdfBytes = stream.ToArray();
-
-    //text extract
-    using var document = PdfDocument.Open(new MemoryStream(pdfBytes));
-    var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
-
-    //render pdf
-    var renderedPages = reader.Render(
-        pdfBytes,
-        dpi: 150
-        );
-
-    foreach (var page in renderedPages)
-    {
-        log.LogInformation(
-            "Page {PageNumber}: {Width}x{Height}", page.pageNum, page.width, page.height);
-    }
-
     const string rules = """
             You are a senior menu proofreader at Cleveland Menu, a menu printing and design company. Proofread this menu proof the way a menu editor would, not a book editor, and produce a corrections list a designer can work through line by line.
 
             DO NOT FLAG (menu conventions): all-lowercase descriptions or ALL-CAPS item names when applied consistently; sentence fragments; missing periods; missing "and" or Oxford comma in ingredient lists; prices without $ or decimals; abbreviations (oz, BTL, ml, n/a, ca, wa, ita, fra, nzl, MKT); brand stylings that look odd but are correct (Chateau Ste. Michelle has no accent, Mr Black has no period, Espolòn has ò).
-
+            DO NOT FLAG: Any artwork.
             MUST FIX (errors that would print):
             - Typos and misspellings, including dish terms, brands, spirits, beers, wines, producers and regions. Only flag a name as wrong when you are confident; if unsure, say "Verify:" in the change text.
             - Stray or missing spaces (e.g. "st- germain"), stray colons or apostrophes, doubled words, wrong characters.
@@ -148,12 +135,15 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
             The first page is often Cleveland Menu's "Proofing Guide" cover with job #, client, project and proof number. It does not print. Read job/client/project/proof from it, and note only spelling issues in the client or project name under coverPage. Ignore pricing/disclaimer text on it.
 
             Items covered by a "NOT PRINTING" mask: still proofread any visible parts, and put notes about them in clientReview.
+            
+            IMPORTANT:
+            Review every page of the supplied PDF.
 
-            PDF INPUT INSTRUCTIONS:
-            The user message contains the original PDF document.
-            You must inspect the entire PDF, including every page.
-            Use both the document's readable text and its visual appearance.
+            Use the available document content to identify text errors and visual layout problems.
+            Do not invent text or visual problems that cannot be confidently identified.
 
+            Review every page before producing your final JSON response.
+            
             TEXT REVIEW:
             - Carefully inspect spelling, punctuation, spacing, accents, prices and wording.
             - Quote the EXACT text as it appears in the PDF.
@@ -174,11 +164,6 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
             - Follow the existing coverPage instructions for identifying job,
               client, project and proof information.
 
-            IMPORTANT:
-            Do not assume separately extracted text or individual page images
-            are being supplied. The original PDF is the document you must inspect.
-            Review every page before producing your final JSON response.
-
             Every item has three parts that a designer reads side by side:
             - "problem": the EXACT text as printed on the proof, copied character for character (keep the error in it), short enough to search for: just the word or phrase plus a few words of context, not the whole description. For a layout issue with no single text, name the element briefly (e.g. "Adobe Stock watermark on cocktail photo").
             - "correction": the EXACT text the designer should type to replace "problem", covering the same span so the two can be compared word for word (e.g. problem "st- germain elderflower" → correction "st-germain elderflower"). No instructions or explanations here. For a layout issue, a short action (e.g. "Replace with licensed image"). When a value is unknown (a missing price), write what is needed (e.g. "Add price").
@@ -197,13 +182,99 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
             Rules: "problem" must quote the menu text exactly so the designer can search for it. Set "confirm":true when a client decision is needed (a price, a name, a missing value). Order the items in each list by page, first page to last (left page before right page on spreads), so the designer works through the proof front to back. Leave arrays empty when nothing applies. Be thorough but do not invent problems.
 """;
 
-    string promptText = !string.IsNullOrWhiteSpace(extractedText) ? extractedText : "Please proof this document.";
+    //initialize content block(s)
+    var contentBlocks = new List<ContentBlockParam>();
+
+    //read pdf into memory
+    using var stream = new MemoryStream();
+    await file.CopyToAsync(stream);
+
+    byte[] pdfBytes = stream.ToArray();
+
+    //direct pdf to claude (phase 1)
+    if (phase == 1)
+    {
+        string pdfBase64 = Convert.ToBase64String(pdfBytes);
+
+        contentBlocks.Add(
+            new DocumentBlockParam
+            {
+                Source = new Base64PdfSource
+                {
+                    Data = pdfBase64
+                }
+            }
+        );
+
+        contentBlocks.Add(
+            new TextBlockParam(
+                "You are receiving the original PDF document. " +
+                "Review its text and visual layout directly."
+            )
+        );
+    }
+    //in development logic branch
+    else if (phase == 2)
+    {
+        //text extract
+        using var document = PdfDocument.Open(new MemoryStream(pdfBytes));
+        var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
+
+        //render pdf
+        var renderedPages = reader.Render(
+            pdfBytes,
+            dpi: 150
+            );
+
+        foreach (var page in renderedPages)
+        {
+            log.LogInformation(
+                "Page {PageNumber}: {Width}x{Height}", page.pageNum, page.width, page.height);
+        }
+
+        foreach (var page in renderedPages)
+        {
+            //attach pg num to request
+            contentBlocks.Add(
+                new ContentBlockParam(
+                    new TextBlockParam($"Rendered PDF page {page.pageNum}")
+                    )
+                );
+
+            //img -> base64
+            string imageData = Convert.ToBase64String(page.pngBytes);
+
+            //attach to request
+            contentBlocks.Add(
+                new ContentBlockParam(
+                    new ImageBlockParam(
+                            new ImageBlockParamSource(
+                            new Base64ImageSource
+                            {
+                                Data = imageData,
+                                MediaType = MediaType.ImagePng
+                            }
+                        )
+                    )
+                )
+            );
+        }
+        //extracted text
+        string promptText = !string.IsNullOrWhiteSpace(extractedText) ? extractedText : "Please proof this document.";
+
+        contentBlocks.Add(
+            new ContentBlockParam(
+                new TextBlockParam(promptText)
+            )
+        );
+    }
+
     MessageCreateParams parameters = new()
     {
-        MaxTokens = 20000,
+        MaxTokens = 50000,
         System = rules,
         Messages = [new UserMessageParam {
-            Content = promptText
+            Content = contentBlocks
         }],
         Model = Model.ClaudeSonnet5_5,
         OutputConfig = new OutputConfig

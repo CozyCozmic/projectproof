@@ -7,6 +7,14 @@
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:Program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.html||{40D31677-CBC0-4297-A9EF-89D907823A98}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:ClientApp\\src\\app\\proof-desk\\proof-desk.component.html||{40D31677-CBC0-4297-A9EF-89D907823A98}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.css||{A5401142-F49D-43DB-90B1-F57BA349E55C}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:ClientApp\\src\\app\\proof-desk\\proof-desk.component.css||{A5401142-F49D-43DB-90B1-F57BA349E55C}"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\BackendServices\\PDFPageReader.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:BackendServices\\PDFPageReader.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
@@ -15,20 +23,12 @@
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:appsettings.json||{90A6B3A7-C1A3-4009-A288-E2FF89E96FA0}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.css||{A5401142-F49D-43DB-90B1-F57BA349E55C}",
-      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:ClientApp\\src\\app\\proof-desk\\proof-desk.component.css||{A5401142-F49D-43DB-90B1-F57BA349E55C}"
-    },
-    {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}",
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:proofreader_project.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\BackendServices\\PDFPageRenderer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:BackendServices\\PDFPageRenderer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.html||{40D31677-CBC0-4297-A9EF-89D907823A98}",
-      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:ClientApp\\src\\app\\proof-desk\\proof-desk.component.html||{40D31677-CBC0-4297-A9EF-89D907823A98}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.ts||{0F2454B1-A556-402D-A7D0-1FDE7F99DEE0}",
@@ -64,7 +64,7 @@
               "RelativeDocumentMoniker": "Program.cs",
               "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\Program.cs",
               "RelativeToolTip": "Program.cs",
-              "ViewState": "AgIAAFcAAAAAAAAAAAAgwIMAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAALAAAAAAAAAAAAAAAL0AAAAjAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-11-11T14:12:46.437Z",
               "IsPinned": true,
@@ -72,13 +72,13 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 3,
               "Title": "PDFPageReader.cs",
               "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\BackendServices\\PDFPageReader.cs",
               "RelativeDocumentMoniker": "BackendServices\\PDFPageReader.cs",
               "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\BackendServices\\PDFPageReader.cs",
               "RelativeToolTip": "BackendServices\\PDFPageReader.cs",
-              "ViewState": "AgIAABIAAAAAAAAAAAAAACMAAAAlAAAAAAAAAA==",
+              "ViewState": "AgIAAA8AAAAAAAAAAAAAADkAAAAGAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-11-11T14:07:49.283Z",
               "IsPinned": true,
@@ -95,18 +95,6 @@
             {
               "$type": "Document",
               "DocumentIndex": 4,
-              "Title": "proofreader_project.csproj",
-              "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
-              "RelativeDocumentMoniker": "proofreader_project.csproj",
-              "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
-              "RelativeToolTip": "proofreader_project.csproj",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
-              "WhenOpened": "2026-11-11T14:16:45.236Z"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 2,
               "Title": "appsettings.json",
               "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\appsettings.json",
               "RelativeDocumentMoniker": "appsettings.json",
@@ -166,31 +154,45 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 1,
               "Title": "proof-desk.component.html",
               "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.html",
               "RelativeDocumentMoniker": "ClientApp\\src\\app\\proof-desk\\proof-desk.component.html",
               "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.html",
               "RelativeToolTip": "ClientApp\\src\\app\\proof-desk\\proof-desk.component.html",
-              "ViewState": "AgIAAIEAAAAAAAAAAAAAAFEAAAAQAAAAAAAAAA==",
+              "ViewState": "AgIAAD8AAAAAAAAAAAAAAFEAAAAQAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001512|",
-              "WhenOpened": "2026-11-09T16:23:07.161Z"
+              "WhenOpened": "2026-11-09T16:23:07.161Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 2,
               "Title": "proof-desk.component.css",
               "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.css",
               "RelativeDocumentMoniker": "ClientApp\\src\\app\\proof-desk\\proof-desk.component.css",
               "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\ClientApp\\src\\app\\proof-desk\\proof-desk.component.css",
               "RelativeToolTip": "ClientApp\\src\\app\\proof-desk\\proof-desk.component.css",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAsBAAAUAAAAAAAAAA==",
+              "ViewState": "AgIAAE0BAAAAAAAAAAAAAAsBAAAUAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.003000|",
-              "WhenOpened": "2026-11-09T16:23:05.851Z"
+              "WhenOpened": "2026-11-09T16:23:05.851Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",
               "DocumentIndex": 5,
+              "Title": "proofreader_project.csproj",
+              "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
+              "RelativeDocumentMoniker": "proofreader_project.csproj",
+              "ToolTip": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\proofreader_project.csproj",
+              "RelativeToolTip": "proofreader_project.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-11T14:16:45.236Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 6,
               "Title": "PDFPageRenderer.cs",
               "DocumentMoniker": "C:\\Users\\Danny.Higley\\Desktop\\Projects\\projectproof\\BackendServices\\PDFPageRenderer.cs",
               "RelativeDocumentMoniker": "BackendServices\\PDFPageRenderer.cs",
