@@ -3,12 +3,6 @@
     "",
     "\\BackendServices",
     "\\bin",
-    "\\ClientApp",
-    "\\ClientApp\\.angular\\cache\\22.2.6",
-    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp",
-    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp\\vite",
-    "\\ClientApp\\.angular\\cache\\22.2.6\\ClientApp\\vite\\deps",
-    "\\ClientApp\\src",
     "\\ClientApp\\src\\app",
     "\\ClientApp\\src\\app\\proof-desk"
   ],

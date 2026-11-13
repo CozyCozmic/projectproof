@@ -3,7 +3,7 @@ using SkiaSharp;
 
 namespace projectproof.BackendServices;
 
-public sealed class PDFPageReader() 
+public sealed class PDFPageReader
 {
     public IReadOnlyList<RenderedPdfPage> Render(
         byte[] pdfBytes,

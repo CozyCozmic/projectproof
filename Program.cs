@@ -85,6 +85,10 @@ builder.Services.AddAntiforgery();
 // In-memory proof storage (keeps history functional until company DB is linked)
 builder.Services.AddSingleton<IProofRepository, InMemoryProofRepository>();
 
+//pdf to image renderer
+builder.Services.AddSingleton<PDFPageReader>();
+
+
 var app = builder.Build();
 
 app.UseDefaultFiles();
@@ -94,7 +98,7 @@ app.UseAntiforgery();
 app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
 // POST endpoint: Process proof and save to repository
-app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log, IProofRepository repo) => 
+app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger<Program> log, IProofRepository repo, PDFPageReader reader) => 
 {
     if (file is null || file.Length == 0)
     {
@@ -103,10 +107,28 @@ app.MapPost("/api/proof", async (IFormFile file, AnthropicClient client, ILogger
 
     var stopwatch = Stopwatch.StartNew();
 
-    using var stream = file.OpenReadStream();
-    using var document = PdfDocument.Open(stream);
 
+    //read pdf into memory for pdfpig + pdf reader
+    using var stream = new MemoryStream();
+    await file.CopyToAsync(stream);
+
+    byte[] pdfBytes = stream.ToArray();
+
+    //text extract
+    using var document = PdfDocument.Open(new MemoryStream(pdfBytes));
     var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
+
+    //render pdf
+    var renderedPages = reader.Render(
+        pdfBytes,
+        dpi: 150
+        );
+
+    foreach (var page in renderedPages)
+    {
+        log.LogInformation(
+            "Page {PageNumber}: {Width}x{Height}", page.pageNum, page.width, page.height);
+    }
 
     const string rules = """
             You are a senior menu proofreader at Cleveland Menu, a menu printing and design company. Proofread this menu proof the way a menu editor would, not a book editor, and produce a corrections list a designer can work through line by line.
