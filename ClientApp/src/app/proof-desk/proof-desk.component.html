@@ -9,6 +9,25 @@
     </div>
 
     <div class="header-actions">
+      <!-- Active User Selector Dropdown (Zero-Login Team Switcher) -->
+      <div class="user-switcher-box" title="Select active team member">
+        <span class="user-dot" [class.active]="!!currentUser()"></span>
+        <select
+          class="user-select-dropdown"
+          aria-label="Active User"
+          [ngModel]="currentUser()?.id || ''"
+          (ngModelChange)="selectUser($event)"
+        >
+          @if (activeUsers().length === 0) {
+            <option value="">No users (Add in Dashboard)</option>
+          } @else {
+            @for (u of activeUsers(); track u.id) {
+              <option [value]="u.id">{{ u.name }} ({{ u.role }})</option>
+            }
+          }
+        </select>
+      </div>
+
       @if (activeView() === 'workspace') {
         <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
           Dashboard
@@ -120,7 +139,7 @@
             <input
               type="text"
               id="search"
-              placeholder="Job #, client or project"
+              placeholder="Job #, client, project or user"
               [ngModel]="searchQuery()"
               (ngModelChange)="searchQuery.set($event)"
             />
@@ -156,7 +175,6 @@
 
       <!-- RIGHT CONTENT AREA -->
       <main class="content-area">
-        <!-- DEFAULT STATE: How it works -->
         @if (!proofResult() && !isLoading()) {
           <section class="instructions">
             <p class="section-badge">How it works</p>
@@ -165,7 +183,7 @@
 
             <ol class="instructions-list">
               <li>
-                <strong>Drop the PageProof PDF</strong> on the left. Spreads are split into left and right pages automatically.
+                <strong>Select your name in the top right</strong>, then drop the PageProof PDF on the left. Spreads are split into left and right pages automatically.
               </li>
               <li>
                 <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
@@ -180,7 +198,6 @@
           </section>
         }
 
-        <!-- LOADING SPINNER -->
         @if (isLoading()) {
           <div class="spinner-container">
             <div class="spinner"></div>
@@ -188,10 +205,8 @@
           </div>
         }
 
-        <!-- PROOF RESULTS TABLE VIEW -->
         @if (proofResult(); as result) {
           <div class="results">
-            <!-- Corrections Sheet Header & Export Toolbar -->
             <header class="results-header">
               <p class="sheet-eyebrow">CORRECTIONS SHEET</p>
               <div class="header-job-info">
@@ -207,7 +222,7 @@
                 }
               </div>
 
-              <!-- Action Toolbar Buttons (Client Report PDF is FIRST) -->
+              <!-- Action Toolbar Buttons -->
               <div class="sheet-toolbar">
                 <button type="button" class="toolbar-btn primary" (click)="downloadClientReportPdf(true)">
                   Client report (PDF)
@@ -274,9 +289,7 @@
               </div>
             </header>
 
-            <!-- ======================================
-                 1. MUST FIX TABLE
-            ======================================= -->
+            <!-- 1. MUST FIX TABLE -->
             @if (activeFilter() !== 'consistency') {
               <section class="table-section">
                 <div class="table-section-header">
@@ -356,9 +369,7 @@
               </section>
             }
 
-            <!-- ======================================
-                 2. CONSISTENCY TABLE
-            ======================================= -->
+            <!-- 2. CONSISTENCY TABLE -->
             @if (activeFilter() !== 'mustFix') {
               <section class="table-section">
                 <div class="table-section-header">
@@ -438,9 +449,7 @@
               </section>
             }
 
-            <!-- ======================================
-                 3. FOR CLIENT REVIEW
-            ======================================= -->
+            <!-- 3. FOR CLIENT REVIEW -->
             <section class="notes-section">
               <div class="table-section-header">
                 <span class="accent-bar info"></span>
@@ -457,9 +466,7 @@
               }
             </section>
 
-            <!-- ======================================
-                 4. PROOF COVER PAGE
-            ======================================= -->
+            <!-- 4. PROOF COVER PAGE -->
             <section class="notes-section">
               <div class="table-section-header">
                 <span class="accent-bar neutral"></span>
@@ -476,9 +483,7 @@
               }
             </section>
 
-            <!-- ======================================
-                 5. VERIFIED TERMS
-            ======================================= -->
+            <!-- 5. VERIFIED TERMS -->
             @if (result.checked) {
               <section class="notes-section">
                 <div class="table-section-header">
@@ -510,214 +515,374 @@
   }
 
   <!-- ======================================================================
-       VIEW 2: ADMIN ANALYTICS DASHBOARD & DEVELOPER SETTINGS
+       VIEW 2: ADMIN DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
   ======================================================================= -->
   @if (activeView() === 'dashboard') {
     <section class="admin-dashboard">
-      <!-- Filter Toolbar -->
-      <div class="dashboard-toolbar">
-        <div class="range-pills">
-          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'week'" (click)="setDashboardRange('week')">This week</button>
-          <button type="button" class="range-pill" [class.active]="dashboardRange() === '7d'" (click)="setDashboardRange('7d')">Last 7 days</button>
-          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'month'" (click)="setDashboardRange('month')">This month</button>
-          <button type="button" class="range-pill" [class.active]="dashboardRange() === '30d'" (click)="setDashboardRange('30d')">Last 30 days</button>
-          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'all'" (click)="setDashboardRange('all')">All time</button>
-        </div>
-
-        <div class="date-controls">
-          <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event)" /></label>
-          <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event)" /></label>
-          <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
-        </div>
+      <!-- Dashboard Sub-Tab Switcher -->
+      <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
+        <button
+          type="button"
+          class="subnav-tab"
+          [class.active]="dashboardTab() === 'analytics'"
+          (click)="dashboardTab.set('analytics')"
+        >
+          Analytics &amp; Telemetry
+        </button>
+        <button
+          type="button"
+          class="subnav-tab"
+          [class.active]="dashboardTab() === 'users'"
+          (click)="dashboardTab.set('users')"
+        >
+          Users &amp; Access ({{ users().length }})
+        </button>
+        <button
+          type="button"
+          class="subnav-tab"
+          [class.active]="dashboardTab() === 'dev'"
+          (click)="dashboardTab.set('dev')"
+        >
+          Dev Settings
+        </button>
       </div>
 
-      <!-- 5 KPI Metric Cards -->
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <span class="kpi-label">PROOFS UPLOADED</span>
-          <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
-          <span class="kpi-sub">avg {{ dashboardStats().avgIssues }} issues per proof</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">PEOPLE UPLOADING</span>
-          <div class="kpi-value">{{ dashboardStats().peopleCount }}</div>
-          <span class="kpi-sub">active team proofreaders</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">ISSUES FOUND</span>
-          <div class="kpi-value">{{ dashboardStats().totalIssues }}</div>
-          <span class="kpi-sub">across saved runs</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">TICKED OFF</span>
-          <div class="kpi-value">{{ dashboardStats().tickedPct }}%</div>
-          <span class="kpi-sub">{{ dashboardStats().totalFixed }} of {{ dashboardStats().totalIssues }} corrections</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">FLAGGED HALLUCINATED</span>
-          <div class="kpi-value">{{ dashboardStats().hallucinatedCount }}</div>
-          <span class="kpi-sub">{{ dashboardStats().hallucinatedPct }}% of corrections</span>
-        </div>
-      </div>
+      <!-- ==================================================================
+           TAB A: ANALYTICS & USER TELEMETRY
+      =================================================================== -->
+      @if (dashboardTab() === 'analytics') {
+        <div class="dashboard-toolbar">
+          <div class="range-pills">
+            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'week'" (click)="setDashboardRange('week')">This week</button>
+            <button type="button" class="range-pill" [class.active]="dashboardRange() === '7d'" (click)="setDashboardRange('7d')">Last 7 days</button>
+            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'month'" (click)="setDashboardRange('month')">This month</button>
+            <button type="button" class="range-pill" [class.active]="dashboardRange() === '30d'" (click)="setDashboardRange('30d')">Last 30 days</button>
+            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'all'" (click)="setDashboardRange('all')">All time</button>
+          </div>
 
-      <!-- Daily Upload Activity Bar Chart -->
-      <div class="dashboard-panel">
-        <div class="panel-header">
-          <h3>Proofs uploaded</h3>
-          <span class="panel-sub">Per day</span>
+          <div class="date-controls">
+            <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event)" /></label>
+            <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event)" /></label>
+            <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
+          </div>
         </div>
-        <div class="bar-chart-container">
-          @for (item of dashboardFilteredProofs().slice(0, 14); track item.id) {
-            <div class="bar-col">
-              <div
-                class="bar-fill"
-                [style.height.px]="Math.max(18, ((item.totalCount || 4) * 8))"
-                [title]="item.projectName"
-              ></div>
-              <span class="bar-label">{{ item.createdAtUtc | date:'MMM d' }}</span>
+
+        <!-- 5 KPI Metric Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">PROOFS UPLOADED</span>
+            <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
+            <span class="kpi-sub">avg {{ dashboardStats().avgIssues }} issues per proof</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">REGISTERED USERS</span>
+            <div class="kpi-value">{{ dashboardStats().peopleCount }}</div>
+            <span class="kpi-sub">{{ activeUsers().length }} active in dropdown</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">TOKENS CONSUMED</span>
+            <div class="kpi-value">{{ dashboardStats().totalTokens | number }}</div>
+            <span class="kpi-sub">input + output Claude tokens</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">TICKED OFF</span>
+            <div class="kpi-value">{{ dashboardStats().tickedPct }}%</div>
+            <span class="kpi-sub">{{ dashboardStats().totalFixed }} of {{ dashboardStats().totalIssues }} corrections</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">FLAGGED HALLUCINATED</span>
+            <div class="kpi-value">{{ dashboardStats().hallucinatedCount }}</div>
+            <span class="kpi-sub">{{ dashboardStats().hallucinatedPct }}% of corrections</span>
+          </div>
+        </div>
+
+        <!-- Daily Upload Activity Bar Chart -->
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <h3>Proofs uploaded</h3>
+            <span class="panel-sub">Per day</span>
+          </div>
+          <div class="bar-chart-container">
+            @for (item of dashboardFilteredProofs().slice(0, 14); track item.id) {
+              <div class="bar-col">
+                <div
+                  class="bar-fill"
+                  [style.height.px]="Math.max(18, ((item.totalCount || 4) * 8))"
+                  [title]="item.projectName"
+                ></div>
+                <span class="bar-label">{{ item.createdAtUtc | date:'MMM d' }}</span>
+              </div>
+            } @empty {
+              <p class="empty-state-text">Run proofs to populate daily activity bars.</p>
+            }
+          </div>
+        </div>
+
+        <!-- By Person Telemetry Leaderboard -->
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <h3>User Activity &amp; Token Telemetry</h3>
+            <span class="panel-sub">Proofs run, tokens consumed, and items checked per user</span>
+          </div>
+          <table class="person-table">
+            <thead>
+              <tr>
+                <th>USER</th>
+                <th>ROLE</th>
+                <th>PROOFS</th>
+                <th>TOKENS USED</th>
+                <th>ITEMS TICKED</th>
+                <th>LAST ACTIVE</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of personLeaderboard(); track row.person) {
+                <tr>
+                  <td><strong>{{ row.person }}</strong></td>
+                  <td><span class="role-chip">{{ row.role }}</span></td>
+                  <td class="person-bar-cell">
+                    <span>{{ row.proofs }}</span>
+                    <div class="mini-progress-track">
+                      <div class="mini-progress-fill" [style.width.%]="row.barPct"></div>
+                    </div>
+                  </td>
+                  <td>{{ row.tokens | number }}</td>
+                  <td>{{ row.fixed }}</td>
+                  <td>{{ row.lastUpload | date:'MMM d, h:mm a' }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" class="empty-state-text">
+                    No user telemetry yet. Add users in the <strong>Users &amp; Access</strong> tab.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      <!-- ==================================================================
+           TAB B: USERS & ACCESS MANAGEMENT
+      =================================================================== -->
+      @if (dashboardTab() === 'users') {
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <div>
+              <h3>Create Team User</h3>
+              <span class="panel-sub">Users added here immediately appear in the top-bar user dropdown</span>
             </div>
-          } @empty {
-            <p class="empty-state-text">Run proofs to populate daily activity bars.</p>
+            <span class="debug-badge">Admin Control</span>
+          </div>
+
+          <div class="add-user-bar">
+            <input
+              type="text"
+              class="dev-text-input user-name-input"
+              placeholder="Full name (e.g. Alex Hrytsyuk)"
+              [ngModel]="newUserName()"
+              (ngModelChange)="newUserName.set($event)"
+              (keyup.enter)="addUser()"
+            />
+            <select
+              class="dev-select-input"
+              [ngModel]="newUserRole()"
+              (ngModelChange)="newUserRole.set($event)"
+            >
+              <option value="Admin">Admin</option>
+              <option value="Proofreader">Proofreader</option>
+              <option value="Designer">Designer</option>
+              <option value="Viewer">Viewer</option>
+            </select>
+            <button
+              type="button"
+              class="toolbar-btn primary"
+              [disabled]="!newUserName().trim()"
+              (click)="addUser()"
+            >
+              + Add User
+            </button>
+          </div>
+        </div>
+
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <div>
+              <h3>Registered Users &amp; Access</h3>
+              <span class="panel-sub">Manage roles, suspend dropdown visibility, or remove accounts</span>
+            </div>
+            <span class="panel-sub">{{ users().length }} total &middot; {{ activeUsers().length }} active</span>
+          </div>
+
+          @if (users().length > 0) {
+            <table class="person-table">
+              <thead>
+                <tr>
+                  <th>NAME</th>
+                  <th>ROLE</th>
+                  <th>ACCESS STATUS</th>
+                  <th>PROOFS</th>
+                  <th>TOKENS (IN / OUT)</th>
+                  <th>LAST ACTIVE</th>
+                  <th style="text-align: right;">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (u of users(); track u.id) {
+                  <tr [class.user-suspended-row]="!u.active">
+                    <td>
+                      <strong>{{ u.name }}</strong>
+                      @if (currentUser()?.id === u.id) {
+                        <span class="client-ok-badge" style="margin-left: 0.4rem;">ACTIVE SESSION</span>
+                      }
+                    </td>
+                    <td>
+                      <select
+                        class="dev-select-input compact"
+                        [ngModel]="u.role"
+                        (ngModelChange)="updateUserRole(u.id, $event)"
+                      >
+                        <option value="Admin">Admin</option>
+                        <option value="Proofreader">Proofreader</option>
+                        <option value="Designer">Designer</option>
+                        <option value="Viewer">Viewer</option>
+                      </select>
+                    </td>
+                    <td>
+                      <span class="status-badge" [class.done]="u.active" [class.suspended]="!u.active">
+                        {{ u.active ? 'ENABLED' : 'SUSPENDED' }}
+                      </span>
+                    </td>
+                    <td>{{ u.proofsRun }}</td>
+                    <td>{{ u.inputTokens | number }} / {{ u.outputTokens | number }}</td>
+                    <td>{{ (u.lastActiveUtc || u.createdAtUtc) | date:'MMM d, y, h:mm a' }}</td>
+                    <td style="text-align: right;">
+                      <div class="user-row-actions">
+                        <button
+                          type="button"
+                          class="toolbar-btn"
+                          (click)="toggleUserAccess(u.id)"
+                        >
+                          {{ u.active ? 'Suspend' : 'Enable' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="toolbar-btn danger"
+                          (click)="deleteUser(u.id)"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          } @else {
+            <p class="empty-state-text">
+              No users configured yet. Add your first team member above to populate the user selector dropdown.
+            </p>
           }
         </div>
-      </div>
+      }
 
-      <!-- By Person Leaderboard Table -->
-      <div class="dashboard-panel">
-        <div class="panel-header">
-          <h3>By person</h3>
-          <span class="panel-sub">Sorted by proofs uploaded in this range</span>
-        </div>
-        <table class="person-table">
-          <thead>
-            <tr>
-              <th>PERSON</th>
-              <th>PROOFS</th>
-              <th>ISSUES FOUND</th>
-              <th>TICKED OFF</th>
-              <th>LAST UPLOAD</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of personLeaderboard(); track row.person) {
-              <tr>
-                <td><strong>{{ row.person }}</strong></td>
-                <td class="person-bar-cell">
-                  <span>{{ row.proofs }}</span>
-                  <div class="mini-progress-track">
-                    <div class="mini-progress-fill" [style.width.%]="row.barPct"></div>
-                  </div>
-                </td>
-                <td>{{ row.issues }}</td>
-                <td>{{ row.fixed }} ({{ row.tickedPct }}%)</td>
-                <td>{{ row.lastUpload | date:'MMM d, y' }}</td>
-              </tr>
-            } @empty {
-              <tr>
-                <td colspan="5" class="empty-state-text">No proofs found in this date range.</td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Developer Settings Panel -->
-      <div class="dashboard-panel dev-settings-panel">
-        <div class="panel-header">
-          <div>
-            <h3>Developer Settings</h3>
-            <span class="panel-sub">Configure ingestion pipeline mode, API routing, and debugging tools</span>
+      <!-- ==================================================================
+           TAB C: DEVELOPER SETTINGS
+      =================================================================== -->
+      @if (dashboardTab() === 'dev') {
+        <div class="dashboard-panel dev-settings-panel">
+          <div class="panel-header">
+            <div>
+              <h3>Developer Settings</h3>
+              <span class="panel-sub">Configure ingestion pipeline mode, API routing, and debugging tools</span>
+            </div>
+            <span class="debug-badge">Admin / Dev</span>
           </div>
-          <span class="debug-badge">Admin / Dev</span>
-        </div>
 
-        <div class="dev-settings-grid">
-          <!-- 1. Main Feature: Standard vs Experimental High-Performance Mode -->
-          <div class="dev-setting-card featured">
-            <div class="dev-setting-info">
-              <div class="dev-setting-title-row">
-                <strong>Ingestion Engine Mode</strong>
-                <span class="mode-status-tag" [class.experimental]="pipelinePhase() === 2">
-                  {{ pipelinePhase() === 2 ? 'Experimental (Phase 2)' : 'Standard (Phase 1)' }}
-                </span>
+          <div class="dev-settings-grid">
+            <div class="dev-setting-card featured">
+              <div class="dev-setting-info">
+                <div class="dev-setting-title-row">
+                  <strong>Ingestion Engine Mode</strong>
+                  <span class="mode-status-tag" [class.experimental]="pipelinePhase() === 2">
+                    {{ pipelinePhase() === 2 ? 'Experimental (Phase 2)' : 'Standard (Phase 1)' }}
+                  </span>
+                </div>
+                <p>
+                  Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
+                </p>
               </div>
-              <p>
-                Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
-              </p>
+
+              <div class="segmented-toggle" role="group" aria-label="Ingestion Engine Mode">
+                <button
+                  type="button"
+                  class="seg-btn"
+                  [class.active]="pipelinePhase() === 1"
+                  (click)="setPipelinePhase(1)"
+                >
+                  Standard PDF
+                </button>
+                <button
+                  type="button"
+                  class="seg-btn"
+                  [class.active]="pipelinePhase() === 2"
+                  (click)="setPipelinePhase(2)"
+                >
+                  High-Performance (Token Saver)
+                </button>
+              </div>
             </div>
 
-            <div class="segmented-toggle" role="group" aria-label="Ingestion Engine Mode">
-              <button
-                type="button"
-                class="seg-btn"
-                [class.active]="pipelinePhase() === 1"
-                (click)="setPipelinePhase(1)"
-              >
-                Standard PDF
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                [class.active]="pipelinePhase() === 2"
-                (click)="setPipelinePhase(2)"
-              >
-                High-Performance (Token Saver)
-              </button>
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Developer / Raw JSON Drawer</strong>
+                <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
+              </div>
+              <label class="switch-control">
+                <input
+                  type="checkbox"
+                  [checked]="enableRawDrawer()"
+                  (change)="toggleRawDrawerSetting()"
+                />
+                <span class="switch-slider"></span>
+              </label>
             </div>
-          </div>
 
-          <!-- 2. Raw JSON Drawer Toggle -->
-          <div class="dev-setting-card">
-            <div class="dev-setting-info">
-              <strong>Developer / Raw JSON Drawer</strong>
-              <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Auto-check "Client" on Confirmation Items</strong>
+                <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
+              </div>
+              <label class="switch-control">
+                <input
+                  type="checkbox"
+                  [checked]="autoFlagClientConfirm()"
+                  (change)="toggleAutoFlagClient()"
+                />
+                <span class="switch-slider"></span>
+              </label>
             </div>
-            <label class="switch-control">
-              <input
-                type="checkbox"
-                [checked]="enableRawDrawer()"
-                (change)="toggleRawDrawerSetting()"
-              />
-              <span class="switch-slider"></span>
-            </label>
-          </div>
 
-          <!-- 3. Auto-Check "Send to Client" -->
-          <div class="dev-setting-card">
-            <div class="dev-setting-info">
-              <strong>Auto-check "Client" on Confirmation Items</strong>
-              <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
-            </div>
-            <label class="switch-control">
-              <input
-                type="checkbox"
-                [checked]="autoFlagClientConfirm()"
-                (change)="toggleAutoFlagClient()"
-              />
-              <span class="switch-slider"></span>
-            </label>
-          </div>
-
-          <!-- 4. Backend API Base URL & Reset -->
-          <div class="dev-setting-card">
-            <div class="dev-setting-info">
-              <strong>Backend API Endpoint</strong>
-              <p>Target .NET Kestrel server URL for proof runs and history sync.</p>
-            </div>
-            <div class="dev-endpoint-controls">
-              <input
-                type="text"
-                class="dev-text-input"
-                [ngModel]="apiEndpoint()"
-                (ngModelChange)="updateApiEndpoint($event)"
-              />
-              <button type="button" class="toolbar-btn danger" (click)="resetLocalDevSettings()">
-                Reset Defaults
-              </button>
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Backend API Endpoint</strong>
+                <p>Target .NET Kestrel server URL for proof runs and history sync.</p>
+              </div>
+              <div class="dev-endpoint-controls">
+                <input
+                  type="text"
+                  class="dev-text-input"
+                  [ngModel]="apiEndpoint()"
+                  (ngModelChange)="updateApiEndpoint($event)"
+                />
+                <button type="button" class="toolbar-btn danger" (click)="resetLocalDevSettings()">
+                  Reset Defaults
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      }
     </section>
   }
 </div>

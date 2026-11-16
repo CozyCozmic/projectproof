@@ -5,7 +5,22 @@ import { HttpClient } from '@angular/common/http';
 
 export type ProofMode = 'standard' | 'prepress' | 'compare' | 'initial';
 export type DashboardRange = 'week' | '7d' | 'month' | '30d' | 'all';
+export type DashboardTab = 'analytics' | 'users' | 'dev';
 export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done' | 'hallucinated';
+export type UserRole = 'Admin' | 'Proofreader' | 'Designer' | 'Viewer';
+
+export interface AppUser {
+  id: string;
+  name: string;
+  role: UserRole;
+  active: boolean;
+  createdAtUtc: string;
+  lastActiveUtc?: string;
+  proofsRun: number;
+  inputTokens: number;
+  outputTokens: number;
+  itemsChecked: number;
+}
 
 export interface ReviewItem {
   id?: number;
@@ -14,7 +29,6 @@ export interface ReviewItem {
   correction: string;
   why: string;
   confirm: boolean;
-  // 3 toggleable team checkboxes synced across sessions
   check1: boolean; // DONE
   check2: boolean; // HALLUCINATED
   check3: boolean; // SEND TO CLIENT
@@ -45,6 +59,8 @@ export interface ProofSummary {
   fixedCount?: number;
   hallucinatedCount?: number;
   totalCount?: number;
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 @Component({
@@ -58,10 +74,24 @@ export class ProofDeskComponent implements OnInit {
   private http = inject(HttpClient);
   readonly Math = Math;
 
-  // Navigation & Mode State
+  // Navigation & View State
   activeView = signal<'workspace' | 'dashboard'>('workspace');
+  dashboardTab = signal<DashboardTab>('analytics');
   selectedMode = signal<ProofMode>('standard');
   activeFilter = signal<IssueFilter>('all');
+
+  // User Management State (Starts empty by default; persisted in localStorage)
+  users = signal<AppUser[]>(this.loadStoredUsers());
+  selectedUserId = signal<string>(localStorage.getItem('pd_active_user_id') || '');
+  newUserName = signal<string>('');
+  newUserRole = signal<UserRole>('Proofreader');
+
+  // Active User Computed Helpers
+  activeUsers = computed(() => this.users().filter((u) => u.active));
+  currentUser = computed(() => {
+    const id = this.selectedUserId();
+    return this.activeUsers().find((u) => u.id === id) ?? this.activeUsers()[0] ?? null;
+  });
 
   // Upload & Processing State
   selectedFile = signal<File | null>(null);
@@ -109,7 +139,8 @@ export class ProofDeskComponent implements OnInit {
       (p) =>
         p.jobNumber?.toLowerCase().includes(q) ||
         p.clientName?.toLowerCase().includes(q) ||
-        p.projectName?.toLowerCase().includes(q)
+        p.projectName?.toLowerCase().includes(q) ||
+        p.createdByUser?.toLowerCase().includes(q)
     );
   });
 
@@ -168,10 +199,14 @@ export class ProofDeskComponent implements OnInit {
   dashboardStats = computed(() => {
     const list = this.dashboardFilteredProofs();
     const totalProofs = list.length;
-    const peopleCount = new Set(list.map((p) => p.createdByUser || 'Alex')).size;
+    const peopleCount = this.users().length;
     const totalIssues = list.reduce((sum, p) => sum + (p.totalCount ?? 0), 0);
     const totalFixed = list.reduce((sum, p) => sum + (p.fixedCount ?? 0), 0);
     const hallucinatedCount = list.reduce((sum, p) => sum + (p.hallucinatedCount ?? 0), 0);
+    const totalTokens = this.users().reduce(
+      (sum, u) => sum + u.inputTokens + u.outputTokens,
+      0
+    );
     const tickedPct = totalIssues > 0 ? Math.round((totalFixed / totalIssues) * 100) : 0;
     const hallucinatedPct =
       totalIssues > 0 ? ((hallucinatedCount / totalIssues) * 100).toFixed(1) : '0.0';
@@ -185,32 +220,61 @@ export class ProofDeskComponent implements OnInit {
       tickedPct,
       hallucinatedCount,
       hallucinatedPct,
+      totalTokens,
     };
   });
 
-  // Aggregated "By Person" Leaderboard for Admin Dashboard
+  // Aggregated "By Person" Leaderboard combining User Registry + Proof Telemetry
   personLeaderboard = computed(() => {
     const list = this.dashboardFilteredProofs();
+    const registeredUsers = this.users();
+
     const grouped = new Map<
       string,
-      { person: string; proofs: number; issues: number; fixed: number; lastUpload: string }
+      {
+        person: string;
+        role: string;
+        proofs: number;
+        issues: number;
+        fixed: number;
+        tokens: number;
+        lastUpload: string;
+      }
     >();
 
+    // Seed with all registered users so admins see 0-proof users too
+    for (const u of registeredUsers) {
+      grouped.set(u.name, {
+        person: u.name,
+        role: u.role,
+        proofs: u.proofsRun,
+        issues: 0,
+        fixed: u.itemsChecked,
+        tokens: u.inputTokens + u.outputTokens,
+        lastUpload: u.lastActiveUtc || u.createdAtUtc,
+      });
+    }
+
     for (const item of list) {
-      const person = item.createdByUser || 'Alex';
+      const person = item.createdByUser || 'Unassigned';
       const existing = grouped.get(person);
+      const itemTokens = (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
+
       if (!existing) {
         grouped.set(person, {
           person,
+          role: 'Team',
           proofs: 1,
           issues: item.totalCount ?? 0,
           fixed: item.fixedCount ?? 0,
+          tokens: itemTokens,
           lastUpload: item.createdAtUtc,
         });
       } else {
-        existing.proofs += 1;
+        existing.proofs = Math.max(existing.proofs, 1);
         existing.issues += item.totalCount ?? 0;
-        existing.fixed += item.fixedCount ?? 0;
+        existing.fixed = Math.max(existing.fixed, item.fixedCount ?? 0);
+        existing.tokens = Math.max(existing.tokens, itemTokens);
         if (new Date(item.createdAtUtc) > new Date(existing.lastUpload)) {
           existing.lastUpload = item.createdAtUtc;
         }
@@ -218,7 +282,7 @@ export class ProofDeskComponent implements OnInit {
     }
 
     const rows = Array.from(grouped.values()).sort((a, b) => b.proofs - a.proofs);
-    const maxProofs = rows.length > 0 ? Math.max(...rows.map((r) => r.proofs)) : 1;
+    const maxProofs = rows.length > 0 ? Math.max(1, ...rows.map((r) => r.proofs)) : 1;
 
     return rows.map((r) => ({
       ...r,
@@ -232,6 +296,108 @@ export class ProofDeskComponent implements OnInit {
     this.loadHistory();
   }
 
+  // ========================================================================
+  // USER MANAGEMENT METHODS
+  // ========================================================================
+  private loadStoredUsers(): AppUser[] {
+    try {
+      const raw = localStorage.getItem('pd_users');
+      return raw ? (JSON.parse(raw) as AppUser[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveUsers(next: AppUser[]): void {
+    this.users.set(next);
+    localStorage.setItem('pd_users', JSON.stringify(next));
+  }
+
+  selectUser(userId: string): void {
+    this.selectedUserId.set(userId);
+    localStorage.setItem('pd_active_user_id', userId);
+    this.touchUserActivity(userId, {});
+  }
+
+  addUser(): void {
+    const name = this.newUserName().trim();
+    if (!name) return;
+
+    const newUser: AppUser = {
+      id: `usr-${Date.now()}`,
+      name,
+      role: this.newUserRole(),
+      active: true,
+      createdAtUtc: new Date().toISOString(),
+      proofsRun: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      itemsChecked: 0,
+    };
+
+    const updated = [...this.users(), newUser];
+    this.saveUsers(updated);
+    this.newUserName.set('');
+
+    // Auto-select if this is the first active user
+    if (!this.currentUser()) {
+      this.selectUser(newUser.id);
+    }
+  }
+
+  toggleUserAccess(userId: string): void {
+    const updated = this.users().map((u) =>
+      u.id === userId ? { ...u, active: !u.active } : u
+    );
+    this.saveUsers(updated);
+
+    // If current user was suspended, switch to first remaining active user
+    if (this.selectedUserId() === userId) {
+      const nextActive = updated.find((u) => u.active);
+      this.selectUser(nextActive ? nextActive.id : '');
+    }
+  }
+
+  updateUserRole(userId: string, role: UserRole): void {
+    const updated = this.users().map((u) =>
+      u.id === userId ? { ...u, role } : u
+    );
+    this.saveUsers(updated);
+  }
+
+  deleteUser(userId: string): void {
+    const updated = this.users().filter((u) => u.id !== userId);
+    this.saveUsers(updated);
+    if (this.selectedUserId() === userId) {
+      const nextActive = updated.find((u) => u.active);
+      this.selectUser(nextActive ? nextActive.id : '');
+    }
+  }
+
+  private touchUserActivity(
+    userId: string,
+    delta: { proofsRun?: number; inputTokens?: number; outputTokens?: number; itemsChecked?: number }
+  ): void {
+    if (!userId) return;
+    const now = new Date().toISOString();
+    const updated = this.users().map((u) =>
+      u.id === userId
+        ? {
+            ...u,
+            lastActiveUtc: now,
+            proofsRun: u.proofsRun + (delta.proofsRun ?? 0),
+            inputTokens: u.inputTokens + (delta.inputTokens ?? 0),
+            outputTokens: u.outputTokens + (delta.outputTokens ?? 0),
+            itemsChecked: Math.max(0, u.itemsChecked + (delta.itemsChecked ?? 0)),
+          }
+        : u
+    );
+    this.saveUsers(updated);
+  }
+
+  // ========================================================================
+  // NAVIGATION & FILTERING
+  // ========================================================================
   setView(view: 'workspace' | 'dashboard'): void {
     this.activeView.set(view);
   }
@@ -283,6 +449,9 @@ export class ProofDeskComponent implements OnInit {
     }
   }
 
+  // ========================================================================
+  // API & PROOF EXECUTION
+  // ========================================================================
   loadHistory(): void {
     this.http.get<ProofSummary[]>(`${this.apiEndpoint()}/api/proofs`).subscribe({
       next: (rows) => {
@@ -308,12 +477,14 @@ export class ProofDeskComponent implements OnInit {
         clientName: 'Omni Scottsdale Resort',
         projectName: '2023 Brand Standard In-Room',
         createdAtUtc: new Date().toISOString(),
-        createdByUser: 'Alex',
+        createdByUser: this.currentUser()?.name || 'Unassigned',
         timeElapsedMs: 4200,
         status: 'In Progress',
         fixedCount: 0,
         hallucinatedCount: 0,
         totalCount: 3,
+        inputTokens: 14200,
+        outputTokens: 3850,
       },
     ]);
   }
@@ -402,6 +573,7 @@ export class ProofDeskComponent implements OnInit {
     const file = this.selectedFile();
     if (!file || this.isLoading()) return;
 
+    const activeUser = this.currentUser();
     this.isLoading.set(true);
     this.activeFilter.set('all');
     this.statusMessage.set(
@@ -414,6 +586,10 @@ export class ProofDeskComponent implements OnInit {
     formData.append('file', file);
     formData.append('mode', this.selectedMode());
     formData.append('phase', String(this.pipelinePhase()));
+    if (activeUser) {
+      formData.append('userId', activeUser.id);
+      formData.append('userName', activeUser.name);
+    }
 
     this.http.post<any>(`${this.apiEndpoint()}/api/proof`, formData).subscribe({
       next: (res) => {
@@ -423,6 +599,16 @@ export class ProofDeskComponent implements OnInit {
         this.proofResult.set(normalized);
         this.rawJsonDump.set(JSON.stringify(res, null, 2));
         this.isLoading.set(false);
+
+        // Record proof & token telemetry for active user
+        if (activeUser) {
+          this.touchUserActivity(activeUser.id, {
+            proofsRun: 1,
+            inputTokens: res.inputTokens ?? 14000,
+            outputTokens: res.outputTokens ?? 3500,
+          });
+        }
+
         this.loadHistory();
       },
       error: (err) => {
@@ -466,7 +652,6 @@ export class ProofDeskComponent implements OnInit {
     };
   }
 
-  // Toggle any of the 3 checkboxes (DONE, HALLUCINATED, SEND TO CLIENT)
   toggleCheckbox(
     section: 'mustFix' | 'consistency',
     index: number,
@@ -490,7 +675,12 @@ export class ProofDeskComponent implements OnInit {
     };
     this.proofResult.set(updatedResult);
 
-    // Immediately sync sidebar card progress & dashboard counts
+    // Track checkbox activity on active user
+    const activeUser = this.currentUser();
+    if (activeUser && box === 'check1') {
+      this.touchUserActivity(activeUser.id, { itemsChecked: nextVal ? 1 : -1 });
+    }
+
     const proofId = this.activeProofId();
     if (proofId) {
       const total = updatedResult.mustFix.length + updatedResult.consistency.length;
@@ -524,6 +714,7 @@ export class ProofDeskComponent implements OnInit {
             check1: target.check1,
             check2: target.check2,
             check3: target.check3,
+            updatedByUser: activeUser?.name,
           })
           .subscribe({
             error: (err) => console.warn('Checkbox sync endpoint not yet wired:', err),
@@ -532,7 +723,9 @@ export class ProofDeskComponent implements OnInit {
     }
   }
 
-  // Generates the formatted printable PDF report matching 419786 Manzanita Steakhouse layout
+  // ========================================================================
+  // PDF, TEXT & CSV EXPORTS
+  // ========================================================================
   downloadClientReportPdf(clientOnly: boolean = true): void {
     const res = this.proofResult();
     if (!res) return;
@@ -767,17 +960,7 @@ export class ProofDeskComponent implements OnInit {
 
     const escape = (val: string) => `"${(val || '').replace(/"/g, '""')}"`;
     const rows = [
-      [
-        'Section',
-        '#',
-        'Done',
-        'Hallucinated',
-        'SendToClient',
-        'Where',
-        'Problem',
-        'Correction',
-        'Why',
-      ],
+      ['Section', '#', 'Done', 'Hallucinated', 'SendToClient', 'Where', 'Problem', 'Correction', 'Why'],
       ...res.mustFix.map((m, i) => [
         'Must Fix',
         String(i + 1),
@@ -809,16 +992,17 @@ export class ProofDeskComponent implements OnInit {
     const list = this.dashboardFilteredProofs();
     const escape = (val: string) => `"${(val || '').replace(/"/g, '""')}"`;
     const rows = [
-      ['Job #', 'Client', 'Project', 'User', 'Date', 'Fixed', 'Hallucinated', 'Total Issues', 'Status'],
+      ['Job #', 'Client', 'Project', 'User', 'Date', 'Fixed', 'Hallucinated', 'Total Issues', 'Tokens', 'Status'],
       ...list.map((p) => [
         escape(p.jobNumber),
         escape(p.clientName),
         escape(p.projectName),
-        escape(p.createdByUser || 'Alex'),
+        escape(p.createdByUser || 'Unassigned'),
         escape(p.createdAtUtc),
         String(p.fixedCount ?? 0),
         String(p.hallucinatedCount ?? 0),
         String(p.totalCount ?? 0),
+        String((p.inputTokens ?? 0) + (p.outputTokens ?? 0)),
         escape(p.status),
       ]),
     ];
