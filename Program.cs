@@ -9,18 +9,28 @@ using projectproof.Models;
 using projectproof.Services;
 using UglyToad.PdfPig;
 
+using projectproof.Data;
+
 using projectproof.BackendServices;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Configuration (API key, schema, JSON options)
+// Configuration (API key, schema, JSON options, db connection string)
 var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
 if (string.IsNullOrWhiteSpace(API_Key))
 {
     throw new NullReferenceException("ANTHROPIC_API_KEY is empty.");
 }
 
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.ReferenceHandler =
+        System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
+});
+
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 //int activePhase = 1;
 
 var reviewItem = new
@@ -91,6 +101,7 @@ builder.Services.AddSingleton<IProofRepository, InMemoryProofRepository>();
 //pdf to image renderer
 builder.Services.AddSingleton<PDFPageReader>();
 
+builder.Services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
 
 var app = builder.Build();
 
@@ -355,45 +366,81 @@ app.MapPost("/api/proof", async (
     }
 }).DisableAntiforgery();
 
-// GET /api/proofs?search=...
-// Returns summaries of recent proof runs for the "Team proofs" sidebar search
-app.MapGet("/api/proofs", async (string? search, IProofRepository repo) =>
-{
-    var records = await repo.GetHistoryAsync(search);
-    var summary = records.Select(r => new
-    {
-        r.Id,
-        r.JobNumber,
-        r.ClientName,
-        r.ProjectName,
-        r.CreatedAtUtc,
-        r.TimeElapsedMs,
-        r.Status
-    });
 
-    return Results.Ok(summary);
+
+
+
+// database junk
+
+
+// pull runs from db
+app.MapGet("/api/proofruns", async (AppDbContext db) =>
+{
+    var runs = await db.ProofRuns.ToListAsync();
+    return Results.Ok(runs);
 });
 
-// GET /api/proofs/{id}
-// Loads an existing proof from memory without making a new Claude API call
-app.MapGet("/api/proofs/{id:guid}", async (Guid id, IProofRepository repo) =>
+
+// view all users
+app.MapGet("/api/users", async (AppDbContext db) =>
 {
-    var record = await repo.GetByIdAsync(id);
-    if (record is null)
+    var users = await db.AppUsers.ToListAsync();
+    return Results.Ok(users);
+});
+
+// filter specific runs from db
+app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
+{
+    var run = await db.ProofRuns.Include(p => p.ProofItems).FirstOrDefaultAsync(p => p.RunId == id);
+
+    return run == null ? Results.NotFound() : Results.Ok(run);
+});
+
+//add run to db
+app.MapPost("/api/proofruns", async (ProofRun run, AppDbContext db) =>
+{
+    run.CreatedAtUtc = DateTime.UtcNow;
+    db.ProofRuns.Add(run);
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/proofruns/{run.RunId}", run);
+});
+
+app.MapPost("/api/users", async (AppUser user, AppDbContext db) =>
+{
+    //any user created through the frontend will always have permissions dropped for the time being.
+    user.IsAdmin = false;
+    db.AppUsers.Add(user);
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/proofruns/{user.UserId}", user);
+});
+
+//update existing run
+app.MapPut("/api/proofruns", async (int id, ProofRun run, AppDbContext db) =>
+{
+    var existing_run = await db.ProofRuns.FirstOrDefaultAsync(p => p.RunId == id);
+
+    if (existing_run == null)
     {
         return Results.NotFound();
     }
 
-    return Results.Ok(new
-    {
-        record.Id,
-        record.JobNumber,
-        record.ClientName,
-        record.ProjectName,
-        record.TimeElapsedMs,
-        record.CreatedAtUtc,
-        result = JsonSerializer.Deserialize<JsonElement>(record.ResultJson)
-    });
+    existing_run.JobNum = run.JobNum;
+    existing_run.ClientName = run.ClientName;
+    existing_run.ProjectName = run.ProjectName;
+    existing_run.ProofNum = run.ProofNum;
+    existing_run.ProofNum = run.ProofNum;
+    existing_run.ProofType = run.ProofType;
+    existing_run.Status = run.Status;
+    existing_run.TimeElapsed = run.TimeElapsed;
+    existing_run.InputTokens = run.InputTokens;
+    existing_run.OutputTokens = run.OutputTokens;
+    existing_run.VerifiedTermsJson = run.VerifiedTermsJson;
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(existing_run);
 });
 
 // Start the server

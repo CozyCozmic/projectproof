@@ -1,23 +1,155 @@
+using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
+using Microting.EntityFrameworkCore.MySql.Scaffolding.Internal;
 using projectproof.Models;
 
 namespace projectproof.Data;
 
-public class AppDbContext : DbContext
+public partial class AppDbContext : DbContext
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) {}
+    public AppDbContext()
+    {
+    }
 
-    public DbSet<ProofRecord> Proofs => Set<ProofRecord>();
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<AppUser> AppUsers { get; set; }
+
+    public virtual DbSet<ProofItem> ProofItems { get; set; }
+
+    public virtual DbSet<ProofRun> ProofRuns { get; set; }
+
+    public virtual DbSet<Test> Tests { get; set; }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        => optionsBuilder.UseMySql("name=ConnectionStrings:DefaultConnection", Microsoft.EntityFrameworkCore.ServerVersion.Parse("8.0.46-mysql"));
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        base.OnModelCreating(modelBuilder);
+        modelBuilder
+            .UseCollation("utf8mb4_0900_ai_ci")
+            .HasCharSet("utf8mb4");
 
-        // Fast lookups for search and chronological sorting
-        modelBuilder.Entity<ProofRecord>()
-            .HasIndex(p => p.JobNumber);
+        modelBuilder.Entity<AppUser>(entity =>
+        {
+            entity.HasKey(e => e.UserId).HasName("PRIMARY");
 
-        modelBuilder.Entity<ProofRecord>()
-            .HasIndex(p => p.CreatedAtUtc);
+            entity.ToTable("APP_USER");
+
+            entity.HasIndex(e => e.DisplayName, "DISPLAY_NAME").IsUnique();
+
+            entity.HasIndex(e => e.Email, "EMAIL").IsUnique();
+
+            entity.Property(e => e.UserId)
+                .ValueGeneratedNever()
+                .HasColumnName("USER_ID");
+            entity.Property(e => e.DisplayName)
+                .HasMaxLength(50)
+                .HasColumnName("DISPLAY_NAME");
+            entity.Property(e => e.Email)
+                .HasMaxLength(50)
+                .HasColumnName("EMAIL");
+            entity.Property(e => e.IsAdmin).HasColumnName("IS_ADMIN");
+        });
+
+        modelBuilder.Entity<ProofItem>(entity =>
+        {
+            entity.HasKey(e => e.ItemId).HasName("PRIMARY");
+
+            entity.ToTable("PROOF_ITEM");
+
+            entity.HasIndex(e => e.ProofRunId, "FK_PROOF_ITEM_PROOF_RUN");
+
+            entity.Property(e => e.ItemId).HasColumnName("ITEM_ID");
+            entity.Property(e => e.Correction)
+                .HasColumnType("text")
+                .HasColumnName("CORRECTION");
+            entity.Property(e => e.IsDone).HasColumnName("IS_DONE");
+            entity.Property(e => e.IsHallucinated).HasColumnName("IS_HALLUCINATED");
+            entity.Property(e => e.IsSentToClient).HasColumnName("IS_SENT_TO_CLIENT");
+            entity.Property(e => e.ItemIndex).HasColumnName("ITEM_INDEX");
+            entity.Property(e => e.Problem)
+                .HasColumnType("text")
+                .HasColumnName("PROBLEM");
+            entity.Property(e => e.ProofRunId).HasColumnName("PROOF_RUN_ID");
+            entity.Property(e => e.Section)
+                .HasColumnType("enum('mustFix','consistency','clientReview','coverPage')")
+                .HasColumnName("SECTION");
+            entity.Property(e => e.WhereLocation)
+                .HasMaxLength(255)
+                .HasColumnName("WHERE_LOCATION");
+
+            entity.HasOne(d => d.ProofRun).WithMany(p => p.ProofItems)
+                .HasForeignKey(d => d.ProofRunId)
+                .HasConstraintName("FK_PROOF_ITEM_PROOF_RUN");
+        });
+
+        modelBuilder.Entity<ProofRun>(entity =>
+        {
+            entity.HasKey(e => e.RunId).HasName("PRIMARY");
+
+            entity.ToTable("PROOF_RUN");
+
+            entity.HasIndex(e => e.SubmittingUserId, "FK_USER");
+
+            entity.Property(e => e.RunId).HasColumnName("RUN_ID");
+            entity.Property(e => e.ClientName)
+                .HasMaxLength(50)
+                .HasColumnName("CLIENT_NAME");
+            entity.Property(e => e.CreatedAtUtc)
+                .HasMaxLength(6)
+                .HasDefaultValueSql("CURRENT_TIMESTAMP(6)")
+                .HasColumnName("CREATED_AT_UTC");
+            entity.Property(e => e.InputTokens).HasColumnName("INPUT_TOKENS");
+            entity.Property(e => e.JobNum).HasColumnName("JOB_NUM");
+            entity.Property(e => e.OutputTokens).HasColumnName("OUTPUT_TOKENS");
+            entity.Property(e => e.ProjectName)
+                .HasMaxLength(50)
+                .HasColumnName("PROJECT_NAME");
+            entity.Property(e => e.ProofNum).HasColumnName("PROOF_NUM");
+            entity.Property(e => e.ProofType)
+                .HasColumnType("enum('standard','prepress','compare','initial')")
+                .HasColumnName("PROOF_TYPE");
+            entity.Property(e => e.Status)
+                .HasDefaultValueSql("'Pending'")
+                .HasColumnType("enum('Pending','Processing','Completed','Failed')")
+                .HasColumnName("STATUS");
+            entity.Property(e => e.SubmittingUserId).HasColumnName("SUBMITTING_USER_ID");
+            entity.Property(e => e.TimeElapsed)
+                .HasPrecision(10, 2)
+                .HasColumnName("TIME_ELAPSED");
+            entity.Property(e => e.VerifiedTermsJson)
+                .HasColumnType("json")
+                .HasColumnName("VERIFIED_TERMS_JSON");
+
+            entity.HasOne(d => d.SubmittingUser).WithMany(p => p.ProofRuns)
+                .HasForeignKey(d => d.SubmittingUserId)
+                .HasConstraintName("FK_USER");
+        });
+
+        modelBuilder.Entity<Test>(entity =>
+        {
+            entity.HasKey(e => e.JobId).HasName("PRIMARY");
+
+            entity.ToTable("TEST");
+
+            entity.Property(e => e.JobId)
+                .ValueGeneratedNever()
+                .HasColumnName("job_id");
+            entity.Property(e => e.ClientName)
+                .HasMaxLength(50)
+                .HasColumnName("client_name");
+            entity.Property(e => e.UserName)
+                .HasMaxLength(50)
+                .HasColumnName("user_name");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
     }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
 }
