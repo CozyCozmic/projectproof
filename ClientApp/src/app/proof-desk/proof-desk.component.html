@@ -1,320 +1,723 @@
 <div class="proof-desk-container">
   <!-- Top App Navigation / Banner -->
   <header class="app-header">
-    <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
-    <p class="app-subtitle">
-      Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
-    </p>
+    <div class="header-left">
+      <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
+      <p class="app-subtitle">
+        Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
+      </p>
+    </div>
+
+    <div class="header-actions">
+      @if (activeView() === 'workspace') {
+        <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
+          Dashboard
+        </button>
+      } @else {
+        <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
+          &larr; Back to proofs
+        </button>
+      }
+    </div>
   </header>
 
-  <div class="main-content-layout">
-    <!-- LEFT SIDEBAR -->
-    <aside class="sidebar">
-      
-      <!-- Interactive File Drop Zone -->
-      <div class="upload-card">
-        <input
-          type="file"
-          (change)="onFileSelected($event)"
-          accept=".pdf,application/pdf,image/png,image/jpeg"
-        />
-
-        <div class="drop-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-            <path d="M9 15l2 2 4-4"></path>
-          </svg>
+  <!-- ======================================================================
+       VIEW 1: MAIN PROOFING WORKSPACE
+  ======================================================================= -->
+  @if (activeView() === 'workspace') {
+    <div class="main-content-layout">
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+        <!-- 4 Proofing Mode Tabs -->
+        <div class="mode-tabs-grid" role="tablist" aria-label="Proofing Mode">
+          <button
+            type="button"
+            class="mode-tab"
+            [class.active]="selectedMode() === 'standard'"
+            (click)="setMode('standard')"
+          >
+            Standard proof
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            [class.active]="selectedMode() === 'prepress'"
+            (click)="setMode('prepress')"
+          >
+            Pre-press (client files)
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            [class.active]="selectedMode() === 'compare'"
+            (click)="setMode('compare')"
+          >
+            Compare menus
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            [class.active]="selectedMode() === 'initial'"
+            (click)="setMode('initial')"
+          >
+            Initial proofread
+          </button>
         </div>
 
-        @if (selectedFile(); as file) {
-          <h2 class="selected-filename">{{ file.name }}</h2>
-          <p class="selected-meta">{{ (file.size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
-        } @else {
-          <h2>Drop a menu proof here</h2>
-          <p>PDF from InDesign, or JPG/PNG page images &middot; or click to choose</p>
-        }
-      </div>
-
-      <!-- Execution Action Button -->
-      <button
-        class="run-proof-btn"
-        (click)="onSubmitProof()"
-        [disabled]="!selectedFile() || isLoading()"
-      >
-        {{ isLoading() ? 'Processing...' : 'Run Proof' }}
-      </button>
-
-      <!-- Historical Proof Search Filter -->
-      <div class="history-card">
-        <h3>Team proofs</h3>
-        <label for="search" class="search-field-label">Search the history</label>
-        <div class="search-wrapper">
-          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
+        <!-- Interactive File Drop Zone -->
+        <div
+          class="upload-card"
+          [class.dragging]="isDragging()"
+          (dragover)="isDragging.set(true)"
+          (dragleave)="isDragging.set(false)"
+          (drop)="isDragging.set(false)"
+        >
           <input
-            type="text"
-            id="search"
-            placeholder="Job #, client or project"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="searchQuery.set($event)"
+            type="file"
+            (change)="onFileSelected($event)"
+            accept=".pdf,application/pdf,image/png,image/jpeg"
           />
+
+          <div class="drop-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <path d="M9 15l2 2 4-4"></path>
+            </svg>
+          </div>
+
+          @if (selectedFile(); as file) {
+            <h2 class="selected-filename">{{ file.name }}</h2>
+            <p class="selected-meta">{{ (file.size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
+          } @else {
+            <h2>Drop a menu proof here</h2>
+            <p>PDF from InDesign, or JPG/PNG page images &middot; Queue several PDFs or click to choose</p>
+          }
         </div>
-        <div class="history-card-footer">
-          Open this page in Claude to use it.
-        </div>
-      </div>
-    </aside>
 
-    <!-- RIGHT CONTENT AREA -->
-    <main class="content-area">
+        <!-- Execution Action Button -->
+        <button
+          class="run-proof-btn"
+          (click)="onSubmitProof()"
+          [disabled]="!selectedFile() || isLoading()"
+        >
+          {{ isLoading() ? 'Processing...' : 'Run Proof' }}
+        </button>
 
-      <!-- DEFAULT STATE: How it works -->
-      @if (!proofResult() && !isLoading()) {
-        <section class="instructions">
-          <p class="section-badge">How it works</p>
-          <h2>Menu proofing, the way a menu editor reads</h2>
-          <div class="divider"></div>
+        <!-- Historical Proof Search Filter + Clickable List -->
+        <div class="history-card">
+          <div class="history-header-row">
+            <h3>Team proofs</h3>
+            <span class="proof-count-label">{{ filteredHistory().length }} PROOFS</span>
+          </div>
 
-          <ol class="instructions-list">
-            <li>
-              <strong>Drop the PageProof PDF</strong> on the left. Spreads are split into left and right pages automatically.
-            </li>
-            <li>
-              <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
-            </li>
-            <li>
-              <strong>It skips book rules:</strong> lowercase descriptions, fragments, no $ signs and missing periods are fine on a menu.
-            </li>
-            <li>
-              <strong>Your designer works the sheet:</strong> each fix is numbered, quotes the exact text to search for, and has a checkbox the whole team sees.
-            </li>
-          </ol>
+          <label for="search" class="search-field-label">Search the history</label>
+          <div class="search-wrapper">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              id="search"
+              placeholder="Job #, client or project"
+              [ngModel]="searchQuery()"
+              (ngModelChange)="searchQuery.set($event)"
+            />
+          </div>
 
-          <p class="instructions-footer">
-            Each proof run uses the Claude plan of whoever drops the file. Claude will ask permission the first time. Always do a final human read before approving.
-          </p>
-        </section>
-      }
-
-      <!-- LOADING SPINNER -->
-      @if (isLoading()) {
-        <div class="spinner-container">
-          <div class="spinner"></div>
-          <p class="status-text">{{ statusMessage() }}</p>
-        </div>
-      }
-
-      <!-- PROOF RESULTS VIEW -->
-      @if (proofResult(); as result) {
-        <div class="results">
-
-          <!-- Job Metadata Header -->
-          <header class="results-header">
-            <div class="header-job-info">
-              <span class="job-tag">Job #{{ result.job || 'N/A' }}</span>
-              <h2>{{ result.project || 'Untitled Project' }}</h2>
-            </div>
-            <div class="results-meta">
-              <span><strong>Client:</strong> {{ result.client }}</span>
-              <span class="meta-separator">&bull;</span>
-              <span><strong>Proof:</strong> {{ result.proof }}</span>
-            </div>
-          </header>
-
-          <!-- ======================================
-               1. MUST FIX ACCORDION
-          ======================================= -->
-          <details open class="result-accordion">
-            <summary class="accordion-summary">
-              <span class="summary-title">1. Must Fix</span>
-              <span class="count-pill danger">{{ result.mustFix.length }} issues</span>
-            </summary>
-
-            <div class="accordion-body">
-              @if (result.mustFix.length > 0) {
-                <div class="issues-list">
-                  @for (item of result.mustFix; track $index) {
-                    <article class="issue-card">
-                      <div class="issue-top-bar">
-                        <div class="issue-index">#{{ $index + 1 }}</div>
-                        <div class="issue-location">{{ item.where }}</div>
-                        @if (item.confirm) {
-                          <span class="confirmation-badge">Needs Confirmation</span>
-                        }
-                      </div>
-
-                      <div class="issue-body">
-                        <div class="diff-block original">
-                          <span class="diff-label">Current text</span>
-                          <div class="diff-text">{{ item.problem }}</div>
-                        </div>
-                        <div class="diff-block replacement">
-                          <span class="diff-label">Recommended fix</span>
-                          <div class="diff-text highlight">{{ item.correction }}</div>
-                        </div>
-                      </div>
-
-                      @if (item.why) {
-                        <div class="issue-reason">
-                          <span class="reason-label">Editorial note:</span> {{ item.why }}
-                        </div>
-                      }
-                    </article>
+          <div class="history-list">
+            @for (item of filteredHistory(); track item.id) {
+              <button
+                type="button"
+                class="history-item-btn"
+                [class.selected]="activeProofId() === item.id"
+                (click)="selectHistoryItem(item)"
+              >
+                <div class="history-item-title">{{ item.projectName || 'Untitled Proof' }}</div>
+                <div class="history-item-sub">
+                  {{ item.clientName }} &middot; Job #{{ item.jobNumber }}
+                </div>
+                <div class="history-item-meta">
+                  <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
+                  @if (item.status === 'Done') {
+                    <span class="status-badge done">DONE</span>
+                  } @else {
+                    <span class="status-badge progress">{{ item.fixedCount ?? 0 }}/{{ item.totalCount ?? 0 }} fixed</span>
                   }
                 </div>
-              } @else {
-                <p class="empty-state-text">No must-fix corrections found.</p>
-              }
-            </div>
-          </details>
+              </button>
+            } @empty {
+              <p class="empty-history-msg">No saved proofs match your search.</p>
+            }
+          </div>
+        </div>
+      </aside>
 
-          <!-- ======================================
-               2. CONSISTENCY ACCORDION
-          ======================================= -->
-          <details open class="result-accordion">
-            <summary class="accordion-summary">
-              <span class="summary-title">2. Consistency</span>
-              <span class="count-pill warning">{{ result.consistency.length }} issues</span>
-            </summary>
+      <!-- RIGHT CONTENT AREA -->
+      <main class="content-area">
+        <!-- DEFAULT STATE: How it works -->
+        @if (!proofResult() && !isLoading()) {
+          <section class="instructions">
+            <p class="section-badge">How it works</p>
+            <h2>Menu proofing, the way a menu editor reads</h2>
+            <div class="divider"></div>
 
-            <div class="accordion-body">
-              @if (result.consistency.length > 0) {
-                <div class="issues-list">
-                  @for (item of result.consistency; track $index) {
-                    <article class="issue-card">
-                      <div class="issue-top-bar">
-                        <div class="issue-index">#{{ $index + 1 }}</div>
-                        <div class="issue-location">{{ item.where }}</div>
-                        @if (item.confirm) {
-                          <span class="confirmation-badge">Needs Confirmation</span>
-                        }
-                      </div>
+            <ol class="instructions-list">
+              <li>
+                <strong>Drop the PageProof PDF</strong> on the left. Spreads are split into left and right pages automatically.
+              </li>
+              <li>
+                <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
+              </li>
+              <li>
+                <strong>It skips book rules:</strong> lowercase descriptions, fragments, no $ signs and missing periods are fine on a menu.
+              </li>
+              <li>
+                <strong>Your designer works the sheet:</strong> each fix is numbered, quotes the exact text to search for, and has 3 team status checkboxes (Done, Hallucinated, Send to Client) everyone sees.
+              </li>
+            </ol>
+          </section>
+        }
 
-                      <div class="issue-body">
-                        <div class="diff-block original">
-                          <span class="diff-label">Current text</span>
-                          <div class="diff-text">{{ item.problem }}</div>
-                        </div>
-                        <div class="diff-block replacement">
-                          <span class="diff-label">Consistent standard</span>
-                          <div class="diff-text highlight">{{ item.correction }}</div>
-                        </div>
-                      </div>
+        <!-- LOADING SPINNER -->
+        @if (isLoading()) {
+          <div class="spinner-container">
+            <div class="spinner"></div>
+            <p class="status-text">{{ statusMessage() }}</p>
+          </div>
+        }
 
-                      @if (item.why) {
-                        <div class="issue-reason">
-                          <span class="reason-label">Reason:</span> {{ item.why }}
-                        </div>
-                      }
-                    </article>
-                  }
+        <!-- PROOF RESULTS TABLE VIEW -->
+        @if (proofResult(); as result) {
+          <div class="results">
+            <!-- Corrections Sheet Header & Export Toolbar -->
+            <header class="results-header">
+              <p class="sheet-eyebrow">CORRECTIONS SHEET</p>
+              <div class="header-job-info">
+                <h2>{{ result.project || 'Untitled Project' }} &mdash; Proof {{ result.proof || '1' }}</h2>
+              </div>
+              <div class="results-meta">
+                <span>Client <strong>{{ result.client }}</strong></span>
+                <span class="meta-separator">&middot;</span>
+                <span>Job <strong>#{{ result.job || 'N/A' }}</strong></span>
+                @if (activeProofTimestamp()) {
+                  <span class="meta-separator">&middot;</span>
+                  <span>Proofed {{ activeProofTimestamp() | date:'MMM d, y, h:mm a' }}</span>
+                }
+              </div>
+
+              <!-- Action Toolbar Buttons (Client Report PDF is FIRST) -->
+              <div class="sheet-toolbar">
+                <button type="button" class="toolbar-btn primary" (click)="downloadClientReportPdf(true)">
+                  Client report (PDF)
+                </button>
+                <button type="button" class="toolbar-btn" (click)="downloadClientReportPdf(false)">
+                  Download PDF
+                </button>
+                <button type="button" class="toolbar-btn" (click)="copyAsText()">
+                  {{ copySuccess() ? 'Copied!' : 'Copy as text' }}
+                </button>
+                <button type="button" class="toolbar-btn" (click)="downloadCsv()">
+                  Download CSV
+                </button>
+                <button type="button" class="toolbar-btn danger" (click)="deleteCurrentProof()">
+                  Delete
+                </button>
+              </div>
+
+              <!-- Interactive Summary Filter Pills -->
+              <div class="filter-pills-bar">
+                <button
+                  type="button"
+                  class="summary-pill danger"
+                  [class.active]="activeFilter() === 'mustFix'"
+                  (click)="toggleFilter('mustFix')"
+                >
+                  {{ result.mustFix.length }} must fix
+                </button>
+                <button
+                  type="button"
+                  class="summary-pill warning"
+                  [class.active]="activeFilter() === 'consistency'"
+                  (click)="toggleFilter('consistency')"
+                >
+                  {{ result.consistency.length }} consistency
+                </button>
+                <button
+                  type="button"
+                  class="summary-pill info"
+                  [class.active]="activeFilter() === 'confirm'"
+                  (click)="toggleFilter('confirm')"
+                >
+                  {{ needClientOkCount() }} send to client
+                </button>
+                <button
+                  type="button"
+                  class="summary-pill success"
+                  [class.active]="activeFilter() === 'done'"
+                  (click)="toggleFilter('done')"
+                >
+                  {{ fixedIssuesCount() }} done
+                </button>
+                <button
+                  type="button"
+                  class="summary-pill neutral"
+                  [class.active]="activeFilter() === 'hallucinated'"
+                  (click)="toggleFilter('hallucinated')"
+                >
+                  {{ hallucinatedIssuesCount() }} hallucinated
+                </button>
+                <span class="fixed-counter-text">
+                  {{ fixedIssuesCount() }} of {{ totalIssuesCount() }} done
+                </span>
+              </div>
+            </header>
+
+            <!-- ======================================
+                 1. MUST FIX TABLE
+            ======================================= -->
+            @if (activeFilter() !== 'consistency') {
+              <section class="table-section">
+                <div class="table-section-header">
+                  <span class="accent-bar danger"></span>
+                  <h3>Must fix (would print wrong)</h3>
                 </div>
-              } @else {
-                <p class="empty-state-text">No consistency issues found.</p>
-              }
-            </div>
-          </details>
 
-          <!-- ======================================
-               3. CLIENT REVIEW ACCORDION
-          ======================================= -->
-          <details open class="result-accordion">
-            <summary class="accordion-summary">
-              <span class="summary-title">3. Client Review</span>
-              <span class="count-pill neutral">{{ result.clientReview.length }} notes</span>
-            </summary>
+                @if (result.mustFix.length > 0) {
+                  <div class="table-wrapper">
+                    <table class="corrections-table">
+                      <thead>
+                        <tr>
+                          <th class="col-check" title="Designer marked done">DONE</th>
+                          <th class="col-check" title="Flagged as AI hallucination">HALLUC.</th>
+                          <th class="col-check" title="Send question to client">CLIENT</th>
+                          <th class="col-num">#</th>
+                          <th class="col-where">WHERE</th>
+                          <th class="col-problem">PROBLEM (ON THE PROOF)</th>
+                          <th class="col-correction">CORRECTION</th>
+                          <th class="col-why">WHY</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (item of result.mustFix; track $index) {
+                          @if (matchesRowFilter(item)) {
+                            <tr [class.row-resolved]="item.check1">
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-done"
+                                  [checked]="item.check1"
+                                  (change)="toggleCheckbox('mustFix', $index, 'check1')"
+                                  aria-label="Done"
+                                />
+                              </td>
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-hallucinated"
+                                  [checked]="item.check2"
+                                  (change)="toggleCheckbox('mustFix', $index, 'check2')"
+                                  aria-label="Hallucinated"
+                                />
+                              </td>
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-client"
+                                  [checked]="item.check3"
+                                  (change)="toggleCheckbox('mustFix', $index, 'check3')"
+                                  aria-label="Send to client"
+                                />
+                              </td>
+                              <td class="col-num">{{ $index + 1 }}</td>
+                              <td class="col-where">
+                                <div class="where-text">{{ item.where }}</div>
+                                @if (item.confirm || item.check3) {
+                                  <span class="client-ok-badge">ASK CLIENT</span>
+                                }
+                              </td>
+                              <td class="col-problem">
+                                <span class="problem-quote">{{ item.problem }}</span>
+                              </td>
+                              <td class="col-correction">
+                                <span class="correction-quote">{{ item.correction }}</span>
+                              </td>
+                              <td class="col-why">{{ item.why }}</td>
+                            </tr>
+                          }
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <p class="empty-state-text">No must-fix corrections found.</p>
+                }
+              </section>
+            }
 
-            <div class="accordion-body">
+            <!-- ======================================
+                 2. CONSISTENCY TABLE
+            ======================================= -->
+            @if (activeFilter() !== 'mustFix') {
+              <section class="table-section">
+                <div class="table-section-header">
+                  <span class="accent-bar warning"></span>
+                  <h3>Consistency (recommended)</h3>
+                </div>
+
+                @if (result.consistency.length > 0) {
+                  <div class="table-wrapper">
+                    <table class="corrections-table">
+                      <thead>
+                        <tr>
+                          <th class="col-check" title="Designer marked done">DONE</th>
+                          <th class="col-check" title="Flagged as AI hallucination">HALLUC.</th>
+                          <th class="col-check" title="Send question to client">CLIENT</th>
+                          <th class="col-num">#</th>
+                          <th class="col-where">WHERE</th>
+                          <th class="col-problem">PROBLEM (ON THE PROOF)</th>
+                          <th class="col-correction">CORRECTION</th>
+                          <th class="col-why">WHY</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (item of result.consistency; track $index) {
+                          @if (matchesRowFilter(item)) {
+                            <tr [class.row-resolved]="item.check1">
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-done"
+                                  [checked]="item.check1"
+                                  (change)="toggleCheckbox('consistency', $index, 'check1')"
+                                  aria-label="Done"
+                                />
+                              </td>
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-hallucinated"
+                                  [checked]="item.check2"
+                                  (change)="toggleCheckbox('consistency', $index, 'check2')"
+                                  aria-label="Hallucinated"
+                                />
+                              </td>
+                              <td class="col-check">
+                                <input
+                                  type="checkbox"
+                                  class="team-checkbox check-client"
+                                  [checked]="item.check3"
+                                  (change)="toggleCheckbox('consistency', $index, 'check3')"
+                                  aria-label="Send to client"
+                                />
+                              </td>
+                              <td class="col-num">{{ $index + 1 }}</td>
+                              <td class="col-where">
+                                <div class="where-text">{{ item.where }}</div>
+                                @if (item.confirm || item.check3) {
+                                  <span class="client-ok-badge">ASK CLIENT</span>
+                                }
+                              </td>
+                              <td class="col-problem">
+                                <span class="problem-quote">{{ item.problem }}</span>
+                              </td>
+                              <td class="col-correction">
+                                <span class="correction-quote">{{ item.correction }}</span>
+                              </td>
+                              <td class="col-why">{{ item.why }}</td>
+                            </tr>
+                          }
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <p class="empty-state-text">No consistency issues found.</p>
+                }
+              </section>
+            }
+
+            <!-- ======================================
+                 3. FOR CLIENT REVIEW
+            ======================================= -->
+            <section class="notes-section">
+              <div class="table-section-header">
+                <span class="accent-bar info"></span>
+                <h3>For client review</h3>
+              </div>
               @if (result.clientReview.length > 0) {
                 <ul class="bullet-list-card">
-                  @for (item of result.clientReview; track $index) {
-                    <li>{{ item }}</li>
+                  @for (note of result.clientReview; track $index) {
+                    <li>{{ note }}</li>
                   }
                 </ul>
               } @else {
                 <p class="empty-state-text">No client review notes.</p>
               }
-            </div>
-          </details>
+            </section>
 
-          <!-- ======================================
-               4. COVER PAGE ACCORDION
-          ======================================= -->
-          <details open class="result-accordion">
-            <summary class="accordion-summary">
-              <span class="summary-title">4. Cover Page</span>
-              <span class="count-pill neutral">{{ result.coverPage.length }} items</span>
-            </summary>
-
-            <div class="accordion-body">
+            <!-- ======================================
+                 4. PROOF COVER PAGE
+            ======================================= -->
+            <section class="notes-section">
+              <div class="table-section-header">
+                <span class="accent-bar neutral"></span>
+                <h3>Proof cover page (doesn't print)</h3>
+              </div>
               @if (result.coverPage.length > 0) {
                 <ul class="bullet-list-card">
-                  @for (item of result.coverPage; track $index) {
-                    <li>{{ item }}</li>
+                  @for (note of result.coverPage; track $index) {
+                    <li>{{ note }}</li>
                   }
                 </ul>
               } @else {
                 <p class="empty-state-text">No cover page issues found.</p>
               }
+            </section>
+
+            <!-- ======================================
+                 5. VERIFIED TERMS
+            ======================================= -->
+            @if (result.checked) {
+              <section class="notes-section">
+                <div class="table-section-header">
+                  <span class="accent-bar success"></span>
+                  <h3>Verified names &amp; accents</h3>
+                </div>
+                <div class="verified-terms-box">{{ result.checked }}</div>
+              </section>
+            }
+          </div>
+        }
+
+        <!-- ADMIN DEBUG DRAWER -->
+        @if (rawJsonDump() && enableRawDrawer()) {
+          <section class="raw-dump">
+            <div class="raw-dump-header">
+              <button type="button" class="debug-toggle-btn" (click)="toggleRawOutput()">
+                <span>Developer / Raw Output</span>
+              </button>
+              <span class="debug-badge">Admin</span>
             </div>
-          </details>
+            @if (showRawOutput()) {
+              <pre>{{ rawJsonDump() }}</pre>
+            }
+          </section>
+        }
+      </main>
+    </div>
+  }
 
-          <!-- ======================================
-               5. VERIFIED TERMS ACCORDION
-          ======================================= -->
-          <details open class="result-accordion">
-            <summary class="accordion-summary">
-              <span class="summary-title">5. Verified Terms</span>
-              <span class="count-pill neutral">Checked</span>
-            </summary>
-
-            <div class="accordion-body">
-              <div class="verified-terms-box">
-                {{ result.checked }}
-              </div>
-            </div>
-          </details>
-
+  <!-- ======================================================================
+       VIEW 2: ADMIN ANALYTICS DASHBOARD & DEVELOPER SETTINGS
+  ======================================================================= -->
+  @if (activeView() === 'dashboard') {
+    <section class="admin-dashboard">
+      <!-- Filter Toolbar -->
+      <div class="dashboard-toolbar">
+        <div class="range-pills">
+          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'week'" (click)="setDashboardRange('week')">This week</button>
+          <button type="button" class="range-pill" [class.active]="dashboardRange() === '7d'" (click)="setDashboardRange('7d')">Last 7 days</button>
+          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'month'" (click)="setDashboardRange('month')">This month</button>
+          <button type="button" class="range-pill" [class.active]="dashboardRange() === '30d'" (click)="setDashboardRange('30d')">Last 30 days</button>
+          <button type="button" class="range-pill" [class.active]="dashboardRange() === 'all'" (click)="setDashboardRange('all')">All time</button>
         </div>
-      }
 
-      <!-- ADMIN DEBUG DRAWER -->
-      @if (rawJsonDump()) {
-        <section class="raw-dump">
-          <div class="raw-dump-header">
-            <button 
-              type="button" 
-              class="debug-toggle-btn" 
-              (click)="toggleRawOutput()"
-              aria-label="Toggle developer logs"
-            >
-              <svg 
-                class="debug-toggle-icon" 
-                [class.rotated]="showRawOutput()"
-                width="14" 
-                height="14" 
-                viewBox="0 0 24 24" 
-                fill="none" 
-                stroke="currentColor" 
-                stroke-width="2.5" 
-                stroke-linecap="round" 
-                stroke-linejoin="round"
+        <div class="date-controls">
+          <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event)" /></label>
+          <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event)" /></label>
+          <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
+        </div>
+      </div>
+
+      <!-- 5 KPI Metric Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">PROOFS UPLOADED</span>
+          <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
+          <span class="kpi-sub">avg {{ dashboardStats().avgIssues }} issues per proof</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">PEOPLE UPLOADING</span>
+          <div class="kpi-value">{{ dashboardStats().peopleCount }}</div>
+          <span class="kpi-sub">active team proofreaders</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">ISSUES FOUND</span>
+          <div class="kpi-value">{{ dashboardStats().totalIssues }}</div>
+          <span class="kpi-sub">across saved runs</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">TICKED OFF</span>
+          <div class="kpi-value">{{ dashboardStats().tickedPct }}%</div>
+          <span class="kpi-sub">{{ dashboardStats().totalFixed }} of {{ dashboardStats().totalIssues }} corrections</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">FLAGGED HALLUCINATED</span>
+          <div class="kpi-value">{{ dashboardStats().hallucinatedCount }}</div>
+          <span class="kpi-sub">{{ dashboardStats().hallucinatedPct }}% of corrections</span>
+        </div>
+      </div>
+
+      <!-- Daily Upload Activity Bar Chart -->
+      <div class="dashboard-panel">
+        <div class="panel-header">
+          <h3>Proofs uploaded</h3>
+          <span class="panel-sub">Per day</span>
+        </div>
+        <div class="bar-chart-container">
+          @for (item of dashboardFilteredProofs().slice(0, 14); track item.id) {
+            <div class="bar-col">
+              <div
+                class="bar-fill"
+                [style.height.px]="Math.max(18, ((item.totalCount || 4) * 8))"
+                [title]="item.projectName"
+              ></div>
+              <span class="bar-label">{{ item.createdAtUtc | date:'MMM d' }}</span>
+            </div>
+          } @empty {
+            <p class="empty-state-text">Run proofs to populate daily activity bars.</p>
+          }
+        </div>
+      </div>
+
+      <!-- By Person Leaderboard Table -->
+      <div class="dashboard-panel">
+        <div class="panel-header">
+          <h3>By person</h3>
+          <span class="panel-sub">Sorted by proofs uploaded in this range</span>
+        </div>
+        <table class="person-table">
+          <thead>
+            <tr>
+              <th>PERSON</th>
+              <th>PROOFS</th>
+              <th>ISSUES FOUND</th>
+              <th>TICKED OFF</th>
+              <th>LAST UPLOAD</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of personLeaderboard(); track row.person) {
+              <tr>
+                <td><strong>{{ row.person }}</strong></td>
+                <td class="person-bar-cell">
+                  <span>{{ row.proofs }}</span>
+                  <div class="mini-progress-track">
+                    <div class="mini-progress-fill" [style.width.%]="row.barPct"></div>
+                  </div>
+                </td>
+                <td>{{ row.issues }}</td>
+                <td>{{ row.fixed }} ({{ row.tickedPct }}%)</td>
+                <td>{{ row.lastUpload | date:'MMM d, y' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="empty-state-text">No proofs found in this date range.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Developer Settings Panel -->
+      <div class="dashboard-panel dev-settings-panel">
+        <div class="panel-header">
+          <div>
+            <h3>Developer Settings</h3>
+            <span class="panel-sub">Configure ingestion pipeline mode, API routing, and debugging tools</span>
+          </div>
+          <span class="debug-badge">Admin / Dev</span>
+        </div>
+
+        <div class="dev-settings-grid">
+          <!-- 1. Main Feature: Standard vs Experimental High-Performance Mode -->
+          <div class="dev-setting-card featured">
+            <div class="dev-setting-info">
+              <div class="dev-setting-title-row">
+                <strong>Ingestion Engine Mode</strong>
+                <span class="mode-status-tag" [class.experimental]="pipelinePhase() === 2">
+                  {{ pipelinePhase() === 2 ? 'Experimental (Phase 2)' : 'Standard (Phase 1)' }}
+                </span>
+              </div>
+              <p>
+                Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
+              </p>
+            </div>
+
+            <div class="segmented-toggle" role="group" aria-label="Ingestion Engine Mode">
+              <button
+                type="button"
+                class="seg-btn"
+                [class.active]="pipelinePhase() === 1"
+                (click)="setPipelinePhase(1)"
               >
-                <polyline points="9 18 15 12 9 6"></polyline>
-              </svg>
-              <span>Developer / Raw Output</span>
-            </button>
-            <span class="debug-badge">Admin</span>
+                Standard PDF
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                [class.active]="pipelinePhase() === 2"
+                (click)="setPipelinePhase(2)"
+              >
+                High-Performance (Token Saver)
+              </button>
+            </div>
           </div>
 
-          @if (showRawOutput()) {
-            <pre>{{ rawJsonDump() }}</pre>
-          }
-        </section>
-      }
-    </main>
-  </div>
+          <!-- 2. Raw JSON Drawer Toggle -->
+          <div class="dev-setting-card">
+            <div class="dev-setting-info">
+              <strong>Developer / Raw JSON Drawer</strong>
+              <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
+            </div>
+            <label class="switch-control">
+              <input
+                type="checkbox"
+                [checked]="enableRawDrawer()"
+                (change)="toggleRawDrawerSetting()"
+              />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <!-- 3. Auto-Check "Send to Client" -->
+          <div class="dev-setting-card">
+            <div class="dev-setting-info">
+              <strong>Auto-check "Client" on Confirmation Items</strong>
+              <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
+            </div>
+            <label class="switch-control">
+              <input
+                type="checkbox"
+                [checked]="autoFlagClientConfirm()"
+                (change)="toggleAutoFlagClient()"
+              />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <!-- 4. Backend API Base URL & Reset -->
+          <div class="dev-setting-card">
+            <div class="dev-setting-info">
+              <strong>Backend API Endpoint</strong>
+              <p>Target .NET Kestrel server URL for proof runs and history sync.</p>
+            </div>
+            <div class="dev-endpoint-controls">
+              <input
+                type="text"
+                class="dev-text-input"
+                [ngModel]="apiEndpoint()"
+                (ngModelChange)="updateApiEndpoint($event)"
+              />
+              <button type="button" class="toolbar-btn danger" (click)="resetLocalDevSettings()">
+                Reset Defaults
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  }
 </div>
