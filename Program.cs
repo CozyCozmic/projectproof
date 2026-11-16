@@ -10,12 +10,9 @@ using projectproof.Services;
 using UglyToad.PdfPig;
 
 using projectproof.BackendServices;
+using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
-
-//phase 1 = default direct pdf submission
-//phase 2 = experimental branch focused on optimization (tbd)
-int phase = 1;
 
 // Configuration (API key, schema, JSON options)
 var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
@@ -23,6 +20,8 @@ if (string.IsNullOrWhiteSpace(API_Key))
 {
     throw new NullReferenceException("ANTHROPIC_API_KEY is empty.");
 }
+
+//int activePhase = 1;
 
 var reviewItem = new
 {
@@ -107,8 +106,10 @@ app.MapPost("/api/proof", async (
     AnthropicClient client, 
     ILogger<Program> log, 
     IProofRepository repo, 
-    PDFPageReader reader
-    ) => 
+    PDFPageReader reader,
+    [FromForm] int? phase,
+    [FromForm] string? mode
+    ) =>
 {
     if (file is null || file.Length == 0)
     {
@@ -192,7 +193,8 @@ app.MapPost("/api/proof", async (
     byte[] pdfBytes = stream.ToArray();
 
     //direct pdf to claude (phase 1)
-    if (phase == 1)
+    int activePhase = phase ?? 1;
+    if (activePhase == 1)
     {
         string pdfBase64 = Convert.ToBase64String(pdfBytes);
 
@@ -213,8 +215,8 @@ app.MapPost("/api/proof", async (
             )
         );
     }
-    //in development logic branch
-    else if (phase == 2)
+    //in development logic branch (currently functional, but not great efficiency-wise)
+    else if (activePhase == 2)
     {
         //text extract
         using var document = PdfDocument.Open(new MemoryStream(pdfBytes));
@@ -269,6 +271,8 @@ app.MapPost("/api/proof", async (
         );
     }
 
+
+    //create message parameters
     MessageCreateParams parameters = new()
     {
         MaxTokens = 50000,
