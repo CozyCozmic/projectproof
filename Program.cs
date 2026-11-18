@@ -388,6 +388,32 @@ app.MapGet("/api/users", async (AppDbContext db) =>
     return Results.Ok(users);
 });
 
+// view all runs from user
+
+app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
+{
+    var run = db.ProofRuns.ToListAsync().Where(p => p.SubmittingUserId == id);
+
+    return run == null ? Results.NotFound() : Results.Ok(run);
+});
+
+// view all runs from timeframe
+app.MapGet("/api/proofruns/time", async (DateTime? start, DateTime? end, AppDbContext db) =>
+{
+    var query = db.ProofRuns;
+    if (start.HasValue)
+    {
+        query = query.Where(p => p.CreatedAtUtc >= start.Value);
+    }
+
+    if (end.HasValue)
+    {
+        query = query.Where(p => p.CreatedAtUtc < end.Value);
+    }
+    var runs = await query.OrderByDescending(p => p.CreatedAtUtc).ToListAsync();
+    return runs == null ? Results.NotFound() : Results.Ok(run);
+});
+
 // filter specific runs from db
 app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 {
@@ -441,6 +467,24 @@ app.MapPut("/api/proofruns", async (int id, ProofRun run, AppDbContext db) =>
     await db.SaveChangesAsync();
 
     return Results.Ok(existing_run);
+});
+
+//update existing user
+app.MapPut("/api/users", async (int id, AppUser user, AppDbContext db) =>
+{
+    var existing_user = await db.AppUsers.FirstOrDefaultAsync(p => p.UserId == id);
+
+    if (existing_user == null)
+    {
+        return Results.NotFound();
+    }
+
+    existing_user.DisplayName = user.DisplayName;
+    existing_user.Email = user.Email;
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(existing_user);
 });
 
 // Start the server
