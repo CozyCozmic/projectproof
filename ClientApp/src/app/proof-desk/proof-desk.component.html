@@ -9,32 +9,86 @@
     </div>
 
     <div class="header-actions">
-      <!-- Unified Dark Dropdown matching Role Selectors -->
-      <select
-        class="dark-select"
-        aria-label="Active User"
-        title="Select active team member"
-        [ngModel]="currentUser()?.id || ''"
-        (ngModelChange)="selectUser($event)"
-      >
-        @if (activeUsers().length === 0) {
-          <option value="">No users (Add in Dashboard)</option>
-        } @else {
-          @for (u of activeUsers(); track u.id) {
-            <option [value]="u.id">{{ u.name }} ({{ u.role }})</option>
-          }
-        }
-      </select>
-
-      @if (activeView() === 'workspace') {
-        @if (isAdmin()) {
-          <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
-            Dashboard
+      <!-- 1. Searchable Type-Ahead Active User Combobox -->
+      <div class="custom-combobox header-user-box">
+        <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
+          <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            class="combobox-input"
+            aria-label="Search or select active user"
+            [placeholder]="
+              activeUsers().length === 0
+                ? 'No users (Add in Dashboard)'
+                : currentUser()
+                  ? currentUser()!.name + ' (' + currentUser()!.role + ')'
+                  : 'Type name to select user...'
+            "
+            [ngModel]="userSearchQuery()"
+            (ngModelChange)="onHeaderUserSearch($event)"
+            (focus)="openDropdown('header-user')"
+            (keydown)="onHeaderUserKeydown($event)"
+          />
+          <button
+            type="button"
+            class="combobox-caret-btn"
+            tabindex="-1"
+            aria-label="Toggle user list"
+            (click)="toggleDropdown('header-user')"
+          >
+            &#9662;
           </button>
+        </div>
+
+        @if (openDropdownId() === 'header-user') {
+          <div class="combobox-menu" role="listbox">
+            @for (u of filteredActiveUsers(); track u.id) {
+              <button
+                type="button"
+                class="combobox-option"
+                [class.selected]="currentUser()?.id === u.id"
+                [class.highlighted]="highlightedUserIdx() === $index"
+                (mouseenter)="highlightedUserIdx.set($index)"
+                (click)="pickHeaderUser(u)"
+              >
+                <span class="option-primary-label">{{ u.name }}</span>
+                <span class="role-chip">{{ u.role }}</span>
+              </button>
+            } @empty {
+              <div class="combobox-empty">
+                @if (activeUsers().length === 0) {
+                  No active users — add one in Dashboard
+                } @else {
+                  No team member matches "{{ userSearchQuery() }}"
+                }
+              </div>
+            }
+          </div>
         }
-      } @else {
+      </div>
+
+      <button
+        type="button"
+        class="nav-pill-btn"
+        [class.active-pill]="activeView() === 'queue'"
+        (click)="setView(activeView() === 'queue' ? 'workspace' : 'queue')"
+      >
+        Proof Queue
+        @if (activeQueueCount() > 0) {
+          <span class="queue-live-badge">{{ activeQueueCount() }}</span>
+        }
+      </button>
+
+      @if (activeView() === 'dashboard') {
         <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
           &larr; Back to proofs
+        </button>
+      } @else if (isAdmin()) {
+        <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
+          Dashboard
         </button>
       }
     </div>
@@ -83,7 +137,7 @@
           </button>
         </div>
 
-        <!-- Interactive File Drop Zone -->
+        <!-- Interactive Multi-File Drop Zone -->
         <div
           class="upload-card"
           [class.dragging]="isDragging()"
@@ -93,6 +147,7 @@
         >
           <input
             type="file"
+            multiple
             (change)="onFileSelected($event)"
             accept=".pdf,application/pdf,image/png,image/jpeg"
             [disabled]="!canRunProofs()"
@@ -106,33 +161,64 @@
             </svg>
           </div>
 
-          @if (selectedFile(); as file) {
-            <h2 class="selected-filename">{{ file.name }}</h2>
-            <p class="selected-meta">{{ (file.size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
+          @if (selectedFiles().length === 1) {
+            <h2 class="selected-filename">{{ selectedFiles()[0].name }}</h2>
+            <p class="selected-meta">{{ (selectedFiles()[0].size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
+          } @else if (selectedFiles().length > 1) {
+            <h2 class="selected-filename">{{ selectedFiles().length }} files ready to queue</h2>
+            <p class="selected-meta">Click Run Proof to process sequentially</p>
           } @else {
             <h2>Drop a menu proof here</h2>
-            <p>PDF from InDesign, or JPG/PNG page images &middot; Queue several PDFs or click to choose</p>
+            <p>PDF from InDesign, or JPG/PNG page images &middot; Max {{ maxPdfsPerBatch() }} PDFs per batch</p>
           }
         </div>
 
-        <!-- Execution Action Button (Role-gated to Admin / Proofreader) -->
+        <!-- Overload / Token Limit Warning Banner -->
+        @if (limitWarning(); as warn) {
+          <div class="limit-warning-box">
+            <span>{{ warn }}</span>
+            <button type="button" class="dismiss-warn-btn" (click)="limitWarning.set(null)">&times;</button>
+          </div>
+        }
+
+        <!-- Execution Action Button (Role & Token-Limit Gated) -->
         <button
           class="run-proof-btn"
           (click)="onSubmitProof()"
-          [disabled]="!selectedFile() || isLoading() || !canRunProofs()"
+          [disabled]="selectedFiles().length === 0 || !canRunProofs() || isCurrentUserOverTokenLimit()"
           [title]="!canRunProofs() ? 'Only Admins and Proofreaders can run new proofs' : ''"
         >
-          {{ isLoading() ? 'Processing...' : (!canRunProofs() ? 'Run Proof (Proofreader+ Only)' : 'Run Proof') }}
+          @if (!canRunProofs()) {
+            Run Proof (Proofreader+ Only)
+          } @else if (isCurrentUserOverTokenLimit()) {
+            Token Limit Reached
+          } @else if (selectedFiles().length > 1) {
+            Queue {{ selectedFiles().length }} Proofs
+          } @else {
+            Run Proof
+          }
         </button>
 
-        <!-- Historical Proof Search Filter + Clickable List -->
+        <!-- Proof Queue & Team Library Sidebar Card -->
         <div class="history-card">
           <div class="history-header-row">
-            <h3>Team proofs</h3>
-            <span class="proof-count-label">{{ filteredHistory().length }} PROOFS</span>
+            <div style="display: flex; align-items: center; gap: 0.45rem;">
+              <h3>Proof Queue</h3>
+              <span class="proof-count-label">{{ filteredHistory().length }}</span>
+            </div>
+            <button type="button" class="expand-queue-btn" (click)="setView('queue')" title="Expand full-screen queue">
+              Expand &nearr;
+            </button>
           </div>
 
-          <label for="search" class="search-field-label">Search the history</label>
+          @if (isLoading()) {
+            <div class="sidebar-live-status">
+              <span class="pulse-dot"></span>
+              <span>{{ statusMessage() }}</span>
+            </div>
+          }
+
+          <label for="search" class="search-field-label">Search the queue</label>
           <div class="search-wrapper">
             <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle>
@@ -169,7 +255,7 @@
                 </div>
               </button>
             } @empty {
-              <p class="empty-history-msg">No saved proofs match your search.</p>
+              <p class="empty-history-msg">No proofs in queue match your search.</p>
             }
           </div>
         </div>
@@ -185,16 +271,16 @@
 
             <ol class="instructions-list">
               <li>
-                <strong>Select your name in the top right</strong>, then drop the PageProof PDF on the left. Spreads are split into left and right pages automatically.
+                <strong>Select your name in the top right</strong>, then drop one or more PageProof PDFs on the left. Spreads are split into left and right pages automatically.
               </li>
               <li>
                 <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
               </li>
               <li>
-                <strong>It skips book rules:</strong> lowercase descriptions, fragments, no $ signs and missing periods are fine on a menu.
+                <strong>Hover &amp; click any red Problem or green Correction</strong> in the table to copy it straight to your clipboard for instant Find/Replace in InDesign.
               </li>
               <li>
-                <strong>Your designer works the sheet:</strong> each fix is numbered, quotes the exact text to search for, and has 3 team status checkboxes (Done, Hallucinated, Send to Client) everyone sees.
+                <strong>Your designer works the sheet:</strong> each fix is numbered and has 3 team status checkboxes (Done, Hallucinated, Send to Client) everyone sees.
               </li>
             </ol>
           </section>
@@ -204,6 +290,12 @@
           <div class="spinner-container">
             <div class="spinner"></div>
             <p class="status-text">{{ statusMessage() }}</p>
+            <div class="live-stage-pills">
+              <span class="stage-pill" [class.active]="loadingStageIndex() === 0" [class.done]="loadingStageIndex() > 0">1. Upload</span>
+              <span class="stage-pill" [class.active]="loadingStageIndex() === 1" [class.done]="loadingStageIndex() > 1">2. Split Pages</span>
+              <span class="stage-pill" [class.active]="loadingStageIndex() === 2" [class.done]="loadingStageIndex() > 2">3. Claude Review</span>
+              <span class="stage-pill" [class.active]="loadingStageIndex() >= 3">4. Finalize</span>
+            </div>
           </div>
         }
 
@@ -311,13 +403,13 @@
                           <th class="col-check" title="Send question to client">CLIENT</th>
                           <th class="col-num">#</th>
                           <th class="col-where">WHERE</th>
-                          <th class="col-problem">PROBLEM (ON THE PROOF)</th>
+                          <th class="col-problem">PROBLEM</th>
                           <th class="col-correction">CORRECTION</th>
                           <th class="col-why">WHY</th>
                         </tr>
                       </thead>
                       <tbody>
-                        @for (item of result.mustFix; track $index) {
+                        @for (item of result.mustFix; track item.id ?? $index) {
                           @if (matchesRowFilter(item)) {
                             <tr [class.row-resolved]="item.check1">
                               <td class="col-check">
@@ -358,10 +450,30 @@
                                 }
                               </td>
                               <td class="col-problem">
-                                <span class="problem-quote">{{ item.problem }}</span>
+                                <button
+                                  type="button"
+                                  class="copyable-snippet problem-quote"
+                                  title="Click to copy problem text"
+                                  (click)="copySnippet(item.problem, 'mf-p-' + $index)"
+                                >
+                                  {{ item.problem }}
+                                  @if (copiedCellKey() === 'mf-p-' + $index) {
+                                    <span class="copied-tag">Copied</span>
+                                  }
+                                </button>
                               </td>
                               <td class="col-correction">
-                                <span class="correction-quote">{{ item.correction }}</span>
+                                <button
+                                  type="button"
+                                  class="copyable-snippet correction-quote"
+                                  title="Click to copy correction text"
+                                  (click)="copySnippet(item.correction, 'mf-c-' + $index)"
+                                >
+                                  {{ item.correction }}
+                                  @if (copiedCellKey() === 'mf-c-' + $index) {
+                                    <span class="copied-tag">Copied</span>
+                                  }
+                                </button>
                               </td>
                               <td class="col-why">{{ item.why }}</td>
                             </tr>
@@ -394,13 +506,13 @@
                           <th class="col-check" title="Send question to client">CLIENT</th>
                           <th class="col-num">#</th>
                           <th class="col-where">WHERE</th>
-                          <th class="col-problem">PROBLEM (ON THE PROOF)</th>
+                          <th class="col-problem">PROBLEM</th>
                           <th class="col-correction">CORRECTION</th>
                           <th class="col-why">WHY</th>
                         </tr>
                       </thead>
                       <tbody>
-                        @for (item of result.consistency; track $index) {
+                        @for (item of result.consistency; track item.id ?? $index) {
                           @if (matchesRowFilter(item)) {
                             <tr [class.row-resolved]="item.check1">
                               <td class="col-check">
@@ -441,10 +553,30 @@
                                 }
                               </td>
                               <td class="col-problem">
-                                <span class="problem-quote">{{ item.problem }}</span>
+                                <button
+                                  type="button"
+                                  class="copyable-snippet problem-quote"
+                                  title="Click to copy problem text"
+                                  (click)="copySnippet(item.problem, 'co-p-' + $index)"
+                                >
+                                  {{ item.problem }}
+                                  @if (copiedCellKey() === 'co-p-' + $index) {
+                                    <span class="copied-tag">Copied</span>
+                                  }
+                                </button>
                               </td>
                               <td class="col-correction">
-                                <span class="correction-quote">{{ item.correction }}</span>
+                                <button
+                                  type="button"
+                                  class="copyable-snippet correction-quote"
+                                  title="Click to copy correction text"
+                                  (click)="copySnippet(item.correction, 'co-c-' + $index)"
+                                >
+                                  {{ item.correction }}
+                                  @if (copiedCellKey() === 'co-c-' + $index) {
+                                    <span class="copied-tag">Copied</span>
+                                  }
+                                </button>
                               </td>
                               <td class="col-why">{{ item.why }}</td>
                             </tr>
@@ -525,11 +657,300 @@
   }
 
   <!-- ======================================================================
-       VIEW 2: ADMIN-ONLY DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
+       VIEW 2: EXPANDED PROOF QUEUE & ACTIVE RUNS (WITH SEARCHABLE USER FILTER)
+  ======================================================================= -->
+  @if (activeView() === 'queue') {
+    <section class="queue-screen">
+      <div class="dashboard-toolbar">
+        <div class="range-pills">
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="queueFilterStatus() === 'all'"
+            (click)="queueFilterStatus.set('all')"
+          >
+            All Jobs ({{ queueJobs().length }})
+          </button>
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="queueFilterStatus() === 'active'"
+            (click)="queueFilterStatus.set('active')"
+          >
+            In Progress ({{ activeQueueCount() }})
+          </button>
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="queueFilterStatus() === 'completed'"
+            (click)="queueFilterStatus.set('completed')"
+          >
+            Completed
+          </button>
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="queueFilterStatus() === 'failed'"
+            (click)="queueFilterStatus.set('failed')"
+          >
+            Failed
+          </button>
+        </div>
+
+        <div class="date-controls">
+          <!-- 2. Searchable Queue User Filter Combobox -->
+          <div class="custom-combobox queue-user-box">
+            <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'queue-user'">
+              <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                class="combobox-input"
+                aria-label="Filter queue by user"
+                [placeholder]="selectedQueueFilterDisplay()"
+                [ngModel]="queueUserSearchQuery()"
+                (ngModelChange)="onQueueUserSearch($event)"
+                (focus)="openDropdown('queue-user')"
+                (keydown)="onQueueUserKeydown($event)"
+              />
+              <button
+                type="button"
+                class="combobox-caret-btn"
+                tabindex="-1"
+                aria-label="Toggle user filter list"
+                (click)="toggleDropdown('queue-user')"
+              >
+                &#9662;
+              </button>
+            </div>
+
+            @if (openDropdownId() === 'queue-user') {
+              <div class="combobox-menu" role="listbox">
+                @for (opt of filteredQueueFilterOptions(); track opt.value) {
+                  <button
+                    type="button"
+                    class="combobox-option"
+                    [class.selected]="queueFilterUser() === opt.value"
+                    [class.highlighted]="highlightedQueueUserIdx() === $index"
+                    (mouseenter)="highlightedQueueUserIdx.set($index)"
+                    (click)="pickQueueFilterUser(opt.value)"
+                  >
+                    <span class="option-primary-label">{{ opt.label }}</span>
+                    <span class="role-chip" [class.removed-chip]="opt.removed">{{ opt.roleTag }}</span>
+                  </button>
+                } @empty {
+                  <div class="combobox-empty">No user matches "{{ queueUserSearchQuery() }}"</div>
+                }
+              </div>
+            }
+          </div>
+
+          <input
+            type="text"
+            class="dev-text-input"
+            placeholder="Filter file, job #, client..."
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+          />
+          <button type="button" class="toolbar-btn" (click)="fetchBackendQueue()">
+            Refresh Queue
+          </button>
+          <button type="button" class="toolbar-btn primary" (click)="setView('workspace')">
+            &larr; Back to Corrections
+          </button>
+        </div>
+      </div>
+
+      <div class="queue-cards-list">
+        @for (job of filteredQueueJobs(); track job.id) {
+          <div class="toptal-queue-card" [class.failed-card]="job.status === 'failed'">
+            <div class="queue-card-top">
+              <div>
+                <div class="queue-title-row">
+                  <strong>{{ job.projectName || job.fileName }}</strong>
+                  @if (job.jobNumber) {
+                    <span class="role-chip">Job #{{ job.jobNumber }}</span>
+                  }
+                  <span class="mode-status-tag">{{ job.mode }}</span>
+                  @if (isRemovedOrInactiveUser(job.submittedBy)) {
+                    <span class="status-badge suspended" title="Original user was removed or suspended">
+                      OWNER REMOVED
+                    </span>
+                  }
+                </div>
+                <div class="queue-sub-meta">
+                  {{ job.fileName }} ({{ job.fileSizeMb }} MB) &middot; Submitted by <strong>{{ job.submittedBy }}</strong> &middot; {{ job.createdAtUtc | date:'MMM d, h:mm a' }}
+                </div>
+              </div>
+
+              <div class="queue-card-actions">
+                @if (isAdmin()) {
+                  <button
+                    type="button"
+                    class="toolbar-btn"
+                    title="Admin: Reassign job owner or inspect settings"
+                    (click)="openJobSettingsModal(job)"
+                  >
+                    &#9881; Job Settings
+                  </button>
+                }
+
+                @if (job.status === 'completed' && job.proofId) {
+                  <button type="button" class="toolbar-btn primary" (click)="openCompletedQueueProof(job)">
+                    Open Corrections &rarr;
+                  </button>
+                } @else if (job.status === 'failed') {
+                  <button type="button" class="toolbar-btn danger" (click)="retryQueueJob(job.id)">
+                    Retry
+                  </button>
+                } @else {
+                  <span class="status-badge progress">{{ job.stageLabel }}</span>
+                }
+              </div>
+            </div>
+
+            <!-- TopTal-Style 4-Step Horizontal Pipeline Tracker -->
+            <div class="toptal-stepper">
+              <div class="step-node" [class.done]="true">
+                <span class="step-circle">&#10003;</span>
+                <span class="step-text">Queued</span>
+              </div>
+              <div class="step-line" [class.done]="job.status !== 'queued'"></div>
+
+              <div
+                class="step-node"
+                [class.active]="job.status === 'splitting'"
+                [class.done]="['analyzing', 'completed'].includes(job.status)"
+              >
+                <span class="step-circle">2</span>
+                <span class="step-text">Splitting Pages</span>
+              </div>
+              <div class="step-line" [class.done]="['analyzing', 'completed'].includes(job.status)"></div>
+
+              <div
+                class="step-node"
+                [class.active]="job.status === 'analyzing'"
+                [class.done]="job.status === 'completed'"
+                [class.error]="job.status === 'failed'"
+              >
+                <span class="step-circle">3</span>
+                <span class="step-text">Claude Review</span>
+              </div>
+              <div class="step-line" [class.done]="job.status === 'completed'"></div>
+
+              <div class="step-node" [class.done]="job.status === 'completed'" [class.error]="job.status === 'failed'">
+                <span class="step-circle">{{ job.status === 'failed' ? '!' : '4' }}</span>
+                <span class="step-text">{{ job.status === 'failed' ? 'Failed' : 'Ready' }}</span>
+              </div>
+            </div>
+
+            @if (job.errorMessage) {
+              <div class="queue-error-banner">{{ job.errorMessage }}</div>
+            }
+          </div>
+        } @empty {
+          <div class="dashboard-panel">
+            <p class="empty-state-text">
+              No proofs match the selected user or status filter.
+            </p>
+          </div>
+        }
+      </div>
+
+      <!-- ADMIN JOB SETTINGS POP-UP MODAL -->
+      @if (editingQueueJob(); as targetJob) {
+        <div class="modal-backdrop" (click)="closeJobSettingsModal()">
+          <div class="admin-modal-card" (click)="$event.stopPropagation()">
+            <div class="panel-header">
+              <div>
+                <h3>Job Settings &amp; Ownership</h3>
+                <span class="panel-sub">{{ targetJob.projectName || targetJob.fileName }}</span>
+              </div>
+              <button type="button" class="dismiss-warn-btn" (click)="closeJobSettingsModal()">&times;</button>
+            </div>
+
+            <div class="modal-body">
+              <div class="modal-meta-grid">
+                <div><span class="kpi-label">JOB NUMBER</span><strong>#{{ targetJob.jobNumber || 'Pending' }}</strong></div>
+                <div><span class="kpi-label">CURRENT OWNER</span><strong>{{ targetJob.submittedBy }}</strong></div>
+                <div><span class="kpi-label">MODE</span><strong>{{ targetJob.mode }}</strong></div>
+              </div>
+
+              <label class="search-field-label" style="margin-top: 1rem;">Reassign Job Owner To</label>
+              <!-- 3. Searchable Reassign Job Owner Combobox -->
+              <div class="custom-combobox full-width">
+                <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'reassign-user'">
+                  <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input
+                    type="text"
+                    class="combobox-input"
+                    aria-label="Search new job owner"
+                    [placeholder]="selectedReassignUserDisplay()"
+                    [ngModel]="reassignSearchQuery()"
+                    (ngModelChange)="onReassignSearch($event)"
+                    (focus)="openDropdown('reassign-user')"
+                    (keydown)="onReassignKeydown($event)"
+                  />
+                  <button
+                    type="button"
+                    class="combobox-caret-btn"
+                    tabindex="-1"
+                    aria-label="Toggle active users"
+                    (click)="toggleDropdown('reassign-user')"
+                  >
+                    &#9662;
+                  </button>
+                </div>
+
+                @if (openDropdownId() === 'reassign-user') {
+                  <div class="combobox-menu" role="listbox">
+                    @for (u of filteredReassignUsers(); track u.id) {
+                      <button
+                        type="button"
+                        class="combobox-option"
+                        [class.selected]="reassignTargetUserId() === u.id"
+                        [class.highlighted]="highlightedReassignIdx() === $index"
+                        (mouseenter)="highlightedReassignIdx.set($index)"
+                        (click)="pickReassignUser(u)"
+                      >
+                        <span class="option-primary-label">{{ u.name }}</span>
+                        <span class="role-chip">{{ u.role }}</span>
+                      </button>
+                    } @empty {
+                      <div class="combobox-empty">No active user matches "{{ reassignSearchQuery() }}"</div>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <button type="button" class="toolbar-btn" (click)="closeJobSettingsModal()">Cancel</button>
+              <button
+                type="button"
+                class="toolbar-btn primary"
+                [disabled]="!reassignTargetUserId()"
+                (click)="confirmJobOwnerReassignment()"
+              >
+                Save Owner Change
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+    </section>
+  }
+
+  <!-- ======================================================================
+       VIEW 3: ADMIN-ONLY DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
   ======================================================================= -->
   @if (activeView() === 'dashboard' && isAdmin()) {
     <section class="admin-dashboard">
-      <!-- Dashboard Sub-Tab Switcher -->
       <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
         <button
           type="button"
@@ -557,9 +978,7 @@
         </button>
       </div>
 
-      <!-- ==================================================================
-           TAB A: ANALYTICS & USER TELEMETRY
-      =================================================================== -->
+      <!-- TAB A: ANALYTICS & USER TELEMETRY -->
       @if (dashboardTab() === 'analytics') {
         <div class="dashboard-toolbar">
           <div class="range-pills">
@@ -577,7 +996,6 @@
           </div>
         </div>
 
-        <!-- 5 KPI Metric Cards -->
         <div class="kpi-grid">
           <div class="kpi-card">
             <span class="kpi-label">PROOFS UPLOADED</span>
@@ -606,7 +1024,6 @@
           </div>
         </div>
 
-        <!-- Daily Upload Activity Bar Chart -->
         <div class="dashboard-panel">
           <div class="panel-header">
             <h3>Proofs uploaded</h3>
@@ -628,7 +1045,6 @@
           </div>
         </div>
 
-        <!-- By Person Telemetry Leaderboard -->
         <div class="dashboard-panel">
           <div class="panel-header">
             <h3>User Activity &amp; Token Telemetry</h3>
@@ -672,9 +1088,7 @@
         </div>
       }
 
-      <!-- ==================================================================
-           TAB B: USERS & ACCESS MANAGEMENT
-      =================================================================== -->
+      <!-- TAB B: USERS & ACCESS MANAGEMENT -->
       @if (dashboardTab() === 'users') {
         <div class="dashboard-panel">
           <div class="panel-header">
@@ -694,16 +1108,36 @@
               (ngModelChange)="newUserName.set($event)"
               (keyup.enter)="addUser()"
             />
-            <select
-              class="dark-select"
-              [ngModel]="newUserRole()"
-              (ngModelChange)="newUserRole.set($event)"
-            >
-              <option value="Admin">Admin</option>
-              <option value="Proofreader">Proofreader</option>
-              <option value="Designer">Designer</option>
-              <option value="Viewer">Viewer</option>
-            </select>
+
+            <!-- 4. Custom Dark-Card Role Selector for New User -->
+            <div class="custom-combobox role-select-box">
+              <button
+                type="button"
+                class="combobox-trigger-btn"
+                [class.open]="openDropdownId() === 'new-user-role'"
+                (click)="toggleDropdown('new-user-role')"
+              >
+                <span class="role-chip">{{ newUserRole() }}</span>
+                <span class="combobox-caret">&#9662;</span>
+              </button>
+
+              @if (openDropdownId() === 'new-user-role') {
+                <div class="combobox-menu" role="listbox">
+                  @for (r of availableRoles; track r) {
+                    <button
+                      type="button"
+                      class="combobox-option"
+                      [class.selected]="newUserRole() === r"
+                      (click)="pickNewUserRole(r)"
+                    >
+                      <span class="option-primary-label">{{ r }}</span>
+                      <span class="role-chip">{{ r }}</span>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+
             <button
               type="button"
               class="toolbar-btn primary"
@@ -747,16 +1181,34 @@
                       }
                     </td>
                     <td>
-                      <select
-                        class="dark-select compact"
-                        [ngModel]="u.role"
-                        (ngModelChange)="updateUserRole(u.id, $event)"
-                      >
-                        <option value="Admin">Admin</option>
-                        <option value="Proofreader">Proofreader</option>
-                        <option value="Designer">Designer</option>
-                        <option value="Viewer">Viewer</option>
-                      </select>
+                      <!-- 5. Custom Dark-Card Role Selector per Registered User -->
+                      <div class="custom-combobox role-select-box compact">
+                        <button
+                          type="button"
+                          class="combobox-trigger-btn compact"
+                          [class.open]="openDropdownId() === 'user-role-' + u.id"
+                          (click)="toggleDropdown('user-role-' + u.id)"
+                        >
+                          <span class="role-chip">{{ u.role }}</span>
+                          <span class="combobox-caret">&#9662;</span>
+                        </button>
+
+                        @if (openDropdownId() === 'user-role-' + u.id) {
+                          <div class="combobox-menu" role="listbox">
+                            @for (r of availableRoles; track r) {
+                              <button
+                                type="button"
+                                class="combobox-option"
+                                [class.selected]="u.role === r"
+                                (click)="pickExistingUserRole(u.id, r)"
+                              >
+                                <span class="option-primary-label">{{ r }}</span>
+                                <span class="role-chip">{{ r }}</span>
+                              </button>
+                            }
+                          </div>
+                        }
+                      </div>
                     </td>
                     <td>
                       <span class="status-badge" [class.done]="u.active" [class.suspended]="!u.active">
@@ -796,15 +1248,13 @@
         </div>
       }
 
-      <!-- ==================================================================
-           TAB C: DEVELOPER SETTINGS
-      =================================================================== -->
+      <!-- TAB C: DEVELOPER SETTINGS & OVERLOAD LIMITERS -->
       @if (dashboardTab() === 'dev') {
         <div class="dashboard-panel dev-settings-panel">
           <div class="panel-header">
             <div>
-              <h3>Developer Settings</h3>
-              <span class="panel-sub">Configure ingestion pipeline mode, API routing, and debugging tools</span>
+              <h3>Developer Settings &amp; Usage Limiters</h3>
+              <span class="panel-sub">Configure ingestion pipeline mode, batch/token caps, and API routing</span>
             </div>
             <span class="debug-badge">Admin / Dev</span>
           </div>
@@ -840,6 +1290,46 @@
                 >
                   High-Performance (Token Saver)
                 </button>
+              </div>
+            </div>
+
+            <!-- Max PDFs per Batch Limiter -->
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Max PDFs per Batch Queue</strong>
+                <p>Limit how many PDFs non-Admin users can queue simultaneously to prevent API/server overload (0 = unlimited).</p>
+              </div>
+              <div class="dev-endpoint-controls">
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  class="dev-text-input"
+                  style="width: 100px;"
+                  [ngModel]="maxPdfsPerBatch()"
+                  (ngModelChange)="updateMaxPdfsPerBatch($event)"
+                />
+                <span class="panel-sub">PDFs</span>
+              </div>
+            </div>
+
+            <!-- Max Tokens per User Limiter -->
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Max Claude Tokens per User</strong>
+                <p>Prevent any single non-Admin user from exceeding this cumulative token cap (0 = unlimited).</p>
+              </div>
+              <div class="dev-endpoint-controls">
+                <input
+                  type="number"
+                  min="0"
+                  step="10000"
+                  class="dev-text-input"
+                  style="width: 130px;"
+                  [ngModel]="maxTokensPerUser()"
+                  (ngModelChange)="updateMaxTokensPerUser($event)"
+                />
+                <span class="panel-sub">tokens</span>
               </div>
             </div>
 
