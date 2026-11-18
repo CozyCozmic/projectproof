@@ -80,18 +80,30 @@ export class ProofDeskComponent implements OnInit {
   selectedMode = signal<ProofMode>('standard');
   activeFilter = signal<IssueFilter>('all');
 
-  // User Management State (Starts empty by default; persisted in localStorage)
+  // User Management State (Starts empty by default; first created user & new user default to 'Admin')
   users = signal<AppUser[]>(this.loadStoredUsers());
   selectedUserId = signal<string>(localStorage.getItem('pd_active_user_id') || '');
   newUserName = signal<string>('');
-  newUserRole = signal<UserRole>('Proofreader');
+  newUserRole = signal<UserRole>('Admin');
 
-  // Active User Computed Helpers
+  // Active User & Role-Based Access Signals
   activeUsers = computed(() => this.users().filter((u) => u.active));
   currentUser = computed(() => {
     const id = this.selectedUserId();
     return this.activeUsers().find((u) => u.id === id) ?? this.activeUsers()[0] ?? null;
   });
+
+  // Effective role (stays 'Admin' if 0 users OR no active Admin exists so you can never get locked out)
+  effectiveRole = computed<UserRole>(() => {
+    const activeAdmins = this.activeUsers().filter((u) => u.role === 'Admin');
+    if (this.users().length === 0 || activeAdmins.length === 0) return 'Admin';
+    return this.currentUser()?.role ?? 'Viewer';
+  });
+
+  isAdmin = computed(() => this.effectiveRole() === 'Admin');
+  canRunProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
+  canEditCheckboxes = computed(() => ['Admin', 'Proofreader', 'Designer'].includes(this.effectiveRole()));
+  canDeleteProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
 
   // Upload & Processing State
   selectedFile = signal<File | null>(null);
@@ -242,7 +254,6 @@ export class ProofDeskComponent implements OnInit {
       }
     >();
 
-    // Seed with all registered users so admins see 0-proof users too
     for (const u of registeredUsers) {
       grouped.set(u.name, {
         person: u.name,
@@ -297,12 +308,18 @@ export class ProofDeskComponent implements OnInit {
   }
 
   // ========================================================================
-  // USER MANAGEMENT METHODS
+  // USER MANAGEMENT & BACKEND SYNC METHODS
   // ========================================================================
   private loadStoredUsers(): AppUser[] {
     try {
       const raw = localStorage.getItem('pd_users');
-      return raw ? (JSON.parse(raw) as AppUser[]) : [];
+      const parsed: AppUser[] = raw ? JSON.parse(raw) : [];
+      if (parsed.length > 0 && !parsed.some((u) => u.active && u.role === 'Admin')) {
+        // Ensure at least the first user is an active Admin so initial setup is never locked out
+        parsed[0] = { ...parsed[0], active: true, role: 'Admin' };
+        localStorage.setItem('pd_users', JSON.stringify(parsed));
+      }
+      return parsed;
     } catch {
       return [];
     }
@@ -311,22 +328,39 @@ export class ProofDeskComponent implements OnInit {
   private saveUsers(next: AppUser[]): void {
     this.users.set(next);
     localStorage.setItem('pd_users', JSON.stringify(next));
+    this.syncUsersToBackend(next);
+  }
+
+  private syncUsersToBackend(usersList: AppUser[]): void {
+    this.http.put(`${this.apiEndpoint()}/api/users`, usersList).subscribe({
+      error: () => {
+        /* Persisted in localStorage until /api/users is wired on backend */
+      },
+    });
   }
 
   selectUser(userId: string): void {
     this.selectedUserId.set(userId);
     localStorage.setItem('pd_active_user_id', userId);
     this.touchUserActivity(userId, {});
+
+    if (!this.isAdmin() && this.activeView() === 'dashboard') {
+      this.activeView.set('workspace');
+    }
   }
 
   addUser(): void {
+    if (!this.isAdmin()) return;
     const name = this.newUserName().trim();
     if (!name) return;
+
+    const isFirstUser = this.users().length === 0;
+    const assignedRole: UserRole = isFirstUser ? 'Admin' : this.newUserRole();
 
     const newUser: AppUser = {
       id: `usr-${Date.now()}`,
       name,
-      role: this.newUserRole(),
+      role: assignedRole,
       active: true,
       createdAtUtc: new Date().toISOString(),
       proofsRun: 0,
@@ -338,20 +372,20 @@ export class ProofDeskComponent implements OnInit {
     const updated = [...this.users(), newUser];
     this.saveUsers(updated);
     this.newUserName.set('');
+    this.newUserRole.set('Proofreader');
 
-    // Auto-select if this is the first active user
     if (!this.currentUser()) {
       this.selectUser(newUser.id);
     }
   }
 
   toggleUserAccess(userId: string): void {
+    if (!this.isAdmin()) return;
     const updated = this.users().map((u) =>
       u.id === userId ? { ...u, active: !u.active } : u
     );
     this.saveUsers(updated);
 
-    // If current user was suspended, switch to first remaining active user
     if (this.selectedUserId() === userId) {
       const nextActive = updated.find((u) => u.active);
       this.selectUser(nextActive ? nextActive.id : '');
@@ -359,13 +393,19 @@ export class ProofDeskComponent implements OnInit {
   }
 
   updateUserRole(userId: string, role: UserRole): void {
+    if (!this.isAdmin()) return;
     const updated = this.users().map((u) =>
       u.id === userId ? { ...u, role } : u
     );
     this.saveUsers(updated);
+
+    if (!this.isAdmin() && this.activeView() === 'dashboard') {
+      this.activeView.set('workspace');
+    }
   }
 
   deleteUser(userId: string): void {
+    if (!this.isAdmin()) return;
     const updated = this.users().filter((u) => u.id !== userId);
     this.saveUsers(updated);
     if (this.selectedUserId() === userId) {
@@ -399,6 +439,10 @@ export class ProofDeskComponent implements OnInit {
   // NAVIGATION & FILTERING
   // ========================================================================
   setView(view: 'workspace' | 'dashboard'): void {
+    if (view === 'dashboard' && !this.isAdmin()) {
+      this.activeView.set('workspace');
+      return;
+    }
     this.activeView.set(view);
   }
 
@@ -571,7 +615,7 @@ export class ProofDeskComponent implements OnInit {
 
   onSubmitProof(): void {
     const file = this.selectedFile();
-    if (!file || this.isLoading()) return;
+    if (!file || this.isLoading() || !this.canRunProofs()) return;
 
     const activeUser = this.currentUser();
     this.isLoading.set(true);
@@ -589,6 +633,7 @@ export class ProofDeskComponent implements OnInit {
     if (activeUser) {
       formData.append('userId', activeUser.id);
       formData.append('userName', activeUser.name);
+      formData.append('userRole', activeUser.role);
     }
 
     this.http.post<any>(`${this.apiEndpoint()}/api/proof`, formData).subscribe({
@@ -600,7 +645,6 @@ export class ProofDeskComponent implements OnInit {
         this.rawJsonDump.set(JSON.stringify(res, null, 2));
         this.isLoading.set(false);
 
-        // Record proof & token telemetry for active user
         if (activeUser) {
           this.touchUserActivity(activeUser.id, {
             proofsRun: 1,
@@ -657,6 +701,7 @@ export class ProofDeskComponent implements OnInit {
     index: number,
     box: 'check1' | 'check2' | 'check3'
   ): void {
+    if (!this.canEditCheckboxes()) return;
     const current = this.proofResult();
     if (!current) return;
 
@@ -675,7 +720,6 @@ export class ProofDeskComponent implements OnInit {
     };
     this.proofResult.set(updatedResult);
 
-    // Track checkbox activity on active user
     const activeUser = this.currentUser();
     if (activeUser && box === 'check1') {
       this.touchUserActivity(activeUser.id, { itemsChecked: nextVal ? 1 : -1 });
@@ -715,6 +759,7 @@ export class ProofDeskComponent implements OnInit {
             check2: target.check2,
             check3: target.check3,
             updatedByUser: activeUser?.name,
+            updatedByRole: activeUser?.role,
           })
           .subscribe({
             error: (err) => console.warn('Checkbox sync endpoint not yet wired:', err),
@@ -1021,6 +1066,7 @@ export class ProofDeskComponent implements OnInit {
   }
 
   deleteCurrentProof(): void {
+    if (!this.canDeleteProofs()) return;
     const id = this.activeProofId();
     if (!id) {
       this.proofResult.set(null);
@@ -1050,29 +1096,34 @@ export class ProofDeskComponent implements OnInit {
 
   // Developer Settings Actions
   setPipelinePhase(phase: 1 | 2): void {
+    if (!this.isAdmin()) return;
     this.pipelinePhase.set(phase);
     localStorage.setItem('pd_pipeline_phase', String(phase));
   }
 
   toggleRawDrawerSetting(): void {
+    if (!this.isAdmin()) return;
     const next = !this.enableRawDrawer();
     this.enableRawDrawer.set(next);
     localStorage.setItem('pd_enable_raw_drawer', String(next));
   }
 
   toggleAutoFlagClient(): void {
+    if (!this.isAdmin()) return;
     const next = !this.autoFlagClientConfirm();
     this.autoFlagClientConfirm.set(next);
     localStorage.setItem('pd_auto_flag_client', String(next));
   }
 
   updateApiEndpoint(url: string): void {
+    if (!this.isAdmin()) return;
     const trimmed = url.trim() || 'http://localhost:5102';
     this.apiEndpoint.set(trimmed);
     localStorage.setItem('pd_api_endpoint', trimmed);
   }
 
   resetLocalDevSettings(): void {
+    if (!this.isAdmin()) return;
     localStorage.removeItem('pd_pipeline_phase');
     localStorage.removeItem('pd_enable_raw_drawer');
     localStorage.removeItem('pd_auto_flag_client');

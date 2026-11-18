@@ -9,29 +9,29 @@
     </div>
 
     <div class="header-actions">
-      <!-- Active User Selector Dropdown (Zero-Login Team Switcher) -->
-      <div class="user-switcher-box" title="Select active team member">
-        <span class="user-dot" [class.active]="!!currentUser()"></span>
-        <select
-          class="user-select-dropdown"
-          aria-label="Active User"
-          [ngModel]="currentUser()?.id || ''"
-          (ngModelChange)="selectUser($event)"
-        >
-          @if (activeUsers().length === 0) {
-            <option value="">No users (Add in Dashboard)</option>
-          } @else {
-            @for (u of activeUsers(); track u.id) {
-              <option [value]="u.id">{{ u.name }} ({{ u.role }})</option>
-            }
+      <!-- Unified Dark Dropdown matching Role Selectors -->
+      <select
+        class="dark-select"
+        aria-label="Active User"
+        title="Select active team member"
+        [ngModel]="currentUser()?.id || ''"
+        (ngModelChange)="selectUser($event)"
+      >
+        @if (activeUsers().length === 0) {
+          <option value="">No users (Add in Dashboard)</option>
+        } @else {
+          @for (u of activeUsers(); track u.id) {
+            <option [value]="u.id">{{ u.name }} ({{ u.role }})</option>
           }
-        </select>
-      </div>
+        }
+      </select>
 
       @if (activeView() === 'workspace') {
-        <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
-          Dashboard
-        </button>
+        @if (isAdmin()) {
+          <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
+            Dashboard
+          </button>
+        }
       } @else {
         <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
           &larr; Back to proofs
@@ -95,6 +95,7 @@
             type="file"
             (change)="onFileSelected($event)"
             accept=".pdf,application/pdf,image/png,image/jpeg"
+            [disabled]="!canRunProofs()"
           />
 
           <div class="drop-icon">
@@ -114,13 +115,14 @@
           }
         </div>
 
-        <!-- Execution Action Button -->
+        <!-- Execution Action Button (Role-gated to Admin / Proofreader) -->
         <button
           class="run-proof-btn"
           (click)="onSubmitProof()"
-          [disabled]="!selectedFile() || isLoading()"
+          [disabled]="!selectedFile() || isLoading() || !canRunProofs()"
+          [title]="!canRunProofs() ? 'Only Admins and Proofreaders can run new proofs' : ''"
         >
-          {{ isLoading() ? 'Processing...' : 'Run Proof' }}
+          {{ isLoading() ? 'Processing...' : (!canRunProofs() ? 'Run Proof (Proofreader+ Only)' : 'Run Proof') }}
         </button>
 
         <!-- Historical Proof Search Filter + Clickable List -->
@@ -236,9 +238,11 @@
                 <button type="button" class="toolbar-btn" (click)="downloadCsv()">
                   Download CSV
                 </button>
-                <button type="button" class="toolbar-btn danger" (click)="deleteCurrentProof()">
-                  Delete
-                </button>
+                @if (canDeleteProofs()) {
+                  <button type="button" class="toolbar-btn danger" (click)="deleteCurrentProof()">
+                    Delete
+                  </button>
+                }
               </div>
 
               <!-- Interactive Summary Filter Pills -->
@@ -321,6 +325,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-done"
                                   [checked]="item.check1"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('mustFix', $index, 'check1')"
                                   aria-label="Done"
                                 />
@@ -330,6 +335,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-hallucinated"
                                   [checked]="item.check2"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('mustFix', $index, 'check2')"
                                   aria-label="Hallucinated"
                                 />
@@ -339,6 +345,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-client"
                                   [checked]="item.check3"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('mustFix', $index, 'check3')"
                                   aria-label="Send to client"
                                 />
@@ -401,6 +408,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-done"
                                   [checked]="item.check1"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('consistency', $index, 'check1')"
                                   aria-label="Done"
                                 />
@@ -410,6 +418,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-hallucinated"
                                   [checked]="item.check2"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('consistency', $index, 'check2')"
                                   aria-label="Hallucinated"
                                 />
@@ -419,6 +428,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-client"
                                   [checked]="item.check3"
+                                  [disabled]="!canEditCheckboxes()"
                                   (change)="toggleCheckbox('consistency', $index, 'check3')"
                                   aria-label="Send to client"
                                 />
@@ -496,8 +506,8 @@
           </div>
         }
 
-        <!-- ADMIN DEBUG DRAWER -->
-        @if (rawJsonDump() && enableRawDrawer()) {
+        <!-- ADMIN-ONLY DEBUG DRAWER -->
+        @if (rawJsonDump() && enableRawDrawer() && isAdmin()) {
           <section class="raw-dump">
             <div class="raw-dump-header">
               <button type="button" class="debug-toggle-btn" (click)="toggleRawOutput()">
@@ -515,9 +525,9 @@
   }
 
   <!-- ======================================================================
-       VIEW 2: ADMIN DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
+       VIEW 2: ADMIN-ONLY DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
   ======================================================================= -->
-  @if (activeView() === 'dashboard') {
+  @if (activeView() === 'dashboard' && isAdmin()) {
     <section class="admin-dashboard">
       <!-- Dashboard Sub-Tab Switcher -->
       <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
@@ -685,7 +695,7 @@
               (keyup.enter)="addUser()"
             />
             <select
-              class="dev-select-input"
+              class="dark-select"
               [ngModel]="newUserRole()"
               (ngModelChange)="newUserRole.set($event)"
             >
@@ -738,7 +748,7 @@
                     </td>
                     <td>
                       <select
-                        class="dev-select-input compact"
+                        class="dark-select compact"
                         [ngModel]="u.role"
                         (ngModelChange)="updateUserRole(u.id, $event)"
                       >

@@ -21,8 +21,8 @@
 }
 
 /* ==========================================================================
-   2. TOP APP HEADER & VIEW SWITCHER
-   Displays "Proof Desk." branding on the left and the Dashboard toggle button on the right.
+   2. TOP APP HEADER, USER DROPDOWN & VIEW SWITCHER
+   Displays "Proof Desk." branding on the left and the unified User Select + Dashboard button on the right.
    ========================================================================== */
 .app-header {
   display: flex;
@@ -49,6 +49,44 @@
   font-size: 0.95rem;
   max-width: 600px;
   margin: 0;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+/* Unified Dark Dropdown (Top-bar User Selector & Dashboard Role Selectors) */
+.dark-select {
+  color-scheme: dark;
+  background-color: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 0.44rem 0.75rem;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dark-select:hover,
+.dark-select:focus {
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+.dark-select.compact {
+  padding: 0.28rem 0.5rem;
+  font-size: 0.78rem;
+}
+
+.dark-select option {
+  background-color: #161b22;
+  color: #ffffff;
 }
 
 .nav-pill-btn {
@@ -367,6 +405,11 @@
   color: #d29922;
 }
 
+.status-badge.suspended {
+  background: rgba(248, 81, 73, 0.16);
+  color: #f85149;
+}
+
 /* ==========================================================================
    6. EMPTY STATE INSTRUCTIONS & LOADING SPINNER
    ========================================================================== */
@@ -497,9 +540,14 @@
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
-.toolbar-btn:hover {
+.toolbar-btn:hover:not(:disabled) {
   border-color: #58a6ff;
   color: #ffffff;
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .toolbar-btn.primary {
@@ -644,7 +692,6 @@
   background: rgba(22, 27, 34, 0.65);
 }
 
-/* Tighter fixed columns so WHY has generous reading width */
 .col-check      { width: 44px; }
 .col-num        { width: 26px; color: #8b949e; font-weight: 700; }
 .col-where      { width: 14%; }
@@ -652,7 +699,6 @@
 .col-correction { width: 16%; }
 .col-why        { width: auto; color: #8b949e; line-height: 1.5; }
 
-/* Keep multi-line text columns top-to-bottom, left-to-right for readability */
 .corrections-table th.col-where,
 .corrections-table th.col-problem,
 .corrections-table th.col-correction,
@@ -681,9 +727,14 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.team-checkbox:hover {
+.team-checkbox:hover:not(:disabled) {
   border-color: #58a6ff;
   background-color: #161b22;
+}
+
+.team-checkbox:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .team-checkbox::before {
@@ -843,12 +894,42 @@ pre {
 }
 
 /* ==========================================================================
-   10. ADMIN ANALYTICS DASHBOARD & DEVELOPER SETTINGS
+   10. ADMIN ANALYTICS DASHBOARD, USERS & DEVELOPER SETTINGS
    ========================================================================== */
 .admin-dashboard {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+.dashboard-subnav {
+  display: flex;
+  gap: 0.5rem;
+  border-bottom: 1px solid #21262d;
+  padding-bottom: 0.75rem;
+}
+
+.subnav-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b949e;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.45rem 0.9rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.subnav-tab:hover {
+  color: #ffffff;
+  background: #161b22;
+}
+
+.subnav-tab.active {
+  background: #1f2937;
+  border-color: #58a6ff;
+  color: #ffffff;
 }
 
 .dashboard-toolbar {
@@ -1053,6 +1134,36 @@ pre {
   background: #79b8ff;
 }
 
+/* Add User Form & Users Table Controls */
+.add-user-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.user-name-input {
+  width: 260px;
+}
+
+.role-chip {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(88, 166, 255, 0.12);
+  color: #58a6ff;
+}
+
+.user-suspended-row td {
+  opacity: 0.55;
+}
+
+.user-row-actions {
+  display: inline-flex;
+  gap: 0.4rem;
+}
+
 /* Developer Settings Panel inside Admin Dashboard */
 .dev-settings-grid {
   display: flex;
@@ -1201,134 +1312,6 @@ pre {
   font-size: 0.8rem;
   padding: 0.4rem 0.65rem;
   width: 200px;
-}
-
-/* ==========================================================================
-   USER SWITCHER DROPDOWN & DASHBOARD SUB-TABS
-   ========================================================================== */
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.user-switcher-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #161b22;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  padding: 0.35rem 0.65rem;
-}
-
-.user-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #6e7681;
-}
-
-.user-dot.active {
-  background: #3fb950;
-  box-shadow: 0 0 6px rgba(63, 185, 80, 0.6);
-}
-
-.user-select-dropdown {
-  background: transparent;
-  border: none;
-  color: #ffffff;
-  font-size: 0.83rem;
-  font-weight: 600;
-  font-family: inherit;
-  outline: none;
-  cursor: pointer;
-}
-
-.user-select-dropdown option {
-  background: #161b22;
-  color: #ffffff;
-}
-
-/* Dashboard Sub-Navigation Tabs */
-.dashboard-subnav {
-  display: flex;
-  gap: 0.5rem;
-  border-bottom: 1px solid #21262d;
-  padding-bottom: 0.75rem;
-}
-
-.subnav-tab {
-  background: transparent;
-  border: 1px solid transparent;
-  color: #8b949e;
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.45rem 0.9rem;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.subnav-tab:hover {
-  color: #ffffff;
-  background: #161b22;
-}
-
-.subnav-tab.active {
-  background: #1f2937;
-  border-color: #58a6ff;
-  color: #ffffff;
-}
-
-/* Add User Form & Users Table Controls */
-.add-user-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.user-name-input {
-  width: 260px;
-}
-
-.dev-select-input {
-  background: #161b22;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  color: #ffffff;
-  font-size: 0.82rem;
-  padding: 0.42rem 0.65rem;
-  outline: none;
-}
-
-.dev-select-input.compact {
-  padding: 0.25rem 0.45rem;
-  font-size: 0.78rem;
-}
-
-.role-chip {
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  background: rgba(88, 166, 255, 0.12);
-  color: #58a6ff;
-}
-
-.status-badge.suspended {
-  background: rgba(248, 81, 73, 0.16);
-  color: #f85149;
-}
-
-.user-suspended-row td {
-  opacity: 0.55;
-}
-
-.user-row-actions {
-  display: inline-flex;
-  gap: 0.4rem;
 }
 
 /* ==========================================================================
