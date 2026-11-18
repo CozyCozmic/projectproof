@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -8,6 +8,7 @@ export type DashboardRange = 'week' | '7d' | 'month' | '30d' | 'all';
 export type DashboardTab = 'analytics' | 'users' | 'dev';
 export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done' | 'hallucinated';
 export type UserRole = 'Admin' | 'Proofreader' | 'Designer' | 'Viewer';
+export type QueueJobStatus = 'queued' | 'splitting' | 'analyzing' | 'completed' | 'failed';
 
 export interface AppUser {
   id: string;
@@ -20,6 +21,24 @@ export interface AppUser {
   inputTokens: number;
   outputTokens: number;
   itemsChecked: number;
+}
+
+export interface QueueJobItem {
+  id: string;
+  fileName: string;
+  fileSizeMb: string;
+  mode: ProofMode;
+  status: QueueJobStatus;
+  stageLabel: string;
+  progressPct: number;
+  submittedBy: string;
+  createdAtUtc: string;
+  proofId?: string;
+  jobNumber?: string;
+  clientName?: string;
+  projectName?: string;
+  errorMessage?: string;
+  file?: File;
 }
 
 export interface ReviewItem {
@@ -70,27 +89,28 @@ export interface ProofSummary {
   templateUrl: './proof-desk.component.html',
   styleUrl: './proof-desk.component.css',
 })
-export class ProofDeskComponent implements OnInit {
+export class ProofDeskComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
   readonly Math = Math;
 
-  // Navigation & View State
-  activeView = signal<'workspace' | 'dashboard'>('workspace');
+  // Navigation & View State ('workspace' | 'queue' | 'dashboard')
+  activeView = signal<'workspace' | 'queue' | 'dashboard'>('workspace');
   dashboardTab = signal<DashboardTab>('analytics');
   selectedMode = signal<ProofMode>('standard');
   activeFilter = signal<IssueFilter>('all');
 
-  // User Management State (Starts empty by default; first created user & new user default to 'Admin')
-  users = signal<AppUser[]>(this.loadStoredUsers());
+  // User Management State
+  users = signal<AppUser[]>([]);
   selectedUserId = signal<string>(localStorage.getItem('pd_active_user_id') || '');
   newUserName = signal<string>('');
   newUserRole = signal<UserRole>('Admin');
 
-  // Active User & Role-Based Access Signals
+  // Active User & Role-Based Access Signals (No silent impersonation of activeUsers()[0])
   activeUsers = computed(() => this.users().filter((u) => u.active));
   currentUser = computed(() => {
     const id = this.selectedUserId();
-    return this.activeUsers().find((u) => u.id === id) ?? this.activeUsers()[0] ?? null;
+    if (!id) return null;
+    return this.activeUsers().find((u) => u.id === id) ?? null;
   });
 
   // Effective role (stays 'Admin' if 0 users OR no active Admin exists so you can never get locked out)
@@ -105,12 +125,21 @@ export class ProofDeskComponent implements OnInit {
   canEditCheckboxes = computed(() => ['Admin', 'Proofreader', 'Designer'].includes(this.effectiveRole()));
   canDeleteProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
 
-  // Upload & Processing State
-  selectedFile = signal<File | null>(null);
+  // Upload, Queue & Live Loading State
+  selectedFiles = signal<File[]>([]);
   isDragging = signal<boolean>(false);
   isLoading = signal<boolean>(false);
-  statusMessage = signal<string>('Uploading proof to Claude...');
+  loadingStageIndex = signal<number>(0);
+  statusMessage = signal<string>('Ready');
   copySuccess = signal<boolean>(false);
+  copiedCellKey = signal<string | null>(null);
+
+  // Queue & In-Session Proof Cache
+  queueJobs = signal<QueueJobItem[]>([]);
+  queueFilterStatus = signal<'all' | 'active' | 'completed' | 'failed'>('all');
+  private localProofCache = new Map<string, { result: ProofFormat; createdAtUtc: string; raw: string }>();
+  private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private queuePollTimer: ReturnType<typeof setInterval> | null = null;
 
   // Active Proof State
   activeProofId = signal<string | null>(null);
@@ -119,7 +148,7 @@ export class ProofDeskComponent implements OnInit {
   rawJsonDump = signal<string | null>(null);
   showRawOutput = signal<boolean>(false);
 
-  // Sidebar History State
+  // Sidebar Completed Proofs State
   searchQuery = signal<string>('');
   proofHistory = signal<ProofSummary[]>([]);
 
@@ -141,6 +170,29 @@ export class ProofDeskComponent implements OnInit {
   apiEndpoint = signal<string>(
     localStorage.getItem('pd_api_endpoint') || 'http://localhost:5102'
   );
+
+  // Computed Queue Counts & Filtered List
+  activeQueueCount = computed(
+    () => this.queueJobs().filter((j) => ['queued', 'splitting', 'analyzing'].includes(j.status)).length
+  );
+
+  filteredQueueJobs = computed(() => {
+    const filter = this.queueFilterStatus();
+    const q = this.searchQuery().trim().toLowerCase();
+    return this.queueJobs().filter((job) => {
+      if (filter === 'active' && !['queued', 'splitting', 'analyzing'].includes(job.status)) return false;
+      if (filter === 'completed' && job.status !== 'completed') return false;
+      if (filter === 'failed' && job.status !== 'failed') return false;
+      if (!q) return true;
+      return (
+        job.fileName.toLowerCase().includes(q) ||
+        (job.jobNumber ?? '').toLowerCase().includes(q) ||
+        (job.clientName ?? '').toLowerCase().includes(q) ||
+        (job.projectName ?? '').toLowerCase().includes(q) ||
+        job.submittedBy.toLowerCase().includes(q)
+      );
+    });
+  });
 
   // Computed Sidebar Filter
   filteredHistory = computed(() => {
@@ -215,10 +267,15 @@ export class ProofDeskComponent implements OnInit {
     const totalIssues = list.reduce((sum, p) => sum + (p.totalCount ?? 0), 0);
     const totalFixed = list.reduce((sum, p) => sum + (p.fixedCount ?? 0), 0);
     const hallucinatedCount = list.reduce((sum, p) => sum + (p.hallucinatedCount ?? 0), 0);
-    const totalTokens = this.users().reduce(
+    const historyTokens = list.reduce(
+      (sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0),
+      0
+    );
+    const userTokens = this.users().reduce(
       (sum, u) => sum + u.inputTokens + u.outputTokens,
       0
     );
+    const totalTokens = Math.max(historyTokens, userTokens);
     const tickedPct = totalIssues > 0 ? Math.round((totalFixed / totalIssues) * 100) : 0;
     const hallucinatedPct =
       totalIssues > 0 ? ((hallucinatedCount / totalIssues) * 100).toFixed(1) : '0.0';
@@ -236,10 +293,39 @@ export class ProofDeskComponent implements OnInit {
     };
   });
 
-  // Aggregated "By Person" Leaderboard combining User Registry + Proof Telemetry
+  // Aggregated "By Person" Leaderboard combining User Registry + Filtered Proof History
   personLeaderboard = computed(() => {
     const list = this.dashboardFilteredProofs();
     const registeredUsers = this.users();
+
+    // First aggregate all proof rows in range by user
+    const historyByPerson = new Map<
+      string,
+      { proofs: number; issues: number; fixed: number; tokens: number; lastUpload: string }
+    >();
+
+    for (const item of list) {
+      const person = item.createdByUser || 'Unassigned';
+      const itemTokens = (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
+      const prev = historyByPerson.get(person);
+      if (!prev) {
+        historyByPerson.set(person, {
+          proofs: 1,
+          issues: item.totalCount ?? 0,
+          fixed: item.fixedCount ?? 0,
+          tokens: itemTokens,
+          lastUpload: item.createdAtUtc,
+        });
+      } else {
+        prev.proofs += 1;
+        prev.issues += item.totalCount ?? 0;
+        prev.fixed += item.fixedCount ?? 0;
+        prev.tokens += itemTokens;
+        if (new Date(item.createdAtUtc) > new Date(prev.lastUpload)) {
+          prev.lastUpload = item.createdAtUtc;
+        }
+      }
+    }
 
     const grouped = new Map<
       string,
@@ -255,40 +341,33 @@ export class ProofDeskComponent implements OnInit {
     >();
 
     for (const u of registeredUsers) {
+      const hist = historyByPerson.get(u.name);
+      const localTokens = u.inputTokens + u.outputTokens;
       grouped.set(u.name, {
         person: u.name,
         role: u.role,
-        proofs: u.proofsRun,
-        issues: 0,
-        fixed: u.itemsChecked,
-        tokens: u.inputTokens + u.outputTokens,
-        lastUpload: u.lastActiveUtc || u.createdAtUtc,
+        proofs: Math.max(hist?.proofs ?? 0, u.proofsRun),
+        issues: hist?.issues ?? 0,
+        fixed: Math.max(hist?.fixed ?? 0, u.itemsChecked),
+        tokens: Math.max(hist?.tokens ?? 0, localTokens),
+        lastUpload:
+          hist && new Date(hist.lastUpload) > new Date(u.lastActiveUtc || u.createdAtUtc)
+            ? hist.lastUpload
+            : u.lastActiveUtc || u.createdAtUtc,
       });
     }
 
-    for (const item of list) {
-      const person = item.createdByUser || 'Unassigned';
-      const existing = grouped.get(person);
-      const itemTokens = (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
-
-      if (!existing) {
+    for (const [person, hist] of historyByPerson.entries()) {
+      if (!grouped.has(person)) {
         grouped.set(person, {
           person,
           role: 'Team',
-          proofs: 1,
-          issues: item.totalCount ?? 0,
-          fixed: item.fixedCount ?? 0,
-          tokens: itemTokens,
-          lastUpload: item.createdAtUtc,
+          proofs: hist.proofs,
+          issues: hist.issues,
+          fixed: hist.fixed,
+          tokens: hist.tokens,
+          lastUpload: hist.lastUpload,
         });
-      } else {
-        existing.proofs = Math.max(existing.proofs, 1);
-        existing.issues += item.totalCount ?? 0;
-        existing.fixed = Math.max(existing.fixed, item.fixedCount ?? 0);
-        existing.tokens = Math.max(existing.tokens, itemTokens);
-        if (new Date(item.createdAtUtc) > new Date(existing.lastUpload)) {
-          existing.lastUpload = item.createdAtUtc;
-        }
       }
     }
 
@@ -303,25 +382,40 @@ export class ProofDeskComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.hydrateStoredUsers();
     this.setDashboardRange('30d');
     this.loadHistory();
+    this.fetchBackendQueue();
+  }
+
+  ngOnDestroy(): void {
+    this.stopLoadingStages();
+    if (this.queuePollTimer) {
+      clearInterval(this.queuePollTimer);
+    }
   }
 
   // ========================================================================
   // USER MANAGEMENT & BACKEND SYNC METHODS
   // ========================================================================
-  private loadStoredUsers(): AppUser[] {
+  private hydrateStoredUsers(): void {
     try {
       const raw = localStorage.getItem('pd_users');
       const parsed: AppUser[] = raw ? JSON.parse(raw) : [];
       if (parsed.length > 0 && !parsed.some((u) => u.active && u.role === 'Admin')) {
-        // Ensure at least the first user is an active Admin so initial setup is never locked out
         parsed[0] = { ...parsed[0], active: true, role: 'Admin' };
         localStorage.setItem('pd_users', JSON.stringify(parsed));
       }
-      return parsed;
+      this.users.set(parsed);
+
+      // Auto-select the first active user if none is currently saved in localStorage
+      if (!this.selectedUserId() && parsed.some((u) => u.active)) {
+        const firstActive = parsed.find((u) => u.active)!;
+        this.selectedUserId.set(firstActive.id);
+        localStorage.setItem('pd_active_user_id', firstActive.id);
+      }
     } catch {
-      return [];
+      this.users.set([]);
     }
   }
 
@@ -438,12 +532,15 @@ export class ProofDeskComponent implements OnInit {
   // ========================================================================
   // NAVIGATION & FILTERING
   // ========================================================================
-  setView(view: 'workspace' | 'dashboard'): void {
+  setView(view: 'workspace' | 'queue' | 'dashboard'): void {
     if (view === 'dashboard' && !this.isAdmin()) {
       this.activeView.set('workspace');
       return;
     }
     this.activeView.set(view);
+    if (view === 'queue') {
+      this.fetchBackendQueue();
+    }
   }
 
   setMode(mode: ProofMode): void {
@@ -462,10 +559,14 @@ export class ProofDeskComponent implements OnInit {
     return true;
   }
 
+  private toLocalDateString(date: Date): string {
+    return date.toLocaleDateString('en-CA'); // Local YYYY-MM-DD without UTC evening shift
+  }
+
   setDashboardRange(range: DashboardRange): void {
     this.dashboardRange.set(range);
     const now = new Date();
-    const toStr = now.toISOString().slice(0, 10);
+    const toStr = this.toLocalDateString(now);
     const start = new Date(now);
 
     if (range === 'week') {
@@ -482,25 +583,269 @@ export class ProofDeskComponent implements OnInit {
       return;
     }
 
-    this.dateFrom.set(start.toISOString().slice(0, 10));
+    this.dateFrom.set(this.toLocalDateString(start));
     this.dateTo.set(toStr);
   }
 
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     if (input.files && input.files.length > 0) {
-      this.selectedFile.set(input.files[0]);
+      this.selectedFiles.set(Array.from(input.files));
     }
   }
 
   // ========================================================================
-  // API & PROOF EXECUTION
+  // LIVE LOADING STEPPER & SEQUENTIAL / BACKEND QUEUE ENGINE
+  // ========================================================================
+  private startLoadingStages(isPhase2: boolean, jobId?: string): void {
+    const stages: { label: string; status: QueueJobStatus; pct: number }[] = isPhase2
+      ? [
+          { label: 'Uploading PDF & extracting layout via PdfPig...', status: 'splitting', pct: 22 },
+          { label: 'Rendering high-DPI page spreads...', status: 'splitting', pct: 45 },
+          { label: 'Sending compact payload to Claude...', status: 'analyzing', pct: 68 },
+          { label: 'Validating accents, pricing & consistency...', status: 'analyzing', pct: 86 },
+          { label: 'Finalizing numbered corrections sheet...', status: 'analyzing', pct: 95 },
+        ]
+      : [
+          { label: 'Uploading proof PDF to server...', status: 'splitting', pct: 20 },
+          { label: 'Splitting spreads into left & right pages...', status: 'splitting', pct: 42 },
+          { label: 'Claude is reading dishes, wines & accents...', status: 'analyzing', pct: 68 },
+          { label: 'Cross-checking section consistency & prices...', status: 'analyzing', pct: 85 },
+          { label: 'Finalizing corrections sheet...', status: 'analyzing', pct: 95 },
+        ];
+
+    let idx = 0;
+    this.loadingStageIndex.set(0);
+    this.statusMessage.set(stages[0].label);
+    if (jobId) {
+      this.updateQueueJob(jobId, {
+        status: stages[0].status,
+        stageLabel: stages[0].label,
+        progressPct: stages[0].pct,
+      });
+    }
+
+    this.stopLoadingStages();
+    this.statusTimer = setInterval(() => {
+      idx = Math.min(idx + 1, stages.length - 1);
+      this.loadingStageIndex.set(idx);
+      this.statusMessage.set(stages[idx].label);
+      if (jobId) {
+        this.updateQueueJob(jobId, {
+          status: stages[idx].status,
+          stageLabel: stages[idx].label,
+          progressPct: stages[idx].pct,
+        });
+      }
+    }, 3000);
+  }
+
+  private stopLoadingStages(): void {
+    if (this.statusTimer) {
+      clearInterval(this.statusTimer);
+      this.statusTimer = null;
+    }
+  }
+
+  private updateQueueJob(jobId: string, patch: Partial<QueueJobItem>): void {
+    this.queueJobs.update((list) =>
+      list.map((item) => (item.id === jobId ? { ...item, ...patch } : item))
+    );
+  }
+
+  fetchBackendQueue(): void {
+    this.http.get<QueueJobItem[]>(`${this.apiEndpoint()}/api/queue`).subscribe({
+      next: (serverItems) => {
+        if (!Array.isArray(serverItems)) return;
+        const localOnly = this.queueJobs().filter((j) => j.id.startsWith('local-q-'));
+        this.queueJobs.set([...serverItems, ...localOnly]);
+      },
+      error: () => {
+        /* Graceful fallback while backend /api/queue is under construction */
+      },
+    });
+  }
+
+  onSubmitProof(): void {
+    const files = this.selectedFiles();
+    if (files.length === 0 || !this.canRunProofs()) return;
+
+    const activeUser = this.currentUser();
+    const now = new Date().toISOString();
+
+    const newJobs: QueueJobItem[] = files.map((file, idx) => ({
+      id: `local-q-${Date.now()}-${idx}`,
+      fileName: file.name,
+      fileSizeMb: (file.size / 1024 / 1024).toFixed(2),
+      mode: this.selectedMode(),
+      status: 'queued',
+      stageLabel: 'Waiting in queue...',
+      progressPct: 8,
+      submittedBy: activeUser?.name || 'Team',
+      createdAtUtc: now,
+      file,
+    }));
+
+    this.queueJobs.update((existing) => [...newJobs, ...existing]);
+    this.selectedFiles.set([]);
+
+    if (newJobs.length > 1) {
+      this.activeView.set('queue');
+    }
+
+    if (!this.isLoading()) {
+      this.processNextQueuedJob();
+    }
+  }
+
+  retryQueueJob(jobId: string): void {
+    const job = this.queueJobs().find((j) => j.id === jobId);
+    if (!job || !job.file) return;
+
+    this.updateQueueJob(jobId, {
+      status: 'queued',
+      stageLabel: 'Re-queued for processing...',
+      progressPct: 8,
+      errorMessage: undefined,
+    });
+
+    if (!this.isLoading()) {
+      this.processNextQueuedJob();
+    }
+  }
+
+  openCompletedQueueProof(job: QueueJobItem): void {
+    if (!job.proofId) return;
+    this.activeView.set('workspace');
+    const summary = this.proofHistory().find((p) => p.id === job.proofId);
+    if (summary) {
+      this.selectHistoryItem(summary);
+    } else {
+      this.selectHistoryItem({
+        id: job.proofId,
+        jobNumber: job.jobNumber || 'N/A',
+        clientName: job.clientName || 'Client',
+        projectName: job.projectName || job.fileName,
+        createdAtUtc: job.createdAtUtc,
+        timeElapsedMs: 0,
+        status: 'In Progress',
+      });
+    }
+  }
+
+  private processNextQueuedJob(): void {
+    const nextJob = [...this.queueJobs()].reverse().find((j) => j.status === 'queued' && j.file);
+    if (!nextJob || !nextJob.file) {
+      this.isLoading.set(false);
+      this.stopLoadingStages();
+      return;
+    }
+
+    const activeUser = this.currentUser();
+    this.isLoading.set(true);
+    this.activeFilter.set('all');
+    this.startLoadingStages(this.pipelinePhase() === 2, nextJob.id);
+
+    const formData = new FormData();
+    formData.append('file', nextJob.file);
+    formData.append('mode', nextJob.mode);
+    formData.append('phase', String(this.pipelinePhase()));
+    if (activeUser) {
+      formData.append('userId', activeUser.id);
+      formData.append('userName', activeUser.name);
+      formData.append('userRole', activeUser.role);
+    }
+
+    this.http.post<any>(`${this.apiEndpoint()}/api/proof`, formData).subscribe({
+      next: (res) => {
+        this.stopLoadingStages();
+        const normalized = this.normalizeProofResult(res.result);
+        const proofId = res.id || `local-${Date.now()}`;
+        const createdAtUtc = new Date().toISOString();
+        const rawDump = JSON.stringify(res, null, 2);
+
+        this.updateQueueJob(nextJob.id, {
+          status: 'completed',
+          stageLabel: 'Proof complete',
+          progressPct: 100,
+          proofId,
+          jobNumber: normalized.job,
+          clientName: normalized.client,
+          projectName: normalized.project,
+        });
+
+        this.activeProofId.set(proofId);
+        this.activeProofTimestamp.set(createdAtUtc);
+        this.proofResult.set(normalized);
+        this.rawJsonDump.set(rawDump);
+
+        // Cache normalized sheet in memory so clicking back to it works even without DB persistence
+        this.localProofCache.set(proofId, {
+          result: normalized,
+          createdAtUtc,
+          raw: rawDump,
+        });
+
+        // Optimistically prepend to sidebar Proof Queue immediately
+        const newSummary: ProofSummary = {
+          id: proofId,
+          jobNumber: normalized.job || 'N/A',
+          clientName: normalized.client || 'Unknown Client',
+          projectName: normalized.project || nextJob.fileName,
+          proofNumber: normalized.proof || '1',
+          createdAtUtc,
+          createdByUser: activeUser?.name || 'Team',
+          timeElapsedMs: res.timeElapsedMs ?? 0,
+          status: 'In Progress',
+          fixedCount: 0,
+          hallucinatedCount: 0,
+          totalCount: normalized.mustFix.length + normalized.consistency.length,
+          inputTokens: res.inputTokens ?? 14000,
+          outputTokens: res.outputTokens ?? 3500,
+        };
+
+        this.proofHistory.update((list) => [
+          newSummary,
+          ...list.filter((p) => p.id !== newSummary.id),
+        ]);
+
+        if (activeUser) {
+          this.touchUserActivity(activeUser.id, {
+            proofsRun: 1,
+            inputTokens: res.inputTokens ?? 14000,
+            outputTokens: res.outputTokens ?? 3500,
+          });
+        }
+
+        this.loadHistory();
+        this.processNextQueuedJob();
+      },
+      error: (err) => {
+        console.error('Proof run failed:', err);
+        this.stopLoadingStages();
+        this.updateQueueJob(nextJob.id, {
+          status: 'failed',
+          stageLabel: 'Failed — check backend logs',
+          progressPct: 100,
+          errorMessage: err?.error?.detail || err?.message || 'Backend error',
+        });
+        this.statusMessage.set('Error processing proof. Check backend logs.');
+        this.processNextQueuedJob();
+      },
+    });
+  }
+
+  // ========================================================================
+  // HISTORY LOADING & NORMALIZATION
   // ========================================================================
   loadHistory(): void {
     this.http.get<ProofSummary[]>(`${this.apiEndpoint()}/api/proofs`).subscribe({
       next: (rows) => {
         if (rows && rows.length > 0) {
-          this.proofHistory.set(rows);
+          const serverIds = new Set(rows.map((r) => r.id));
+          const localUnsaved = this.proofHistory().filter((p) => !serverIds.has(p.id));
+          this.proofHistory.set([...localUnsaved, ...rows]);
+          this.syncHistoryIntoQueueLibrary(rows);
         } else if (this.proofHistory().length === 0) {
           this.seedMockHistory();
         }
@@ -513,8 +858,38 @@ export class ProofDeskComponent implements OnInit {
     });
   }
 
+  private syncHistoryIntoQueueLibrary(rows: ProofSummary[]): void {
+    const existingProofIds = new Set(
+      this.queueJobs()
+        .map((j) => j.proofId)
+        .filter((id): id is string => Boolean(id))
+    );
+
+    const historicalItems: QueueJobItem[] = rows
+      .filter((r) => !existingProofIds.has(r.id))
+      .map((r) => ({
+        id: `hist-${r.id}`,
+        fileName: `${r.projectName || 'Menu Proof'} (Job #${r.jobNumber})`,
+        fileSizeMb: '—',
+        mode: 'standard',
+        status: 'completed',
+        stageLabel: r.status === 'Done' ? 'All fixes done' : `${r.fixedCount ?? 0}/${r.totalCount ?? 0} fixed`,
+        progressPct: 100,
+        submittedBy: r.createdByUser || 'Team',
+        createdAtUtc: r.createdAtUtc,
+        proofId: r.id,
+        jobNumber: r.jobNumber,
+        clientName: r.clientName,
+        projectName: r.projectName,
+      }));
+
+    if (historicalItems.length > 0) {
+      this.queueJobs.update((curr) => [...curr, ...historicalItems]);
+    }
+  }
+
   private seedMockHistory(): void {
-    this.proofHistory.set([
+    const sample: ProofSummary[] = [
       {
         id: 'mock-1',
         jobNumber: '419193',
@@ -530,11 +905,23 @@ export class ProofDeskComponent implements OnInit {
         inputTokens: 14200,
         outputTokens: 3850,
       },
-    ]);
+    ];
+    this.proofHistory.set(sample);
+    this.syncHistoryIntoQueueLibrary(sample);
   }
 
   selectHistoryItem(item: ProofSummary): void {
     this.activeFilter.set('all');
+
+    // Check in-session cache first (covers live test runs before DB persistence is wired)
+    const cached = this.localProofCache.get(item.id);
+    if (cached) {
+      this.activeProofId.set(item.id);
+      this.activeProofTimestamp.set(cached.createdAtUtc);
+      this.proofResult.set(cached.result);
+      this.rawJsonDump.set(cached.raw);
+      return;
+    }
 
     if (item.id.startsWith('mock-')) {
       this.activeProofId.set(item.id);
@@ -589,12 +976,19 @@ export class ProofDeskComponent implements OnInit {
           'Verified Espolòn, Château Ste. Michelle, crudité, and rémoulade spellings as accurate.',
       };
 
+      const rawMock = JSON.stringify(mockData, null, 2);
+      this.localProofCache.set(item.id, {
+        result: mockData,
+        createdAtUtc: item.createdAtUtc,
+        raw: rawMock,
+      });
       this.proofResult.set(mockData);
-      this.rawJsonDump.set(JSON.stringify(mockData, null, 2));
+      this.rawJsonDump.set(rawMock);
       return;
     }
 
     this.isLoading.set(true);
+    this.loadingStageIndex.set(0);
     this.statusMessage.set(`Loading Job #${item.jobNumber}...`);
 
     this.http.get<any>(`${this.apiEndpoint()}/api/proofs/${item.id}`).subscribe({
@@ -602,62 +996,18 @@ export class ProofDeskComponent implements OnInit {
         this.activeProofId.set(data.id);
         this.activeProofTimestamp.set(data.createdAtUtc);
         const normalized = this.normalizeProofResult(data.result);
+        const raw = JSON.stringify(data.result, null, 2);
+        this.localProofCache.set(data.id, {
+          result: normalized,
+          createdAtUtc: data.createdAtUtc,
+          raw,
+        });
         this.proofResult.set(normalized);
-        this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
+        this.rawJsonDump.set(raw);
         this.isLoading.set(false);
       },
       error: (err) => {
         console.error('Error loading saved proof:', err);
-        this.isLoading.set(false);
-      },
-    });
-  }
-
-  onSubmitProof(): void {
-    const file = this.selectedFile();
-    if (!file || this.isLoading() || !this.canRunProofs()) return;
-
-    const activeUser = this.currentUser();
-    this.isLoading.set(true);
-    this.activeFilter.set('all');
-    this.statusMessage.set(
-      this.pipelinePhase() === 2
-        ? 'Running experimental high-performance token-saver pipeline...'
-        : 'Splitting pages and analyzing menu with Claude...'
-    );
-
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('mode', this.selectedMode());
-    formData.append('phase', String(this.pipelinePhase()));
-    if (activeUser) {
-      formData.append('userId', activeUser.id);
-      formData.append('userName', activeUser.name);
-      formData.append('userRole', activeUser.role);
-    }
-
-    this.http.post<any>(`${this.apiEndpoint()}/api/proof`, formData).subscribe({
-      next: (res) => {
-        this.activeProofId.set(res.id);
-        this.activeProofTimestamp.set(new Date().toISOString());
-        const normalized = this.normalizeProofResult(res.result);
-        this.proofResult.set(normalized);
-        this.rawJsonDump.set(JSON.stringify(res, null, 2));
-        this.isLoading.set(false);
-
-        if (activeUser) {
-          this.touchUserActivity(activeUser.id, {
-            proofsRun: 1,
-            inputTokens: res.inputTokens ?? 14000,
-            outputTokens: res.outputTokens ?? 3500,
-          });
-        }
-
-        this.loadHistory();
-      },
-      error: (err) => {
-        console.error('Proof run failed:', err);
-        this.statusMessage.set('Error processing proof. Check backend logs.');
         this.isLoading.set(false);
       },
     });
@@ -727,6 +1077,12 @@ export class ProofDeskComponent implements OnInit {
 
     const proofId = this.activeProofId();
     if (proofId) {
+      // Keep localProofCache synchronized so switching away & back preserves ticks
+      const existingCache = this.localProofCache.get(proofId);
+      if (existingCache) {
+        this.localProofCache.set(proofId, { ...existingCache, result: updatedResult });
+      }
+
       const total = updatedResult.mustFix.length + updatedResult.consistency.length;
       const fixed =
         updatedResult.mustFix.filter((i) => i.check1).length +
@@ -749,7 +1105,7 @@ export class ProofDeskComponent implements OnInit {
         )
       );
 
-      if (!proofId.startsWith('mock-')) {
+      if (!proofId.startsWith('mock-') && !proofId.startsWith('local-')) {
         this.http
           .patch(`${this.apiEndpoint()}/api/proofs/${proofId}/items`, {
             section,
@@ -769,8 +1125,20 @@ export class ProofDeskComponent implements OnInit {
   }
 
   // ========================================================================
-  // PDF, TEXT & CSV EXPORTS
+  // ONE-CLICK CELL COPY + PDF, TEXT & CSV EXPORTS
   // ========================================================================
+  copySnippet(text: string, cellKey: string): void {
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+      this.copiedCellKey.set(cellKey);
+      setTimeout(() => {
+        if (this.copiedCellKey() === cellKey) {
+          this.copiedCellKey.set(null);
+        }
+      }, 1400);
+    });
+  }
+
   downloadClientReportPdf(clientOnly: boolean = true): void {
     const res = this.proofResult();
     if (!res) return;
@@ -1052,7 +1420,7 @@ export class ProofDeskComponent implements OnInit {
       ]),
     ];
 
-    this.triggerCsvDownload(rows, `proof-desk-analytics-${new Date().toISOString().slice(0, 10)}.csv`);
+    this.triggerCsvDownload(rows, `proof-desk-analytics-${this.toLocalDateString(new Date())}.csv`);
   }
 
   private triggerCsvDownload(rows: string[][], filename: string): void {
@@ -1074,12 +1442,14 @@ export class ProofDeskComponent implements OnInit {
     }
 
     const removeLocally = () => {
+      this.localProofCache.delete(id);
       this.proofHistory.update((list) => list.filter((p) => p.id !== id));
+      this.queueJobs.update((list) => list.filter((j) => j.proofId !== id));
       this.proofResult.set(null);
       this.activeProofId.set(null);
     };
 
-    if (id.startsWith('mock-')) {
+    if (id.startsWith('mock-') || id.startsWith('local-')) {
       removeLocally();
       return;
     }
@@ -1132,6 +1502,7 @@ export class ProofDeskComponent implements OnInit {
     this.enableRawDrawer.set(true);
     this.autoFlagClientConfirm.set(true);
     this.apiEndpoint.set('http://localhost:5102');
+    this.localProofCache.clear();
     this.seedMockHistory();
   }
 }

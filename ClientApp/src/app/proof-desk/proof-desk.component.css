@@ -1,6 +1,5 @@
 /* ==========================================================================
    1. ROOT HOST & PAGE SHELL
-   Controls the global GitHub-dark background, typography, and max-width container.
    ========================================================================== */
 :host {
   display: block;
@@ -22,7 +21,6 @@
 
 /* ==========================================================================
    2. TOP APP HEADER, USER DROPDOWN & VIEW SWITCHER
-   Displays "Proof Desk." branding on the left and the unified User Select + Dashboard button on the right.
    ========================================================================== */
 .app-header {
   display: flex;
@@ -57,7 +55,6 @@
   gap: 0.65rem;
 }
 
-/* Unified Dark Dropdown (Top-bar User Selector & Dashboard Role Selectors) */
 .dark-select {
   color-scheme: dark;
   background-color: #161b22;
@@ -90,6 +87,9 @@
 }
 
 .nav-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   background: #161b22;
   border: 1px solid #30363d;
   color: #c9d1d9;
@@ -102,14 +102,23 @@
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
-.nav-pill-btn:hover {
+.nav-pill-btn:hover,
+.nav-pill-btn.active-pill {
   border-color: #58a6ff;
   color: #ffffff;
 }
 
+.queue-live-badge {
+  background: #238636;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.05rem 0.42rem;
+  border-radius: 999px;
+}
+
 /* ==========================================================================
    3. WORKSPACE TWO-COLUMN GRID
-   320px left sidebar for controls/history + fluid right workspace panel.
    ========================================================================== */
 .main-content-layout {
   display: grid;
@@ -261,7 +270,7 @@
 }
 
 /* ==========================================================================
-   5. SIDEBAR TEAM PROOFS HISTORY & SEARCH FILTER
+   5. SIDEBAR PROOF QUEUE & SEARCH FILTER
    ========================================================================== */
 .history-card {
   background: #11141d;
@@ -287,8 +296,54 @@
 .proof-count-label {
   font-size: 0.68rem;
   font-weight: 700;
-  color: #6e7681;
-  letter-spacing: 0.06em;
+  color: #58a6ff;
+  background: rgba(56, 139, 253, 0.12);
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+}
+
+.expand-queue-btn {
+  background: transparent;
+  border: 1px solid #30363d;
+  color: #8b949e;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.22rem 0.55rem;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.expand-queue-btn:hover {
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+.sidebar-live-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(56, 139, 253, 0.12);
+  border: 1px solid rgba(56, 139, 253, 0.35);
+  border-radius: 6px;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.75rem;
+  color: #79c0ff;
+  margin-bottom: 0.75rem;
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #58a6ff;
+  flex-shrink: 0;
+  animation: pulse 1.2s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
 }
 
 .search-field-label {
@@ -411,7 +466,7 @@
 }
 
 /* ==========================================================================
-   6. EMPTY STATE INSTRUCTIONS & LOADING SPINNER
+   6. EMPTY STATE INSTRUCTIONS & LIVE LOADING STEPPER
    ========================================================================== */
 .section-badge {
   font-size: 0.7rem;
@@ -474,9 +529,39 @@
 }
 
 .status-text {
-  color: #8b949e;
-  font-size: 0.88rem;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 600;
   margin-top: 1rem;
+}
+
+.live-stage-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.stage-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  color: #6e7681;
+}
+
+.stage-pill.active {
+  border-color: #58a6ff;
+  color: #58a6ff;
+  background: rgba(56, 139, 253, 0.12);
+}
+
+.stage-pill.done {
+  border-color: #2ea043;
+  color: #3fb950;
+  background: rgba(46, 160, 67, 0.12);
 }
 
 /* ==========================================================================
@@ -619,8 +704,7 @@
 }
 
 /* ==========================================================================
-   8. CORRECTIONS TABLE & 3 CUSTOM TEAM CHECKBOXES
-   Columns: DONE | HALLUC. | CLIENT | # | WHERE | PROBLEM | CORRECTION | WHY
+   8. CORRECTIONS TABLE, ONE-CLICK COPY SNIPPETS & 3 TEAM CHECKBOXES
    ========================================================================== */
 .table-section {
   margin-bottom: 2rem;
@@ -711,7 +795,6 @@
   vertical-align: top;
 }
 
-/* Custom dark-mode checkboxes */
 .team-checkbox {
   appearance: none;
   -webkit-appearance: none;
@@ -790,6 +873,25 @@
   border: 1px solid rgba(56, 139, 253, 0.35);
 }
 
+/* One-click copyable quote buttons */
+.copyable-snippet {
+  display: inline-block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 0.25rem 0.35rem;
+  margin: -0.25rem -0.35rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.copyable-snippet:hover {
+  background-color: rgba(48, 54, 61, 0.45);
+  border-color: #30363d;
+}
+
 .problem-quote {
   color: #ffa198;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -805,8 +907,158 @@
   overflow-wrap: break-word;
 }
 
+.copied-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.65rem;
+  font-weight: 700;
+  background: #238636;
+  color: #ffffff;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
 /* ==========================================================================
-   9. SECONDARY NOTES & ADMIN RAW JSON DRAWER
+   9. EXPANDED PROOF QUEUE SCREEN (TOPTAL-STYLE STEP TRACKER)
+   ========================================================================== */
+.queue-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.queue-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.toptal-queue-card {
+  background: #11141d;
+  border: 1px solid #21262d;
+  border-radius: 10px;
+  padding: 1.25rem 1.4rem;
+  transition: border-color 0.15s ease;
+}
+
+.toptal-queue-card:hover {
+  border-color: #30363d;
+}
+
+.toptal-queue-card.failed-card {
+  border-color: rgba(248, 81, 73, 0.4);
+}
+
+.queue-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.1rem;
+}
+
+.queue-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: #ffffff;
+  font-size: 0.98rem;
+}
+
+.queue-sub-meta {
+  font-size: 0.78rem;
+  color: #8b949e;
+  margin-top: 0.25rem;
+}
+
+.toptal-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.35rem;
+}
+
+.step-node {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #6e7681;
+  white-space: nowrap;
+}
+
+.step-circle {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: #161b22;
+  border: 1.5px solid #30363d;
+  color: #8b949e;
+}
+
+.step-node.active {
+  color: #58a6ff;
+}
+
+.step-node.active .step-circle {
+  border-color: #58a6ff;
+  background: rgba(56, 139, 253, 0.15);
+  color: #58a6ff;
+  box-shadow: 0 0 8px rgba(88, 166, 255, 0.45);
+}
+
+.step-node.done {
+  color: #3fb950;
+}
+
+.step-node.done .step-circle {
+  border-color: #2ea043;
+  background: #238636;
+  color: #ffffff;
+}
+
+.step-node.error {
+  color: #f85149;
+}
+
+.step-node.error .step-circle {
+  border-color: #f85149;
+  background: #da3633;
+  color: #ffffff;
+}
+
+.step-line {
+  flex: 1;
+  height: 2px;
+  background: #21262d;
+  border-radius: 2px;
+}
+
+.step-line.done {
+  background: #2ea043;
+}
+
+.queue-error-banner {
+  margin-top: 0.85rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: rgba(248, 81, 73, 0.12);
+  border: 1px solid rgba(248, 81, 73, 0.35);
+  color: #ffa198;
+  font-size: 0.78rem;
+}
+
+/* ==========================================================================
+   10. SECONDARY NOTES & ADMIN RAW JSON DRAWER
    ========================================================================== */
 .notes-section {
   margin-bottom: 1.5rem;
@@ -894,7 +1146,7 @@ pre {
 }
 
 /* ==========================================================================
-   10. ADMIN ANALYTICS DASHBOARD, USERS & DEVELOPER SETTINGS
+   11. ADMIN ANALYTICS DASHBOARD, USERS & DEVELOPER SETTINGS
    ========================================================================== */
 .admin-dashboard {
   display: flex;
@@ -1134,7 +1386,6 @@ pre {
   background: #79b8ff;
 }
 
-/* Add User Form & Users Table Controls */
 .add-user-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1164,7 +1415,6 @@ pre {
   gap: 0.4rem;
 }
 
-/* Developer Settings Panel inside Admin Dashboard */
 .dev-settings-grid {
   display: flex;
   flex-direction: column;
@@ -1315,7 +1565,7 @@ pre {
 }
 
 /* ==========================================================================
-   11. RESPONSIVE BREAKPOINTS
+   12. RESPONSIVE BREAKPOINTS
    ========================================================================== */
 @media (max-width: 1024px) {
   .main-content-layout {
@@ -1333,5 +1583,9 @@ pre {
   .dev-setting-card {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .toptal-stepper {
+    flex-wrap: wrap;
   }
 }
