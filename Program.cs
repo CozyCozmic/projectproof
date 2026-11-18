@@ -8,6 +8,7 @@ using Anthropic.Services;
 using projectproof.Models;
 using projectproof.Services;
 using UglyToad.PdfPig;
+using System.Linq;
 
 using projectproof.Data;
 
@@ -389,10 +390,9 @@ app.MapGet("/api/users", async (AppDbContext db) =>
 });
 
 // view all runs from user
-
 app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
 {
-    var run = db.ProofRuns.ToListAsync().Where(p => p.SubmittingUserId == id);
+    var run = db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
 
     return run == null ? Results.NotFound() : Results.Ok(run);
 });
@@ -400,7 +400,7 @@ app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
 // view all runs from timeframe
 app.MapGet("/api/proofruns/time", async (DateTime? start, DateTime? end, AppDbContext db) =>
 {
-    var query = db.ProofRuns;
+    IQueryable<ProofRun> query = db.ProofRuns;
     if (start.HasValue)
     {
         query = query.Where(p => p.CreatedAtUtc >= start.Value);
@@ -411,9 +411,8 @@ app.MapGet("/api/proofruns/time", async (DateTime? start, DateTime? end, AppDbCo
         query = query.Where(p => p.CreatedAtUtc < end.Value);
     }
     var runs = await query.OrderByDescending(p => p.CreatedAtUtc).ToListAsync();
-    return runs == null ? Results.NotFound() : Results.Ok(run);
+    return runs == null ? Results.NotFound() : Results.Ok(runs);
 });
-
 // filter specific runs from db
 app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 {
@@ -421,7 +420,6 @@ app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 
     return run == null ? Results.NotFound() : Results.Ok(run);
 });
-
 //add run to db
 app.MapPost("/api/proofruns", async (ProofRun run, AppDbContext db) =>
 {

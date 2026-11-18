@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using Microting.EntityFrameworkCore.MySql.Scaffolding.Internal;
+
 using projectproof.Models;
 
 namespace projectproof.Data;
@@ -20,6 +21,8 @@ public partial class AppDbContext : DbContext
     public virtual DbSet<AppUser> AppUsers { get; set; }
 
     public virtual DbSet<ProofItem> ProofItems { get; set; }
+
+    public virtual DbSet<ProofQueue> ProofQueues { get; set; }
 
     public virtual DbSet<ProofRun> ProofRuns { get; set; }
 
@@ -86,6 +89,36 @@ public partial class AppDbContext : DbContext
             entity.HasOne(d => d.ProofRun).WithMany(p => p.ProofItems)
                 .HasForeignKey(d => d.ProofRunId)
                 .HasConstraintName("FK_PROOF_ITEM_PROOF_RUN");
+        });
+
+        modelBuilder.Entity<ProofQueue>(entity =>
+        {
+            entity.HasKey(e => e.QueueId).HasName("PRIMARY");
+
+            entity.ToTable("PROOF_QUEUE");
+
+            entity.HasIndex(e => e.UserId, "USER_ID");
+
+            entity.Property(e => e.QueueId).HasColumnName("QUEUE_ID");
+            entity.Property(e => e.EndedAtUtc)
+                .HasColumnType("datetime")
+                .HasColumnName("ENDED_AT_UTC");
+            entity.Property(e => e.QueuedAtUtc)
+                .HasColumnType("datetime")
+                .HasColumnName("QUEUED_AT_UTC");
+            entity.Property(e => e.RunStatus)
+                .HasDefaultValueSql("'Waiting'")
+                .HasColumnType("enum('Completed','Waiting','Running','TimedOut','Failed')")
+                .HasColumnName("RUN_STATUS");
+            entity.Property(e => e.StartedAtUtc)
+                .HasColumnType("datetime")
+                .HasColumnName("STARTED_AT_UTC");
+            entity.Property(e => e.UserId).HasColumnName("USER_ID");
+
+            entity.HasOne(d => d.User).WithMany(p => p.ProofQueues)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("PROOF_QUEUE_ibfk_1");
         });
 
         modelBuilder.Entity<ProofRun>(entity =>

@@ -13,5 +13,7 @@ public partial class AppUser
 
     public bool IsAdmin { get; set; }
 
+    public virtual ICollection<ProofQueue> ProofQueues { get; set; } = new List<ProofQueue>();
+
     public virtual ICollection<ProofRun> ProofRuns { get; set; } = new List<ProofRun>();
 }
