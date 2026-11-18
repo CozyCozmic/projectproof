@@ -15,6 +15,7 @@ import {
   ProofMode,
   ProofSummary,
   QueueJobItem,
+  ReassignProofOwnerRequest,
 } from '../models/api-contracts';
 
 @Injectable({ providedIn: 'root' })
@@ -68,6 +69,18 @@ export class ProofApiService {
   ): Observable<void> {
     return this.http.patch<void>(
       `${this.base(apiEndpoint)}/api/proofs/${proofId}/items`,
+      payload
+    );
+  }
+
+  /** PATCH /api/proofs/{id}/owner — Reassigns a proof/queue job to another user. */
+  reassignProofOwner(
+    apiEndpoint: string,
+    proofId: string,
+    payload: ReassignProofOwnerRequest
+  ): Observable<void> {
+    return this.http.patch<void>(
+      `${this.base(apiEndpoint)}/api/proofs/${proofId}/owner`,
       payload
     );
   }

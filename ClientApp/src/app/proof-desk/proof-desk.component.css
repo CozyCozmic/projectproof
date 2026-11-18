@@ -20,7 +20,7 @@
 }
 
 /* ==========================================================================
-   2. TOP APP HEADER, USER DROPDOWN & VIEW SWITCHER
+   2. TOP APP HEADER, UNIFIED DARK-CARD COMBOBOXES & VIEW SWITCHER
    ========================================================================== */
 .app-header {
   display: flex;
@@ -55,35 +55,159 @@
   gap: 0.65rem;
 }
 
-.dark-select {
-  color-scheme: dark;
+/* Unified Custom Dark-Card Combobox System */
+.custom-combobox {
+  position: relative;
+  display: inline-block;
+}
+
+.custom-combobox.header-user-box {
+  min-width: 240px;
+}
+
+.custom-combobox.queue-user-box {
+  min-width: 215px;
+}
+
+.custom-combobox.role-select-box {
+  min-width: 155px;
+}
+
+.custom-combobox.role-select-box.compact {
+  min-width: 138px;
+}
+
+.custom-combobox.full-width {
+  display: block;
+  width: 100%;
+}
+
+.combobox-input-wrap,
+.combobox-trigger-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
   background-color: #161b22;
   border: 1px solid #30363d;
   border-radius: 6px;
-  color: #c9d1d9;
+  padding: 0 0.5rem 0 0.65rem;
+  transition: border-color 0.15s ease;
+}
+
+.combobox-trigger-btn {
+  padding: 0.42rem 0.55rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.combobox-trigger-btn.compact {
+  padding: 0.28rem 0.45rem;
+}
+
+.combobox-input-wrap:hover,
+.combobox-input-wrap.open,
+.combobox-trigger-btn:hover,
+.combobox-trigger-btn.open {
+  border-color: #58a6ff;
+}
+
+.combobox-search-icon {
+  color: #8b949e;
+  flex-shrink: 0;
+  margin-right: 0.45rem;
+}
+
+.combobox-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #ffffff;
   font-size: 0.84rem;
   font-weight: 600;
   font-family: inherit;
-  padding: 0.44rem 0.75rem;
+  padding: 0.44rem 0;
   outline: none;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
 }
 
-.dark-select:hover,
-.dark-select:focus {
-  border-color: #58a6ff;
-  color: #ffffff;
+.combobox-input::placeholder {
+  color: #c9d1d9;
+  opacity: 1;
 }
 
-.dark-select.compact {
-  padding: 0.28rem 0.5rem;
+.combobox-input:focus::placeholder {
+  color: #6e7681;
+}
+
+.combobox-caret-btn,
+.combobox-caret {
+  background: transparent;
+  border: none;
+  color: #8b949e;
   font-size: 0.78rem;
+  cursor: pointer;
+  padding: 0.25rem 0.3rem;
 }
 
-.dark-select option {
-  background-color: #161b22;
+.combobox-caret-btn:hover {
   color: #ffffff;
+}
+
+.combobox-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 175px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0.3rem;
+  z-index: 950;
+}
+
+.combobox-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.83rem;
+  font-family: inherit;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.combobox-option:hover,
+.combobox-option.highlighted {
+  background: #21262d;
+  color: #ffffff;
+}
+
+.combobox-option.selected .option-primary-label {
+  color: #58a6ff;
+  font-weight: 700;
+}
+
+.combobox-empty {
+  padding: 0.6rem 0.75rem;
+  font-size: 0.78rem;
+  color: #8b949e;
+  font-style: italic;
+}
+
+.role-chip.removed-chip {
+  background: rgba(248, 81, 73, 0.16);
+  color: #f85149;
 }
 
 .nav-pill-btn {
@@ -974,6 +1098,12 @@
   margin-top: 0.25rem;
 }
 
+.queue-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .toptal-stepper {
   display: flex;
   align-items: center;
@@ -1565,7 +1695,80 @@ pre {
 }
 
 /* ==========================================================================
-   12. RESPONSIVE BREAKPOINTS
+   12. OVERLOAD LIMITER WARNING & ADMIN JOB SETTINGS MODAL
+   ========================================================================== */
+.limit-warning-box {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: rgba(248, 81, 73, 0.14);
+  border: 1px solid rgba(248, 81, 73, 0.4);
+  color: #ffa198;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+}
+
+.dismiss-warn-btn {
+  background: transparent;
+  border: none;
+  color: #8b949e;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.dismiss-warn-btn:hover {
+  color: #ffffff;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(1, 4, 9, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 1000;
+}
+
+.admin-modal-card {
+  width: 100%;
+  max-width: 460px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 12px;
+  padding: 1.35rem 1.5rem;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.modal-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 8px;
+  padding: 0.75rem;
+  font-size: 0.85rem;
+  color: #ffffff;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  margin-top: 1.35rem;
+  padding-top: 1rem;
+  border-top: 1px solid #21262d;
+}
+
+/* ==========================================================================
+   13. RESPONSIVE BREAKPOINTS
    ========================================================================== */
 @media (max-width: 1024px) {
   .main-content-layout {

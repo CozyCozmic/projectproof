@@ -134,3 +134,12 @@ export interface RemoteItemPatchEvent {
   check2: boolean;
   check3: boolean;
 }
+
+/** Request body sent to PATCH /api/proofs/{id}/owner when an Admin reassigns a job. */
+export interface ReassignProofOwnerRequest {
+  proofId: string;
+  jobId?: string;
+  newOwnerUserId: string;
+  newOwnerName: string;
+  reassignedByAdmin: string;
+}

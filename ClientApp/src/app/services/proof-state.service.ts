@@ -5,19 +5,13 @@
  * ============================================================================
  *
  * WHAT THIS SCRIPT DOES:
- *   Holds all reactive application state using Angular Signals so components
- *   remain thin, readable, and automatically synchronized:
+ *   Holds all reactive application state using Angular Signals:
  *     1. User Registry & Zero-Login Role Permissions (Admin lockout protected)
  *     2. Sequential Upload Queue + Backend Queue Merging (GET /api/queue)
- *     3. Live Multi-Stage Loading Stepper (cycles status text during runs)
- *     4. In-Memory Session Cache (localProofCache) so local runs remain
- *        clickable & editable before database persistence is wired
- *     5. SignalR-Ready Remote Patch Receivers (applyRemoteItemPatch, etc.)
- *     6. Local-Timezone Date Range Filtering & Leaderboard Aggregations
- *
- * LIVE COLLABORATION (SIGNALR) HOOK:
- *   When ASP.NET Core SignalR (/hubs/proofs) is added, connect it here and call
- *   `applyRemoteItemPatch(...)` or `loadHistory()` on incoming hub messages.
+ *     3. Queue User Filter (handles removed/legacy users) + Admin Job Reassignment
+ *     4. Admin Guardrails: Max PDFs per Batch & Per-User Token Usage Limiter
+ *     5. Live Multi-Stage Loading Stepper & In-Memory Session Cache
+ *     6. SignalR-Ready Remote Patch Receivers (applyRemoteItemPatch)
  * ============================================================================
  */
 
@@ -82,16 +76,22 @@ export class ProofStateService {
   canDeleteProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
 
   // ==========================================================================
-  // 3. UPLOAD QUEUE, LIVE LOADING STEPPER & IN-SESSION CACHE
+  // 3. UPLOAD QUEUE, GUARDRAIL WARNINGS, LIVE STEPPER & CACHE
   // ==========================================================================
   selectedFiles = signal<File[]>([]);
   isDragging = signal<boolean>(false);
   isLoading = signal<boolean>(false);
   loadingStageIndex = signal<number>(0);
   statusMessage = signal<string>('Ready');
+  limitWarning = signal<string | null>(null);
 
   queueJobs = signal<QueueJobItem[]>([]);
   queueFilterStatus = signal<'all' | 'active' | 'completed' | 'failed'>('all');
+  queueFilterUser = signal<string>('all');
+
+  // Admin Job Settings Modal State
+  editingQueueJob = signal<QueueJobItem | null>(null);
+  reassignTargetUserId = signal<string>('');
 
   private localProofCache = new Map<
     string,
@@ -112,7 +112,7 @@ export class ProofStateService {
   proofHistory = signal<ProofSummary[]>([]);
 
   // ==========================================================================
-  // 5. DASHBOARD DATE FILTERS & DEVELOPER SETTINGS
+  // 5. DASHBOARD DATE FILTERS & DEVELOPER SETTINGS / LIMITERS
   // ==========================================================================
   dashboardRange = signal<DashboardRange>('30d');
   dateFrom = signal<string>('');
@@ -131,8 +131,18 @@ export class ProofStateService {
     localStorage.getItem('pd_api_endpoint') || 'http://localhost:5102'
   );
 
+  // Admin Overload Guardrails (persisted in localStorage)
+  maxPdfsPerBatch = signal<number>(
+    Number(localStorage.getItem('pd_max_pdfs_batch')) || 5
+  );
+  maxTokensPerUser = signal<number>(
+    localStorage.getItem('pd_max_tokens_user') !== null
+      ? Number(localStorage.getItem('pd_max_tokens_user'))
+      : 250000
+  );
+
   // ==========================================================================
-  // 6. COMPUTED SELECTORS (QUEUE, FILTERED HISTORY, KPIs, LEADERBOARD)
+  // 6. COMPUTED SELECTORS (QUEUE, USER OPTIONS, TOKEN CAPS, KPIs)
   // ==========================================================================
   activeQueueCount = computed(
     () =>
@@ -141,14 +151,67 @@ export class ProofStateService {
       ).length
   );
 
+  /** Builds user filter options combining active/registered users + deleted legacy owners. */
+  queueUserFilterOptions = computed(() => {
+    const knownNames = new Set(this.users().map((u) => u.name));
+    const options: { value: string; label: string; removed: boolean }[] = this.users().map((u) => ({
+      value: u.name,
+      label: u.active ? `${u.name} (${u.role})` : `${u.name} (Suspended)`,
+      removed: false,
+    }));
+
+    const legacyNames = new Set<string>();
+    for (const job of this.queueJobs()) {
+      if (job.submittedBy && !knownNames.has(job.submittedBy)) {
+        legacyNames.add(job.submittedBy);
+      }
+    }
+    for (const legacy of legacyNames) {
+      options.push({
+        value: legacy,
+        label: `${legacy} (Removed)`,
+        removed: true,
+      });
+    }
+
+    return options;
+  });
+
+  /** Checks whether a username still exists as an active account in the registry. */
+  isRemovedOrInactiveUser(userName: string): boolean {
+    if (!userName || userName === 'Team' || userName === 'Unassigned') return false;
+    const match = this.users().find((u) => u.name === userName);
+    return !match || !match.active;
+  }
+
+  /** Tracks current user's total consumed tokens against maxTokensPerUser(). */
+  currentUserTokensUsed = computed(() => {
+    const u = this.currentUser();
+    if (!u) return 0;
+    const fromUser = u.inputTokens + u.outputTokens;
+    const fromHistory = this.proofHistory()
+      .filter((p) => p.createdByUser === u.name)
+      .reduce((sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0), 0);
+    return Math.max(fromUser, fromHistory);
+  });
+
+  isCurrentUserOverTokenLimit = computed(() => {
+    const cap = this.maxTokensPerUser();
+    if (cap <= 0 || this.isAdmin()) return false;
+    return this.currentUserTokensUsed() >= cap;
+  });
+
   filteredQueueJobs = computed(() => {
-    const filter = this.queueFilterStatus();
+    const statusFilter = this.queueFilterStatus();
+    const userFilter = this.queueFilterUser();
     const q = this.searchQuery().trim().toLowerCase();
+
     return this.queueJobs().filter((job) => {
-      if (filter === 'active' && !['queued', 'splitting', 'analyzing'].includes(job.status))
+      if (statusFilter === 'active' && !['queued', 'splitting', 'analyzing'].includes(job.status))
         return false;
-      if (filter === 'completed' && job.status !== 'completed') return false;
-      if (filter === 'failed' && job.status !== 'failed') return false;
+      if (statusFilter === 'completed' && job.status !== 'completed') return false;
+      if (statusFilter === 'failed' && job.status !== 'failed') return false;
+      if (userFilter !== 'all' && job.submittedBy !== userFilter) return false;
       if (!q) return true;
       return (
         job.fileName.toLowerCase().includes(q) ||
@@ -321,7 +384,7 @@ export class ProofStateService {
       if (!grouped.has(person)) {
         grouped.set(person, {
           person,
-          role: 'Team',
+          role: 'Removed',
           proofs: hist.proofs,
           issues: hist.issues,
           fixed: hist.fixed,
@@ -356,7 +419,7 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 8. USER MANAGEMENT ACTIONS
+  // 8. USER MANAGEMENT & ADMIN JOB OWNERSHIP REASSIGNMENT
   // ==========================================================================
   private hydrateStoredUsers(): void {
     try {
@@ -377,7 +440,6 @@ export class ProofStateService {
       this.users.set([]);
     }
 
-    // Attempt to pull authoritative user directory from backend if wired
     this.api.getUsers(this.apiEndpoint()).subscribe({
       next: (serverUsers) => {
         if (Array.isArray(serverUsers) && serverUsers.length > 0) {
@@ -385,9 +447,7 @@ export class ProofStateService {
           localStorage.setItem('pd_users', JSON.stringify(serverUsers));
         }
       },
-      error: () => {
-        /* Keep localStorage users until GET /api/users is wired */
-      },
+      error: () => {},
     });
   }
 
@@ -395,14 +455,13 @@ export class ProofStateService {
     this.users.set(next);
     localStorage.setItem('pd_users', JSON.stringify(next));
     this.api.syncUsers(this.apiEndpoint(), next).subscribe({
-      error: () => {
-        /* Persisted in localStorage until PUT /api/users is wired */
-      },
+      error: () => {},
     });
   }
 
   selectUser(userId: string): void {
     this.selectedUserId.set(userId);
+    this.limitWarning.set(null);
     localStorage.setItem('pd_active_user_id', userId);
     this.touchUserActivity(userId, {});
 
@@ -474,6 +533,71 @@ export class ProofStateService {
       const nextActive = updated.find((u) => u.active);
       this.selectUser(nextActive ? nextActive.id : '');
     }
+  }
+
+  /** Opens the Admin Job Settings pop-up for a specific queue/history job. */
+  openJobSettingsModal(job: QueueJobItem): void {
+    if (!this.isAdmin()) return;
+    this.editingQueueJob.set(job);
+    const matchingActive = this.activeUsers().find((u) => u.name === job.submittedBy);
+    this.reassignTargetUserId.set(
+      matchingActive?.id ?? this.activeUsers()[0]?.id ?? ''
+    );
+  }
+
+  closeJobSettingsModal(): void {
+    this.editingQueueJob.set(null);
+  }
+
+  /** Saves the Admin's owner reassignment across queueJobs, proofHistory & backend. */
+  confirmJobOwnerReassignment(): void {
+    if (!this.isAdmin()) return;
+    const job = this.editingQueueJob();
+    const targetUser = this.activeUsers().find((u) => u.id === this.reassignTargetUserId());
+    if (!job || !targetUser) return;
+
+    this.queueJobs.update((list) =>
+      list.map((j) =>
+        j.id === job.id || (job.proofId && j.proofId === job.proofId)
+          ? { ...j, submittedBy: targetUser.name }
+          : j
+      )
+    );
+
+    if (job.proofId) {
+      this.proofHistory.update((list) =>
+        list.map((p) =>
+          p.id === job.proofId ? { ...p, createdByUser: targetUser.name } : p
+        )
+      );
+
+      if (!job.proofId.startsWith('mock-') && !job.proofId.startsWith('local-')) {
+        this.api
+          .reassignProofOwner(this.apiEndpoint(), job.proofId, {
+            proofId: job.proofId,
+            jobId: job.id,
+            newOwnerUserId: targetUser.id,
+            newOwnerName: targetUser.name,
+            reassignedByAdmin: this.currentUser()?.name || 'Admin',
+          })
+          .subscribe({
+            error: () => {
+              /* Persisted locally until PATCH /api/proofs/{id}/owner is wired */
+            },
+          });
+      }
+    }
+
+    // If user filter was pointing to the old removed user and has no more jobs, reset filter to 'all'
+    const currentFilter = this.queueFilterUser();
+    if (
+      currentFilter !== 'all' &&
+      !this.queueJobs().some((j) => j.submittedBy === currentFilter)
+    ) {
+      this.queueFilterUser.set('all');
+    }
+
+    this.closeJobSettingsModal();
   }
 
   private touchUserActivity(
@@ -556,8 +680,21 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 10. LIVE LOADING STEPPER & SEQUENTIAL / BACKEND QUEUE ENGINE
+  // 10. LIVE LOADING STEPPER & SEQUENTIAL / BACKEND QUEUE ENGINE (WITH LIMITS)
   // ==========================================================================
+  setSelectedFilesWithBatchCheck(files: File[]): void {
+    this.limitWarning.set(null);
+    const maxBatch = this.maxPdfsPerBatch();
+    if (!this.isAdmin() && maxBatch > 0 && files.length > maxBatch) {
+      this.limitWarning.set(
+        `Batch limit reached: maximum ${maxBatch} PDFs allowed at once (you selected ${files.length}). Trimmed to first ${maxBatch} files.`
+      );
+      this.selectedFiles.set(files.slice(0, maxBatch));
+      return;
+    }
+    this.selectedFiles.set(files);
+  }
+
   private startLoadingStages(isPhase2: boolean, jobId?: string): void {
     const stages: { label: string; status: QueueJobStatus; pct: number }[] = isPhase2
       ? [
@@ -621,15 +758,35 @@ export class ProofStateService {
         const localOnly = this.queueJobs().filter((j) => j.id.startsWith('local-q-'));
         this.queueJobs.set([...serverItems, ...localOnly]);
       },
-      error: () => {
-        /* Graceful fallback while backend /api/queue is under construction */
-      },
+      error: () => {},
     });
   }
 
   enqueueSelectedFiles(): void {
     const files = this.selectedFiles();
     if (files.length === 0 || !this.canRunProofs()) return;
+
+    this.limitWarning.set(null);
+
+    // Enforce Admin Overload Guardrails (Non-Admin users)
+    if (!this.isAdmin()) {
+      const maxBatch = this.maxPdfsPerBatch();
+      const activeInQueue = this.activeQueueCount();
+      if (maxBatch > 0 && activeInQueue + files.length > maxBatch) {
+        this.limitWarning.set(
+          `Queue overload protection: at most ${maxBatch} active PDFs can be queued at once (${activeInQueue} currently running).`
+        );
+        return;
+      }
+
+      const tokenCap = this.maxTokensPerUser();
+      if (tokenCap > 0 && this.currentUserTokensUsed() >= tokenCap) {
+        this.limitWarning.set(
+          `Token limit reached (${this.currentUserTokensUsed().toLocaleString()} / ${tokenCap.toLocaleString()} tokens). Ask an Admin to raise the limit in Dev Settings.`
+        );
+        return;
+      }
+    }
 
     const activeUser = this.currentUser();
     const now = new Date().toISOString();
@@ -1044,7 +1201,7 @@ export class ProofStateService {
             updatedByRole: activeUser?.role,
           })
           .subscribe({
-            error: (err) => console.warn('Checkbox sync endpoint not yet wired:', err),
+            error: () => {},
           });
       }
     }
@@ -1126,7 +1283,7 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 12. DEVELOPER SETTINGS ACTIONS
+  // 12. DEVELOPER SETTINGS & OVERLOAD LIMITERS
   // ==========================================================================
   setPipelinePhase(phase: 1 | 2): void {
     if (!this.isAdmin()) return;
@@ -1148,6 +1305,20 @@ export class ProofStateService {
     localStorage.setItem('pd_auto_flag_client', String(next));
   }
 
+  updateMaxPdfsPerBatch(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.maxPdfsPerBatch.set(clean);
+    localStorage.setItem('pd_max_pdfs_batch', String(clean));
+  }
+
+  updateMaxTokensPerUser(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.maxTokensPerUser.set(clean);
+    localStorage.setItem('pd_max_tokens_user', String(clean));
+  }
+
   updateApiEndpoint(url: string): void {
     if (!this.isAdmin()) return;
     const trimmed = url.trim() || 'http://localhost:5102';
@@ -1161,10 +1332,15 @@ export class ProofStateService {
     localStorage.removeItem('pd_enable_raw_drawer');
     localStorage.removeItem('pd_auto_flag_client');
     localStorage.removeItem('pd_api_endpoint');
+    localStorage.removeItem('pd_max_pdfs_batch');
+    localStorage.removeItem('pd_max_tokens_user');
     this.pipelinePhase.set(1);
     this.enableRawDrawer.set(true);
     this.autoFlagClientConfirm.set(true);
     this.apiEndpoint.set('http://localhost:5102');
+    this.maxPdfsPerBatch.set(5);
+    this.maxTokensPerUser.set(250000);
+    this.limitWarning.set(null);
     this.localProofCache.clear();
     this.seedMockHistory();
   }

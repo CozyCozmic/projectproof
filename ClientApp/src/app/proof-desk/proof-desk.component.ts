@@ -5,18 +5,21 @@
  * ============================================================================
  *
  * WHAT THIS SCRIPT DOES:
- *   Binds the HTML template (`proof-desk.component.html`) to `ProofStateService`
- *   and `ExportService`. Contains zero raw HTTP calls, zero localStorage
- *   logic, and zero print-template HTML—keeping the UI layer clean and easy
- *   to extend.
+ *   Binds `proof-desk.component.html` to `ProofStateService` and
+ *   `ExportService`, and manages unified custom combobox dropdowns across:
+ *     1. Top-Right Active User Searchable Combobox
+ *     2. Proof Queue "Filter by User" Searchable Combobox
+ *     3. Admin "Job Settings & Ownership" Reassignment Searchable Combobox
+ *     4. Admin "Create Team User" & User Table Role Dropdowns
  * ============================================================================
  */
 
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
 import { ExportService } from '../services/export.service';
+import { AppUser, UserRole } from '../models/api-contracts';
 
 @Component({
   selector: 'app-proof-desk',
@@ -28,13 +31,26 @@ import { ExportService } from '../services/export.service';
 export class ProofDeskComponent implements OnInit, OnDestroy {
   readonly state = inject(ProofStateService);
   private exporter = inject(ExportService);
+  private elRef = inject(ElementRef);
   readonly Math = Math;
+  readonly availableRoles: UserRole[] = ['Admin', 'Proofreader', 'Designer', 'Viewer'];
 
   // Ephemeral UI feedback signals
   copySuccess = signal<boolean>(false);
   copiedCellKey = signal<string | null>(null);
 
-  // Expose state signals & methods cleanly to the existing HTML template
+  // Unified Dropdown Open & Search State
+  openDropdownId = signal<string | null>(null);
+  userSearchQuery = signal<string>('');
+  highlightedUserIdx = signal<number>(0);
+
+  queueUserSearchQuery = signal<string>('');
+  highlightedQueueUserIdx = signal<number>(0);
+
+  reassignSearchQuery = signal<string>('');
+  highlightedReassignIdx = signal<number>(0);
+
+  // Expose state signals cleanly to the HTML template
   activeView = this.state.activeView;
   dashboardTab = this.state.dashboardTab;
   selectedMode = this.state.selectedMode;
@@ -46,6 +62,56 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   activeUsers = this.state.activeUsers;
   currentUser = this.state.currentUser;
 
+  filteredActiveUsers = computed(() => {
+    const q = this.userSearchQuery().trim().toLowerCase();
+    const list = this.activeUsers();
+    if (!q) return list;
+    return list.filter(
+      (u) => u.name.toLowerCase().includes(q) || u.role.toLowerCase().includes(q)
+    );
+  });
+
+  filteredQueueFilterOptions = computed(() => {
+    const q = this.queueUserSearchQuery().trim().toLowerCase();
+    const allOption = { value: 'all', label: 'All Users', roleTag: 'All', removed: false };
+    const options = this.state.queueUserFilterOptions().map((opt) => {
+      const matchedUser = this.users().find((u) => u.name === opt.value);
+      return {
+        value: opt.value,
+        label: opt.value,
+        roleTag: opt.removed ? 'Removed' : matchedUser?.role ?? 'User',
+        removed: opt.removed,
+      };
+    });
+    const combined = [allOption, ...options];
+    if (!q) return combined;
+    return combined.filter(
+      (o) => o.label.toLowerCase().includes(q) || o.roleTag.toLowerCase().includes(q)
+    );
+  });
+
+  selectedQueueFilterDisplay = computed(() => {
+    const val = this.queueFilterUser();
+    if (val === 'all') return 'All Users';
+    const match = this.state.queueUserFilterOptions().find((o) => o.value === val);
+    return match ? match.label : val;
+  });
+
+  filteredReassignUsers = computed(() => {
+    const q = this.reassignSearchQuery().trim().toLowerCase();
+    const list = this.activeUsers();
+    if (!q) return list;
+    return list.filter(
+      (u) => u.name.toLowerCase().includes(q) || u.role.toLowerCase().includes(q)
+    );
+  });
+
+  selectedReassignUserDisplay = computed(() => {
+    const targetId = this.reassignTargetUserId();
+    const match = this.activeUsers().find((u) => u.id === targetId);
+    return match ? `${match.name} (${match.role})` : 'Select active user...';
+  });
+
   isAdmin = this.state.isAdmin;
   canRunProofs = this.state.canRunProofs;
   canEditCheckboxes = this.state.canEditCheckboxes;
@@ -56,11 +122,16 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   isLoading = this.state.isLoading;
   loadingStageIndex = this.state.loadingStageIndex;
   statusMessage = this.state.statusMessage;
+  limitWarning = this.state.limitWarning;
 
   queueJobs = this.state.queueJobs;
   queueFilterStatus = this.state.queueFilterStatus;
+  queueFilterUser = this.state.queueFilterUser;
   activeQueueCount = this.state.activeQueueCount;
   filteredQueueJobs = this.state.filteredQueueJobs;
+
+  editingQueueJob = this.state.editingQueueJob;
+  reassignTargetUserId = this.state.reassignTargetUserId;
 
   activeProofId = this.state.activeProofId;
   activeProofTimestamp = this.state.activeProofTimestamp;
@@ -87,6 +158,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   enableRawDrawer = this.state.enableRawDrawer;
   autoFlagClientConfirm = this.state.autoFlagClientConfirm;
   apiEndpoint = this.state.apiEndpoint;
+  maxPdfsPerBatch = this.state.maxPdfsPerBatch;
+  maxTokensPerUser = this.state.maxTokensPerUser;
+  currentUserTokensUsed = this.state.currentUserTokensUsed;
+  isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
 
   ngOnInit(): void {
     this.state.init();
@@ -96,14 +171,170 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.state.destroy();
   }
 
-  // Delegated User & View Actions
-  selectUser = (id: string) => this.state.selectUser(id);
+  // ========================================================================
+  // UNIFIED CUSTOM COMBOBOX & DROPDOWN HANDLERS
+  // ========================================================================
+  toggleDropdown(id: string): void {
+    if (this.openDropdownId() === id) {
+      this.closeAllDropdowns();
+    } else {
+      this.openDropdown(id);
+    }
+  }
+
+  openDropdown(id: string): void {
+    this.openDropdownId.set(id);
+    if (id === 'header-user') this.highlightedUserIdx.set(0);
+    if (id === 'queue-user') this.highlightedQueueUserIdx.set(0);
+    if (id === 'reassign-user') this.highlightedReassignIdx.set(0);
+  }
+
+  closeAllDropdowns(): void {
+    this.openDropdownId.set(null);
+    this.userSearchQuery.set('');
+    this.queueUserSearchQuery.set('');
+    this.reassignSearchQuery.set('');
+  }
+
+  onHeaderUserSearch(value: string): void {
+    this.userSearchQuery.set(value);
+    this.openDropdown('header-user');
+  }
+
+  pickHeaderUser(user: AppUser): void {
+    this.state.selectUser(user.id);
+    this.closeAllDropdowns();
+  }
+
+  onHeaderUserKeydown(event: KeyboardEvent): void {
+    const list = this.filteredActiveUsers();
+    if (this.openDropdownId() !== 'header-user' && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      this.openDropdown('header-user');
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedUserIdx.update((i) => (i + 1) % list.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedUserIdx.update((i) => (i - 1 + list.length) % list.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = list[this.highlightedUserIdx()];
+      if (target) this.pickHeaderUser(target);
+    } else if (event.key === 'Escape') {
+      this.closeAllDropdowns();
+    }
+  }
+
+  onQueueUserSearch(value: string): void {
+    this.queueUserSearchQuery.set(value);
+    this.openDropdown('queue-user');
+  }
+
+  pickQueueFilterUser(value: string): void {
+    this.queueFilterUser.set(value);
+    this.closeAllDropdowns();
+  }
+
+  onQueueUserKeydown(event: KeyboardEvent): void {
+    const list = this.filteredQueueFilterOptions();
+    if (this.openDropdownId() !== 'queue-user' && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      this.openDropdown('queue-user');
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedQueueUserIdx.update((i) => (i + 1) % list.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedQueueUserIdx.update((i) => (i - 1 + list.length) % list.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = list[this.highlightedQueueUserIdx()];
+      if (target) this.pickQueueFilterUser(target.value);
+    } else if (event.key === 'Escape') {
+      this.closeAllDropdowns();
+    }
+  }
+
+  onReassignSearch(value: string): void {
+    this.reassignSearchQuery.set(value);
+    this.openDropdown('reassign-user');
+  }
+
+  pickReassignUser(user: AppUser): void {
+    this.reassignTargetUserId.set(user.id);
+    this.closeAllDropdowns();
+  }
+
+  onReassignKeydown(event: KeyboardEvent): void {
+    const list = this.filteredReassignUsers();
+    if (this.openDropdownId() !== 'reassign-user' && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      this.openDropdown('reassign-user');
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedReassignIdx.update((i) => (i + 1) % list.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedReassignIdx.update((i) => (i - 1 + list.length) % list.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = list[this.highlightedReassignIdx()];
+      if (target) this.pickReassignUser(target);
+    } else if (event.key === 'Escape') {
+      this.closeAllDropdowns();
+    }
+  }
+
+  pickNewUserRole(role: UserRole): void {
+    this.newUserRole.set(role);
+    this.closeAllDropdowns();
+  }
+
+  pickExistingUserRole(userId: string, role: UserRole): void {
+    this.state.updateUserRole(userId, role);
+    this.closeAllDropdowns();
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (!this.openDropdownId()) return;
+    const target = event.target as HTMLElement;
+    if (!target.closest('.custom-combobox')) {
+      this.closeAllDropdowns();
+    }
+  }
+
+  // ========================================================================
+  // DELEGATED STATE & EXPORT ACTIONS
+  // ========================================================================
   addUser = () => this.state.addUser();
   toggleUserAccess = (id: string) => this.state.toggleUserAccess(id);
-  updateUserRole = (id: string, role: any) => this.state.updateUserRole(id, role);
   deleteUser = (id: string) => this.state.deleteUser(id);
+  isRemovedOrInactiveUser = (name: string) => this.state.isRemovedOrInactiveUser(name);
+  openJobSettingsModal = (job: any) => {
+    this.closeAllDropdowns();
+    this.state.openJobSettingsModal(job);
+  };
+  closeJobSettingsModal = () => {
+    this.closeAllDropdowns();
+    this.state.closeJobSettingsModal();
+  };
+  confirmJobOwnerReassignment = () => {
+    this.closeAllDropdowns();
+    this.state.confirmJobOwnerReassignment();
+  };
 
-  setView = (view: 'workspace' | 'queue' | 'dashboard') => this.state.setView(view);
+  setView = (view: 'workspace' | 'queue' | 'dashboard') => {
+    this.closeAllDropdowns();
+    this.state.setView(view);
+  };
   setMode = (mode: any) => this.state.setMode(mode);
   toggleFilter = (f: any) => this.state.toggleFilter(f);
   matchesRowFilter = (item: any) => this.state.matchesRowFilter(item);
@@ -112,7 +343,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     if (input.files && input.files.length > 0) {
-      this.state.selectedFiles.set(Array.from(input.files));
+      this.state.setSelectedFilesWithBatchCheck(Array.from(input.files));
     }
   }
 
@@ -126,10 +357,12 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   deleteCurrentProof = () => this.state.deleteCurrentProof();
   toggleRawOutput = () => this.state.showRawOutput.update((v) => !v);
 
-  // Delegated Dev Settings
+  // Delegated Dev Settings & Limiters
   setPipelinePhase = (p: 1 | 2) => this.state.setPipelinePhase(p);
   toggleRawDrawerSetting = () => this.state.toggleRawDrawerSetting();
   toggleAutoFlagClient = () => this.state.toggleAutoFlagClient();
+  updateMaxPdfsPerBatch = (v: number) => this.state.updateMaxPdfsPerBatch(v);
+  updateMaxTokensPerUser = (v: number) => this.state.updateMaxTokensPerUser(v);
   updateApiEndpoint = (url: string) => this.state.updateApiEndpoint(url);
   resetLocalDevSettings = () => this.state.resetLocalDevSettings();
 
