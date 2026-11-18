@@ -34,51 +34,6 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 //int activePhase = 1;
 
-var reviewItem = new
-{
-    type = "object",
-    properties = new
-    {
-        where = new { type = "string" },
-        problem = new { type = "string" },
-        correction = new { type = "string" },
-        why = new { type = "string" },
-        confirm = new { type = "boolean" }
-    },
-    required = new[] { "where", "problem", "correction", "why", "confirm" },
-    additionalProperties = false,
-};
-
-var schema = new Dictionary<string, JsonElement>
-{
-    ["type"] = JsonSerializer.SerializeToElement("object"),
-    ["properties"] = JsonSerializer.SerializeToElement(new
-    {
-        job = new { type = "string" },
-        client = new { type = "string" },
-        project = new { type = "string" },
-        proof = new { type = "string" },
-
-        mustFix = new { type = "array", items = reviewItem },
-        consistency = new { type = "array", items = reviewItem },
-
-        clientReview = new
-        {
-            type = "array",
-            items = new { type = "string" }
-        },
-        coverPage = new
-        {
-            type = "array",
-            items = new { type = "string" }
-        },
-        @checked = new { type = "string" },
-    }),
-    ["required"] = JsonSerializer.SerializeToElement(
-        new[] { "job", "client", "project", "proof", "checked", "mustFix", "clientReview", "coverPage", "consistency" }),
-    ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
-};
-
 var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
 // Set environment variable using user-secrets
@@ -93,32 +48,26 @@ else
 
 // Register services
 builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
+builder.Services.AddSingleton<UploadedProofStorage>();
+builder.Services.AddScoped<ProofProcessor>();
 builder.Services.AddCors();
 builder.Services.AddAntiforgery();
-
-// In-memory proof storage (keeps history functional until company DB is linked)
-builder.Services.AddSingleton<IProofRepository, InMemoryProofRepository>();
-
-//pdf to image renderer
 builder.Services.AddSingleton<PDFPageReader>();
-
 builder.Services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
 
+// build
 var app = builder.Build();
 
+//settings
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseAntiforgery();
-
 app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
-// POST endpoint: Process proof and save to repository
+//main proof endpoint
 app.MapPost("/api/proof", async (
     IFormFile file, 
-    AnthropicClient client, 
-    ILogger<Program> log, 
-    IProofRepository repo, 
-    PDFPageReader reader,
+    ProofProcessor processor,
     [FromForm] int? phase,
     [FromForm] string? mode
     ) =>
@@ -127,6 +76,42 @@ app.MapPost("/api/proof", async (
     {
         return Results.BadRequest("No PDF uploaded.");
     }
+
+    //read pdf into memory
+    using var stream = new MemoryStream();
+    await file.CopyToAsync(stream);
+
+    byte[] pdfBytes = stream.ToArray();
+
+    try
+    {
+        var processing_result = await processor.ProcessAsync(
+            pdfBytes,
+            file.FileName,
+            phase ?? 1
+            );
+        var parsed = processing_result.result;
+        return Results.Ok(new
+        {
+            result = parsed,
+            time_elapsed_ms = processing_result.time_elapsed_ms,
+            input_tokens = processing_result.input_tokens,
+            output_tokens = processing_result.output_tokens
+        });
+    }
+    catch (AnthropicException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 502);
+    }
+    catch (JsonException ex)
+    {
+        return Results.Problem($"invalid_json {ex}", statusCode: 502);
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 502);
+    }
+    /*
 
     var stopwatch = Stopwatch.StartNew();
 
@@ -339,7 +324,7 @@ app.MapPost("/api/proof", async (
             CreatedByUserId = "Alex"
         };
 
-        await repo.SaveAsync(record);
+        //await repo.SaveAsync(record);
 
         return Results.Ok(new
         {
@@ -365,6 +350,7 @@ app.MapPost("/api/proof", async (
         Console.WriteLine($"\n--> GENERAL CRASH: {ex.Message}");
         return Results.Problem(ex.Message, statusCode: 502);
     }
+    */
 }).DisableAntiforgery();
 
 
@@ -485,33 +471,78 @@ app.MapPut("/api/users", async (int id, AppUser user, AppDbContext db) =>
     return Results.Ok(existing_user);
 });
 
+// queue table
+
+// request entry to the queue (not allowed if not logged in/already have request)
+app.MapPost("/api/queue", async (int user_id, AppDbContext db) =>
+{
+    var user_exists = await db.AppUsers.AnyAsync(u => u.UserId == user_id);
+
+    if (!user_exists)
+    {
+        return Results.NotFound("User not found. Are you logged in?");
+    }
+
+    var existing_request = await db.ProofQueues.AnyAsync(q => q.UserId == user_id && (q.RunStatus == "Running" || q.RunStatus == "Waiting"));
+
+    if (existing_request)
+    {
+        return Results.Conflict("You already have an active queue request. Please wait.");
+    }
+
+    var queue_entry = new ProofQueue
+    {
+        UserId = user_id,
+        RunStatus = "Waiting",
+        QueuedAtUtc = DateTime.UtcNow
+    };
+
+    db.ProofQueues.Add(queue_entry);
+    await db.SaveChangesAsync();
+
+    //make new queue entry
+    return Results.Created(
+        $"/api/queue/{queue_entry.QueueId}",
+        new
+        {
+            queue_entry.QueueId,
+            queue_entry.UserId,
+            queue_entry.RunStatus,
+            queue_entry.QueuedAtUtc
+        });
+});
+
+// check queue position
+app.MapGet("/api/queue/{id:int}", async (int id, AppDbContext db) =>
+{
+    var queue_entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
+
+    if (queue_entry == null)
+    {
+        return Results.NotFound("Queue entry not found. Did you submit a proof?");
+    }
+
+    int position = 0;
+
+    if (queue_entry.RunStatus.CompareTo("Waiting") == 0)
+    {
+        position = await db.ProofQueues.CountAsync(q => q.RunStatus == "Waiting" && (
+        q.QueuedAtUtc < queue_entry.QueuedAtUtc || (q.QueuedAtUtc == queue_entry.QueuedAtUtc && q.QueueId < queue_entry.QueueId))) + 1;
+    }
+
+    return Results.Ok(new
+    {
+        queue_entry.QueueId,
+        queue_entry.UserId,
+        queue_entry.RunStatus,
+        queue_entry.QueuedAtUtc,
+        queue_entry.StartedAtUtc,
+        queue_entry.EndedAtUtc,
+        queue_position = position
+    });
+});
 // Start the server
 app.Run();
 
 // Data Transfer Records
 public record ProofRequest(string question, string fileBase64, string fileName);
-
-public record ProofFormat
-{
-    public string job { get; init; } = "";
-    public string client { get; init; } = "";
-    public string project { get; init; } = "";
-    public string proof { get; init; } = "";
-
-    public List<ReviewItem> mustFix { get; init; } = [];
-    public List<ReviewItem> consistency { get; init; } = [];
-
-    public List<string> clientReview { get; init; } = [];
-    public List<string> coverPage { get; init; } = [];
-
-    public string Checked { get; init; } = "";
-}
-
-public record ReviewItem
-{
-    public string where { get; init; } = "";
-    public string problem { get; init; } = "";
-    public string correction { get; init; } = "";
-    public string why { get; init; } = "";
-    public bool confirm { get; init; } = false;
-}
