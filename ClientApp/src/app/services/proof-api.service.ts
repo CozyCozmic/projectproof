@@ -97,6 +97,11 @@ export class ProofApiService {
     return this.http.get<QueueJobItem[]>(`${this.base(apiEndpoint)}/api/queue`);
   }
 
+  /** POST /api/queue/{id}/retry — Resets a Failed queue job back to Waiting in MySQL. */
+  retryQueueJob(apiEndpoint: string, queueId: number): Observable<void> {
+    return this.http.post<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}/retry`, {});
+  }
+
   /** DELETE /api/queue/{id} — Deletes a single queue entry from PROOF_QUEUE in MySQL. */
   deleteQueueJob(apiEndpoint: string, queueId: number): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}`);

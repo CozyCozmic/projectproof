@@ -809,7 +809,11 @@
                   }
                 </div>
                 <div class="queue-sub-meta">
-                  {{ job.fileName }} ({{ job.fileSizeMb }} MB) &middot; Submitted by <strong>{{ job.submittedBy }}</strong> &middot; {{ job.createdAtUtc | date:'MMM d, h:mm a' }}
+                  {{ job.fileName }}
+                  @if (job.fileSizeMb && job.fileSizeMb !== '—') {
+                    ({{ job.fileSizeMb }} MB)
+                  }
+                  &middot; Submitted by <strong>{{ job.submittedBy }}</strong> &middot; {{ job.createdAtUtc | date:'MMM d, h:mm a' }}
                 </div>
               </div>
 
@@ -1463,17 +1467,6 @@
                 />
                 <span class="switch-slider"></span>
               </label>
-            </div>
-
-            <!-- Sample Analytics Dataset Loader -->
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Sample Analytics &amp; Telemetry Data</strong>
-                <p>Populate realistic multi-user proofs and token counts to test dashboard KPIs, date filters, and cost math.</p>
-              </div>
-              <button type="button" class="toolbar-btn primary" (click)="loadSampleAnalyticsDataset()">
-                Load Sample Data
-              </button>
             </div>
 
             <div class="dev-setting-card">

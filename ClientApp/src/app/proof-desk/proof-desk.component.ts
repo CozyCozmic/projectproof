@@ -375,7 +375,6 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   updateApiEndpoint = (url: string) => this.state.updateApiEndpoint(url);
   resetLocalDevSettings = () => this.state.resetLocalDevSettings();
   setModelPricingTier = (tier: ClaudeModelPricingTier) => this.state.setModelPricingTier(tier);
-  loadSampleAnalyticsDataset = () => this.state.loadSampleAnalyticsDataset();
 
   // Delegated Clipboard & File Exports
   copySnippet(text: string, cellKey: string): void {

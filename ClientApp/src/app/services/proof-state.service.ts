@@ -149,6 +149,13 @@ export class ProofStateService {
     return (inputTokens / 1_000_000) * rates.inputPerM + (outputTokens / 1_000_000) * rates.outputPerM;
   }
 
+  private ensureUtcIso(ts?: string | null): string {
+    if (!ts) return '';
+    const trimmed = ts.trim();
+    if (!trimmed) return '';
+    return /([zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed) ? trimmed : `${trimmed}Z`;
+  }
+
   // ==========================================================================
   // 6. COMPUTED SELECTORS
   // ==========================================================================
@@ -431,10 +438,13 @@ export class ProofStateService {
   });
 
   // ==========================================================================
-  // 7. INITIALIZATION & CLEANUP
+  // 7. INITIALIZATION, NOTIFICATIONS & AUDIO CHIME
   // ==========================================================================
   init(): void {
     localStorage.removeItem('pd_users');
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
     this.loadSettingsFromBackend();
     this.loadUsersFromBackend();
     this.setDashboardRange('30d');
@@ -446,13 +456,63 @@ export class ProofStateService {
     this.stopLoadingStages();
   }
 
+  private playCompletionChime(): void {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      const notes = [587.33, 880]; // D5 -> A5 two-tone completion chime
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.14);
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.14, ctx.currentTime + idx * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.14 + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + idx * 0.14);
+        osc.stop(ctx.currentTime + idx * 0.14 + 0.46);
+      });
+    } catch {
+      // Ignore if browser blocks autoplay audio prior to user gesture
+    }
+  }
+
+  private notifyJobCompleted(title: string, jobNumber?: string): void {
+    this.playCompletionChime();
+
+    if (typeof Notification === 'undefined') return;
+    const send = () => {
+      new Notification('Proof Desk — Corrections Ready', {
+        body: `${title}${jobNumber && jobNumber !== 'N/A' ? ` (Job #${jobNumber})` : ''} has finished proofing.`,
+      });
+    };
+
+    if (Notification.permission === 'granted') {
+      send();
+    } else if (Notification.permission === 'default') {
+      Notification.requestPermission().then((perm) => {
+        if (perm === 'granted') send();
+      });
+    }
+  }
+
   // ==========================================================================
   // 8. USER MANAGEMENT (100% MYSQL BACKED) & ADMIN JOB SETTINGS / STALL CHECK
   // ==========================================================================
   loadUsersFromBackend(): void {
     this.api.getUsers(this.apiEndpoint()).subscribe({
       next: (serverUsers) => {
-        const list = Array.isArray(serverUsers) ? serverUsers : [];
+        const list = (Array.isArray(serverUsers) ? serverUsers : []).map((u) => ({
+          ...u,
+          createdAtUtc: this.ensureUtcIso(u.createdAtUtc),
+          lastActiveUtc: u.lastActiveUtc ? this.ensureUtcIso(u.lastActiveUtc) : undefined,
+        }));
         this.users.set(list);
 
         if (list.length > 0) {
@@ -551,13 +611,12 @@ export class ProofStateService {
     });
   }
 
-  /** Returns elapsed minutes if a queued/running job has exceeded stalledThresholdMinutes, else null. */
   getJobStalledMinutes(job: QueueJobItem): number | null {
     if (!['queued', 'splitting', 'analyzing'].includes(job.status)) return null;
     const thresholdMin = this.stalledThresholdMinutes();
     if (thresholdMin <= 0) return null;
 
-    const createdMs = new Date(job.createdAtUtc).getTime();
+    const createdMs = new Date(this.ensureUtcIso(job.createdAtUtc)).getTime();
     if (Number.isNaN(createdMs)) return null;
 
     const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
@@ -565,7 +624,7 @@ export class ProofStateService {
   }
 
   getJobElapsedLabel(job: QueueJobItem): string {
-    const createdMs = new Date(job.createdAtUtc).getTime();
+    const createdMs = new Date(this.ensureUtcIso(job.createdAtUtc)).getTime();
     if (Number.isNaN(createdMs)) return 'Unknown';
     const diffSec = Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
     if (diffSec < 60) return `${diffSec}s ago`;
@@ -621,7 +680,6 @@ export class ProofStateService {
     this.closeJobSettingsModal();
   }
 
-  /** Admin: Deletes the currently inspected job from MySQL (PROOF_QUEUE or PROOF_RUN) and UI. */
   deleteEditingQueueJob(): void {
     if (!this.isAdmin()) return;
     const job = this.editingQueueJob();
@@ -648,7 +706,7 @@ export class ProofStateService {
       return;
     }
 
-    if (job.proofId && !job.proofId.startsWith('sample-')) {
+    if (job.proofId) {
       this.api.deleteProof(this.apiEndpoint(), job.proofId).subscribe({
         next: () => removeFromUi(),
         error: () => removeFromUi(),
@@ -659,7 +717,6 @@ export class ProofStateService {
     removeFromUi();
   }
 
-  /** Admin: Halts local processing and clears all active/queued jobs from MySQL PROOF_QUEUE. */
   clearAllQueueJobs(): void {
     if (!this.isAdmin()) return;
 
@@ -814,9 +871,23 @@ export class ProofStateService {
   fetchBackendQueue(): void {
     this.api.getQueue(this.apiEndpoint()).subscribe({
       next: (serverItems) => {
-        const incoming = Array.isArray(serverItems) ? serverItems : [];
-        const activeUploads = this.queueJobs().filter((j) =>
-          ['queued', 'splitting', 'analyzing'].includes(j.status) && j.id.startsWith('upload-q-')
+        const incoming = (Array.isArray(serverItems) ? serverItems : []).map((item, idx) => ({
+          ...item,
+          id: item.id || `srv-q-${idx}`,
+          createdAtUtc: this.ensureUtcIso(item.createdAtUtc),
+        }));
+
+        // Trigger chime + desktop notification if a backend queue job just completed
+        const prevMap = new Map(this.queueJobs().map((j) => [j.id, j.status]));
+        for (const item of incoming) {
+          const prevStatus = prevMap.get(item.id);
+          if (prevStatus && prevStatus !== 'completed' && item.status === 'completed') {
+            this.notifyJobCompleted(item.projectName || item.fileName, item.jobNumber);
+          }
+        }
+
+        const activeUploads = this.queueJobs().filter(
+          (j) => ['queued', 'splitting', 'analyzing'].includes(j.status) && j.id.startsWith('upload-q-')
         );
 
         const byId = new Map<string, QueueJobItem>();
@@ -885,6 +956,15 @@ export class ProofStateService {
   }
 
   retryQueueJob(jobId: string): void {
+    if (jobId.startsWith('db-q-')) {
+      const numericId = Number(jobId.replace('db-q-', ''));
+      this.api.retryQueueJob(this.apiEndpoint(), numericId).subscribe({
+        next: () => this.fetchBackendQueue(),
+        error: (err) => console.error('Failed to retry queue job in MySQL:', err),
+      });
+      return;
+    }
+
     const job = this.queueJobs().find((j) => j.id === jobId);
     if (!job || !job.file) return;
 
@@ -946,7 +1026,7 @@ export class ProofStateService {
           this.stopLoadingStages();
           const normalized = this.normalizeProofResult(res.result);
           const proofId = res.id;
-          const createdAtUtc = res.createdAtUtc || new Date().toISOString();
+          const createdAtUtc = this.ensureUtcIso(res.createdAtUtc) || new Date().toISOString();
 
           this.updateQueueJob(nextJob.id, {
             status: 'completed',
@@ -963,6 +1043,8 @@ export class ProofStateService {
           this.activeProofTimestamp.set(createdAtUtc);
           this.proofResult.set(normalized);
           this.rawJsonDump.set(JSON.stringify(res, null, 2));
+
+          this.notifyJobCompleted(normalized.project || nextJob.fileName, normalized.job);
 
           this.loadHistory();
           this.loadUsersFromBackend();
@@ -989,7 +1071,10 @@ export class ProofStateService {
   loadHistory(): void {
     this.api.getProofs(this.apiEndpoint()).subscribe({
       next: (rows) => {
-        const list = Array.isArray(rows) ? rows : [];
+        const list = (Array.isArray(rows) ? rows : []).map((r) => ({
+          ...r,
+          createdAtUtc: this.ensureUtcIso(r.createdAtUtc),
+        }));
         this.proofHistory.set(list);
         this.syncHistoryIntoQueueLibrary(list);
       },
@@ -1025,7 +1110,7 @@ export class ProofStateService {
                 : `${r.fixedCount ?? 0}/${r.totalCount ?? 0} fixed`,
             progressPct: 100,
             submittedBy: r.createdByUser || 'Unassigned',
-            createdAtUtc: r.createdAtUtc,
+            createdAtUtc: this.ensureUtcIso(r.createdAtUtc),
             proofId: r.id,
             jobNumber: r.jobNumber,
             clientName: r.clientName,
@@ -1046,7 +1131,7 @@ export class ProofStateService {
 
     this.api.getProofById(this.apiEndpoint(), item.id).subscribe({
       next: (data) => {
-        const ts = data.createdAtUtc || item.createdAtUtc;
+        const ts = this.ensureUtcIso(data.createdAtUtc || item.createdAtUtc);
         this.activeProofId.set(data.id);
         this.activeProofTimestamp.set(ts);
         const normalized = this.normalizeProofResult(data.result);
@@ -1200,128 +1285,8 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 12. DEVELOPER SETTINGS, PRICING MODEL, SAMPLE DATA & OVERLOAD LIMITERS
+  // 12. DEVELOPER SETTINGS, PRICING MODEL & OVERLOAD LIMITERS (MYSQL SYNCED)
   // ==========================================================================
-  setPipelinePhase(phase: 1 | 2): void {
-    if (!this.isAdmin()) return;
-    this.pipelinePhase.set(phase);
-    localStorage.setItem('pd_pipeline_phase', String(phase));
-  }
-
-  setModelPricingTier(tier: ClaudeModelPricingTier): void {
-    if (!this.isAdmin()) return;
-    this.modelPricingTier.set(tier);
-    localStorage.setItem('pd_model_pricing_tier', tier);
-  }
-
-  toggleRawDrawerSetting(): void {
-    if (!this.isAdmin()) return;
-    const next = !this.enableRawDrawer();
-    this.enableRawDrawer.set(next);
-    localStorage.setItem('pd_enable_raw_drawer', String(next));
-  }
-
-  toggleAutoFlagClient(): void {
-    if (!this.isAdmin()) return;
-    const next = !this.autoFlagClientConfirm();
-    this.autoFlagClientConfirm.set(next);
-    localStorage.setItem('pd_auto_flag_client', String(next));
-  }
-
-  updateMaxPdfsPerBatch(val: number): void {
-    if (!this.isAdmin()) return;
-    const clean = Math.max(0, Math.floor(Number(val) || 0));
-    this.maxPdfsPerBatch.set(clean);
-    localStorage.setItem('pd_max_pdfs_batch', String(clean));
-  }
-
-  updateMaxTokensPerUser(val: number): void {
-    if (!this.isAdmin()) return;
-    const clean = Math.max(0, Math.floor(Number(val) || 0));
-    this.maxTokensPerUser.set(clean);
-    localStorage.setItem('pd_max_tokens_user', String(clean));
-  }
-
-  updateStalledThresholdMinutes(val: number): void {
-    if (!this.isAdmin()) return;
-    const clean = Math.max(0, Math.floor(Number(val) || 0));
-    this.stalledThresholdMinutes.set(clean);
-    localStorage.setItem('pd_stalled_threshold_min', String(clean));
-  }
-
-  updateApiEndpoint(url: string): void {
-    if (!this.isAdmin()) return;
-    const trimmed = url.trim() || 'http://localhost:5102';
-    this.apiEndpoint.set(trimmed);
-    localStorage.setItem('pd_api_endpoint', trimmed);
-  }
-
-  loadSampleAnalyticsDataset(): void {
-    if (!this.isAdmin()) return;
-    const now = Date.now();
-    const dayMs = 24 * 60 * 60 * 1000;
-
-    const sampleProofs: ProofSummary[] = [
-      {
-        id: 'sample-101',
-        jobNumber: '420118',
-        clientName: 'Manzanita Steakhouse',
-        projectName: 'Autumn Dinner & Wine List',
-        proofNumber: '1',
-        createdAtUtc: new Date(now - 1 * dayMs).toISOString(),
-        createdByUser: this.users()[0]?.name || 'Alex Hrytsyuk',
-        timeElapsedMs: 4800,
-        status: 'In Progress',
-        fixedCount: 4,
-        hallucinatedCount: 1,
-        totalCount: 6,
-        inputTokens: 16400,
-        outputTokens: 4100,
-      },
-      {
-        id: 'sample-102',
-        jobNumber: '420094',
-        clientName: 'Omni Scottsdale Resort',
-        projectName: 'Poolside Cabana & Cocktail Menu',
-        proofNumber: '2',
-        createdAtUtc: new Date(now - 3 * dayMs).toISOString(),
-        createdByUser: this.users()[1]?.name || this.users()[0]?.name || 'Sarah Jenkins',
-        timeElapsedMs: 3900,
-        status: 'Done',
-        fixedCount: 5,
-        hallucinatedCount: 0,
-        totalCount: 5,
-        inputTokens: 14800,
-        outputTokens: 3600,
-      },
-    ];
-
-    this.proofHistory.set(sampleProofs);
-    this.syncHistoryIntoQueueLibrary(sampleProofs);
-  }
-
-  resetLocalDevSettings(): void {
-    if (!this.isAdmin()) return;
-    localStorage.removeItem('pd_pipeline_phase');
-    localStorage.removeItem('pd_enable_raw_drawer');
-    localStorage.removeItem('pd_auto_flag_client');
-    localStorage.removeItem('pd_api_endpoint');
-    localStorage.removeItem('pd_max_pdfs_batch');
-    localStorage.removeItem('pd_max_tokens_user');
-    localStorage.removeItem('pd_stalled_threshold_min');
-    localStorage.removeItem('pd_model_pricing_tier');
-    this.pipelinePhase.set(1);
-    this.enableRawDrawer.set(true);
-    this.autoFlagClientConfirm.set(true);
-    this.apiEndpoint.set('http://localhost:5102');
-    this.maxPdfsPerBatch.set(5);
-    this.maxTokensPerUser.set(250000);
-    this.stalledThresholdMinutes.set(5);
-    this.modelPricingTier.set('sonnet-4.6');
-    this.limitWarning.set(null);
-    this.loadHistory();
-  }
-
   loadSettingsFromBackend(): void {
     this.api.getSettings(this.apiEndpoint()).subscribe({
       next: (s) => {
@@ -1355,5 +1320,89 @@ export class ProofStateService {
       .subscribe({
         error: (err) => console.error('Failed to save APP_SETTINGS to MySQL:', err),
       });
+  }
+
+  setPipelinePhase(phase: 1 | 2): void {
+    if (!this.isAdmin()) return;
+    this.pipelinePhase.set(phase);
+    localStorage.setItem('pd_pipeline_phase', String(phase));
+    this.persistSettingsToBackend();
+  }
+
+  setModelPricingTier(tier: ClaudeModelPricingTier): void {
+    if (!this.isAdmin()) return;
+    this.modelPricingTier.set(tier);
+    localStorage.setItem('pd_model_pricing_tier', tier);
+    this.persistSettingsToBackend();
+  }
+
+  toggleRawDrawerSetting(): void {
+    if (!this.isAdmin()) return;
+    const next = !this.enableRawDrawer();
+    this.enableRawDrawer.set(next);
+    localStorage.setItem('pd_enable_raw_drawer', String(next));
+    this.persistSettingsToBackend();
+  }
+
+  toggleAutoFlagClient(): void {
+    if (!this.isAdmin()) return;
+    const next = !this.autoFlagClientConfirm();
+    this.autoFlagClientConfirm.set(next);
+    localStorage.setItem('pd_auto_flag_client', String(next));
+    this.persistSettingsToBackend();
+  }
+
+  updateMaxPdfsPerBatch(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.maxPdfsPerBatch.set(clean);
+    localStorage.setItem('pd_max_pdfs_batch', String(clean));
+    this.persistSettingsToBackend();
+  }
+
+  updateMaxTokensPerUser(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.maxTokensPerUser.set(clean);
+    localStorage.setItem('pd_max_tokens_user', String(clean));
+    this.persistSettingsToBackend();
+  }
+
+  updateStalledThresholdMinutes(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.stalledThresholdMinutes.set(clean);
+    localStorage.setItem('pd_stalled_threshold_min', String(clean));
+  }
+
+  updateApiEndpoint(url: string): void {
+    if (!this.isAdmin()) return;
+    const trimmed = url.trim() || 'http://localhost:5102';
+    this.apiEndpoint.set(trimmed);
+    localStorage.setItem('pd_api_endpoint', trimmed);
+    this.persistSettingsToBackend();
+  }
+
+  resetLocalDevSettings(): void {
+    if (!this.isAdmin()) return;
+    localStorage.removeItem('pd_pipeline_phase');
+    localStorage.removeItem('pd_enable_raw_drawer');
+    localStorage.removeItem('pd_auto_flag_client');
+    localStorage.removeItem('pd_api_endpoint');
+    localStorage.removeItem('pd_max_pdfs_batch');
+    localStorage.removeItem('pd_max_tokens_user');
+    localStorage.removeItem('pd_stalled_threshold_min');
+    localStorage.removeItem('pd_model_pricing_tier');
+    this.pipelinePhase.set(1);
+    this.enableRawDrawer.set(true);
+    this.autoFlagClientConfirm.set(true);
+    this.apiEndpoint.set('http://localhost:5102');
+    this.maxPdfsPerBatch.set(5);
+    this.maxTokensPerUser.set(250000);
+    this.stalledThresholdMinutes.set(5);
+    this.modelPricingTier.set('sonnet-4.6');
+    this.limitWarning.set(null);
+    this.persistSettingsToBackend();
+    this.loadHistory();
   }
 }
