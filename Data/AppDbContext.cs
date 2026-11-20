@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using Microting.EntityFrameworkCore.MySql.Scaffolding.Internal;
-
 using projectproof.Models;
 
 namespace projectproof.Data;
@@ -97,12 +96,23 @@ public partial class AppDbContext : DbContext
 
             entity.ToTable("PROOF_QUEUE");
 
+            entity.HasIndex(e => e.Filepath, "FILEPATH").IsUnique();
+
             entity.HasIndex(e => e.UserId, "USER_ID");
 
             entity.Property(e => e.QueueId).HasColumnName("QUEUE_ID");
             entity.Property(e => e.EndedAtUtc)
                 .HasColumnType("datetime")
                 .HasColumnName("ENDED_AT_UTC");
+            entity.Property(e => e.Filepath)
+                .HasMaxLength(150)
+                .HasColumnName("FILEPATH");
+            entity.Property(e => e.OriginalFilename)
+                .HasMaxLength(256)
+                .HasColumnName("ORIGINAL_FILENAME");
+            entity.Property(e => e.ProcessingPhase)
+                .HasDefaultValueSql("'1'")
+                .HasColumnName("PROCESSING_PHASE");
             entity.Property(e => e.QueuedAtUtc)
                 .HasColumnType("datetime")
                 .HasColumnName("QUEUED_AT_UTC");

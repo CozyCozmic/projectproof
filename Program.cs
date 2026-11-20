@@ -25,6 +25,7 @@ if (string.IsNullOrWhiteSpace(API_Key))
     throw new NullReferenceException("ANTHROPIC_API_KEY is empty.");
 }
 
+// ignore cycles to resolve an issue with certain database endpoints which pull proof_run and proof_item information (cyclical)
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.ReferenceHandler =
@@ -32,7 +33,6 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-//int activePhase = 1;
 
 var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
@@ -50,6 +50,7 @@ else
 builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
 builder.Services.AddSingleton<UploadedProofStorage>();
 builder.Services.AddScoped<ProofProcessor>();
+builder.Services.AddHostedService<QueueBackgroundWorker>();
 builder.Services.AddCors();
 builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<PDFPageReader>();
@@ -68,8 +69,12 @@ app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader
 app.MapPost("/api/proof", async (
     IFormFile file, 
     ProofProcessor processor,
+    [FromForm] int user_id,
     [FromForm] int? phase,
-    [FromForm] string? mode
+    [FromForm] string? mode,
+    AppDbContext db,
+    UploadedProofStorage storage,
+    CancellationToken cancellationToken
     ) =>
 {
     if (file is null || file.Length == 0)
@@ -77,7 +82,51 @@ app.MapPost("/api/proof", async (
         return Results.BadRequest("No PDF uploaded.");
     }
 
+    var user_exists = await db.AppUsers.AnyAsync(u => u.UserId == user_id);
+
+    if (!user_exists)
+    {
+        return Results.NotFound("User not found. Are you logged in?");
+    }
+
+    var existing_request = await db.ProofQueues.AnyAsync(q => q.UserId == user_id && (q.RunStatus == "Running" || q.RunStatus == "Waiting"));
+
+    if (existing_request)
+    {
+        return Results.Conflict("You already have an active queue request. Please wait.");
+    }
+
+    string storage_key = await storage.SaveAsync(file, cancellationToken);
+    //create new entry to queue
+    var queue_entry = new ProofQueue
+    {
+        UserId = user_id,
+        RunStatus = "Waiting",
+        QueuedAtUtc = DateTime.UtcNow,
+        Filepath = storage_key,
+        ProcessingPhase = phase ?? 1,
+        OriginalFilename = Path.GetFileName(file.FileName)
+    };
+    //add entry to table
+    db.ProofQueues.Add(queue_entry);
+
+    await db.SaveChangesAsync(cancellationToken);
+    //get position in queue
+    int position = await db.ProofQueues.CountAsync(q => q.RunStatus == "Waiting" && (q.QueuedAtUtc < queue_entry.QueuedAtUtc || (q.QueuedAtUtc == queue_entry.QueuedAtUtc && q.QueueId < queue_entry.QueueId)), cancellationToken) + 1;
+    //make new queue entry
+    return Results.Created(
+        $"/api/queue/{queue_entry.QueueId}",
+        new
+        {
+            queue_entry.QueueId,
+            queue_entry.UserId,
+            queue_entry.RunStatus,
+            queue_entry.QueuedAtUtc,
+            queue_position = position
+        });
+    //move to background worker
     //read pdf into memory
+    /*
     using var stream = new MemoryStream();
     await file.CopyToAsync(stream);
 
@@ -111,6 +160,7 @@ app.MapPost("/api/proof", async (
     {
         return Results.Problem(ex.Message, statusCode: 502);
     }
+    */
 }).DisableAntiforgery();
 
 
@@ -120,21 +170,18 @@ app.MapPost("/api/proof", async (
 // database junk
 
 
-// pull runs from db
+// view runs from db
 app.MapGet("/api/proofruns", async (AppDbContext db) =>
 {
     var runs = await db.ProofRuns.ToListAsync();
     return Results.Ok(runs);
 });
-
-
 // view all users
 app.MapGet("/api/users", async (AppDbContext db) =>
 {
     var users = await db.AppUsers.ToListAsync();
     return Results.Ok(users);
 });
-
 // view all runs from user
 app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
 {
@@ -142,7 +189,6 @@ app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
 
     return run == null ? Results.NotFound() : Results.Ok(run);
 });
-
 // view all runs from timeframe
 app.MapGet("/api/proofruns/time", async (DateTime? start, DateTime? end, AppDbContext db) =>
 {
@@ -175,7 +221,7 @@ app.MapPost("/api/proofruns", async (ProofRun run, AppDbContext db) =>
 
     return Results.Created($"/api/proofruns/{run.RunId}", run);
 });
-
+//view all users
 app.MapPost("/api/users", async (AppUser user, AppDbContext db) =>
 {
     //any user created through the frontend will always have permissions dropped for the time being.
@@ -185,7 +231,6 @@ app.MapPost("/api/users", async (AppUser user, AppDbContext db) =>
 
     return Results.Created($"/api/proofruns/{user.UserId}", user);
 });
-
 //update existing run
 app.MapPut("/api/proofruns", async (int id, ProofRun run, AppDbContext db) =>
 {
@@ -212,7 +257,6 @@ app.MapPut("/api/proofruns", async (int id, ProofRun run, AppDbContext db) =>
 
     return Results.Ok(existing_run);
 });
-
 //update existing user
 app.MapPut("/api/users", async (int id, AppUser user, AppDbContext db) =>
 {
@@ -232,8 +276,8 @@ app.MapPut("/api/users", async (int id, AppUser user, AppDbContext db) =>
 });
 
 // queue table
-
 // request entry to the queue (not allowed if not logged in/already have request)
+/*
 app.MapPost("/api/queue", async (int user_id, AppDbContext db) =>
 {
     var user_exists = await db.AppUsers.AnyAsync(u => u.UserId == user_id);
@@ -271,8 +315,9 @@ app.MapPost("/api/queue", async (int user_id, AppDbContext db) =>
             queue_entry.QueuedAtUtc
         });
 });
-
+*/
 // check queue position
+// will be phased out
 app.MapGet("/api/queue/{id:int}", async (int id, AppDbContext db) =>
 {
     var queue_entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);

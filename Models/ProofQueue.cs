@@ -17,5 +17,11 @@ public partial class ProofQueue
 
     public DateTime? EndedAtUtc { get; set; }
 
+    public string Filepath { get; set; } = null!;
+
+    public string OriginalFilename { get; set; } = null!;
+
+    public int ProcessingPhase { get; set; } = 1;
+
     public virtual AppUser User { get; set; } = null!;
 }
