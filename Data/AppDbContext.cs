@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using Microting.EntityFrameworkCore.MySql.Scaffolding.Internal;
 using projectproof.Models;
-
 namespace projectproof.Data;
 
 public partial class AppDbContext : DbContext
@@ -17,6 +16,8 @@ public partial class AppDbContext : DbContext
     {
     }
 
+    public virtual DbSet<AppSetting> AppSettings { get; set; }
+
     public virtual DbSet<AppUser> AppUsers { get; set; }
 
     public virtual DbSet<ProofItem> ProofItems { get; set; }
@@ -27,8 +28,6 @@ public partial class AppDbContext : DbContext
 
     public virtual DbSet<Test> Tests { get; set; }
 
-    public virtual DbSet<AppSetting> AppSettings { get; set; }
-
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
         => optionsBuilder.UseMySql("name=ConnectionStrings:DefaultConnection", Microsoft.EntityFrameworkCore.ServerVersion.Parse("8.0.46-mysql"));
 
@@ -37,6 +36,27 @@ public partial class AppDbContext : DbContext
         modelBuilder
             .UseCollation("utf8mb4_0900_ai_ci")
             .HasCharSet("utf8mb4");
+
+        modelBuilder.Entity<AppSetting>(entity =>
+        {
+            entity
+                .HasNoKey()
+                .ToTable("APP_SETTINGS");
+
+            entity.Property(e => e.ApiEndpoint)
+                .HasMaxLength(50)
+                .HasColumnName("API_ENDPOINT");
+            entity.Property(e => e.AutocheckClient).HasColumnName("AUTOCHECK_CLIENT");
+            entity.Property(e => e.BatchPdf).HasColumnName("BATCH_PDF");
+            entity.Property(e => e.ClaudeModel)
+                .HasMaxLength(25)
+                .HasColumnName("CLAUDE_MODEL");
+            entity.Property(e => e.EngineMode)
+                .HasMaxLength(35)
+                .HasColumnName("ENGINE_MODE");
+            entity.Property(e => e.MaxToken).HasColumnName("MAX_TOKEN");
+            entity.Property(e => e.RawJson).HasColumnName("RAW_JSON");
+        });
 
         modelBuilder.Entity<AppUser>(entity =>
         {
@@ -191,31 +211,6 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.UserName)
                 .HasMaxLength(50)
                 .HasColumnName("user_name");
-        });
-
-        modelBuilder.Entity<AppSetting>(entity =>
-        {
-            entity.HasNoKey();
-
-            entity.ToTable("APP_SETTINGS");
-
-            entity.Property(e => e.EngineMode)
-                .HasMaxLength(35)
-                .HasColumnName("ENGINE_MODE");
-            entity.Property(e => e.ClaudeModel)
-                .HasMaxLength(25)
-                .HasColumnName("CLAUDE_MODEL");
-            entity.Property(e => e.BatchPdf)
-                .HasColumnName("BATCH_PDF");
-            entity.Property(e => e.MaxToken)
-                .HasColumnName("MAX_TOKEN");
-            entity.Property(e => e.RawJson)
-                .HasColumnName("RAW_JSON");
-            entity.Property(e => e.AutocheckClient)
-                .HasColumnName("AUTOCHECK_CLIENT");
-            entity.Property(e => e.ApiEndpoint)
-                .HasMaxLength(50)
-                .HasColumnName("API_ENDPOINT");
         });
 
         OnModelCreatingPartial(modelBuilder);

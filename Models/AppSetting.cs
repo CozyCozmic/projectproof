@@ -1,20 +1,21 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 
 namespace projectproof.Models;
 
 public partial class AppSetting
 {
-    public string EngineMode { get; set; } = "Standard";
+    public string EngineMode { get; set; } = null!;
 
-    public string ClaudeModel { get; set; } = "sonnet-4.6";
+    public string ClaudeModel { get; set; } = null!;
 
-    public int BatchPdf { get; set; } = 5;
+    public int BatchPdf { get; set; }
 
-    public int MaxToken { get; set; } = 250000;
+    public int MaxToken { get; set; }
 
-    public bool RawJson { get; set; } = true;
+    public bool RawJson { get; set; }
 
-    public bool AutocheckClient { get; set; } = true;
+    public bool AutocheckClient { get; set; }
 
-    public string ApiEndpoint { get; set; } = "http://localhost:5102";
+    public string ApiEndpoint { get; set; } = null!;
 }

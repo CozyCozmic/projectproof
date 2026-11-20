@@ -21,7 +21,7 @@ public partial class ProofQueue
 
     public string OriginalFilename { get; set; } = null!;
 
-    public int ProcessingPhase { get; set; } = 1;
+    public int ProcessingPhase { get; set; }
 
     public virtual AppUser User { get; set; } = null!;
 }
