@@ -1,17 +1,7 @@
 /**
  * ============================================================================
  * FILE: src/app/services/proof-state.service.ts
- * PURPOSE: Centralized Reactive Signal Store, Role Guard, Queue Engine & Cache
- * ============================================================================
- *
- * WHAT THIS SCRIPT DOES:
- *   Holds all reactive application state using Angular Signals:
- *     1. User Registry & Zero-Login Role Permissions (Admin lockout protected)
- *     2. Sequential Upload Queue + Backend Queue Merging (GET /api/queue)
- *     3. Queue User Filter (handles removed/legacy users) + Admin Job Reassignment
- *     4. Admin Guardrails: Max PDFs per Batch & Per-User Token Usage Limiter
- *     5. Live Multi-Stage Loading Stepper & In-Memory Session Cache
- *     6. SignalR-Ready Remote Patch Receivers (applyRemoteItemPatch)
+ * PURPOSE: Centralized Reactive Signal Store (100% Backed by MySQL API)
  * ============================================================================
  */
 
@@ -19,6 +9,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { ProofApiService } from './proof-api.service';
 import {
   AppUser,
+  ClaudeModelPricingTier,
   DashboardRange,
   DashboardTab,
   IssueFilter,
@@ -54,14 +45,12 @@ export class ProofStateService {
 
   activeUsers = computed(() => this.users().filter((u) => u.active));
 
-  /** Strictly matches selectedUserId (no silent impersonation of activeUsers()[0]). */
   currentUser = computed(() => {
     const id = this.selectedUserId();
     if (!id) return null;
     return this.activeUsers().find((u) => u.id === id) ?? null;
   });
 
-  /** Stays 'Admin' when 0 users or 0 active Admins exist so setup is never locked out. */
   effectiveRole = computed<UserRole>(() => {
     const activeAdmins = this.activeUsers().filter((u) => u.role === 'Admin');
     if (this.users().length === 0 || activeAdmins.length === 0) return 'Admin';
@@ -76,7 +65,7 @@ export class ProofStateService {
   canDeleteProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
 
   // ==========================================================================
-  // 3. UPLOAD QUEUE, GUARDRAIL WARNINGS, LIVE STEPPER & CACHE
+  // 3. UPLOAD QUEUE, GUARDRAIL WARNINGS & LIVE STEPPER
   // ==========================================================================
   selectedFiles = signal<File[]>([]);
   isDragging = signal<boolean>(false);
@@ -89,14 +78,9 @@ export class ProofStateService {
   queueFilterStatus = signal<'all' | 'active' | 'completed' | 'failed'>('all');
   queueFilterUser = signal<string>('all');
 
-  // Admin Job Settings Modal State
   editingQueueJob = signal<QueueJobItem | null>(null);
   reassignTargetUserId = signal<string>('');
 
-  private localProofCache = new Map<
-    string,
-    { result: ProofFormat; createdAtUtc: string; raw: string }
-  >();
   private statusTimer: ReturnType<typeof setInterval> | null = null;
 
   // ==========================================================================
@@ -112,7 +96,7 @@ export class ProofStateService {
   proofHistory = signal<ProofSummary[]>([]);
 
   // ==========================================================================
-  // 5. DASHBOARD DATE FILTERS & DEVELOPER SETTINGS / LIMITERS
+  // 5. DASHBOARD DATE FILTERS, PRICING TIER & DEVELOPER SETTINGS
   // ==========================================================================
   dashboardRange = signal<DashboardRange>('30d');
   dateFrom = signal<string>('');
@@ -131,7 +115,6 @@ export class ProofStateService {
     localStorage.getItem('pd_api_endpoint') || 'http://localhost:5102'
   );
 
-  // Admin Overload Guardrails (persisted in localStorage)
   maxPdfsPerBatch = signal<number>(
     Number(localStorage.getItem('pd_max_pdfs_batch')) || 5
   );
@@ -140,9 +123,34 @@ export class ProofStateService {
       ? Number(localStorage.getItem('pd_max_tokens_user'))
       : 250000
   );
+  stalledThresholdMinutes = signal<number>(
+    localStorage.getItem('pd_stalled_threshold_min') !== null
+      ? Number(localStorage.getItem('pd_stalled_threshold_min'))
+      : 5
+  );
+
+  modelPricingTier = signal<ClaudeModelPricingTier>(
+    (localStorage.getItem('pd_model_pricing_tier') as ClaudeModelPricingTier) || 'sonnet-4.6'
+  );
+
+  activePricingRates = computed(() => {
+    const tier = this.modelPricingTier();
+    if (tier === 'haiku-4.5') {
+      return { label: 'Claude Haiku ($0.80 / $4.00 per 1M)', inputPerM: 0.8, outputPerM: 4.0 };
+    }
+    if (tier === 'opus-4.6') {
+      return { label: 'Claude Opus ($15.00 / $75.00 per 1M)', inputPerM: 15.0, outputPerM: 75.0 };
+    }
+    return { label: 'Claude Sonnet ($3.00 / $15.00 per 1M)', inputPerM: 3.0, outputPerM: 15.0 };
+  });
+
+  estimateTokensCostUsd(inputTokens: number, outputTokens: number): number {
+    const rates = this.activePricingRates();
+    return (inputTokens / 1_000_000) * rates.inputPerM + (outputTokens / 1_000_000) * rates.outputPerM;
+  }
 
   // ==========================================================================
-  // 6. COMPUTED SELECTORS (QUEUE, USER OPTIONS, TOKEN CAPS, KPIs)
+  // 6. COMPUTED SELECTORS
   // ==========================================================================
   activeQueueCount = computed(
     () =>
@@ -151,7 +159,6 @@ export class ProofStateService {
       ).length
   );
 
-  /** Builds user filter options combining active/registered users + deleted legacy owners. */
   queueUserFilterOptions = computed(() => {
     const knownNames = new Set(this.users().map((u) => u.name));
     const options: { value: string; label: string; removed: boolean }[] = this.users().map((u) => ({
@@ -177,14 +184,12 @@ export class ProofStateService {
     return options;
   });
 
-  /** Checks whether a username still exists as an active account in the registry. */
   isRemovedOrInactiveUser(userName: string): boolean {
     if (!userName || userName === 'Team' || userName === 'Unassigned') return false;
     const match = this.users().find((u) => u.name === userName);
     return !match || !match.active;
   }
 
-  /** Tracks current user's total consumed tokens against maxTokensPerUser(). */
   currentUserTokensUsed = computed(() => {
     const u = this.currentUser();
     if (!u) return 0;
@@ -292,15 +297,17 @@ export class ProofStateService {
     const totalIssues = list.reduce((sum, p) => sum + (p.totalCount ?? 0), 0);
     const totalFixed = list.reduce((sum, p) => sum + (p.fixedCount ?? 0), 0);
     const hallucinatedCount = list.reduce((sum, p) => sum + (p.hallucinatedCount ?? 0), 0);
-    const historyTokens = list.reduce(
-      (sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0),
-      0
-    );
-    const userTokens = this.users().reduce(
-      (sum, u) => sum + u.inputTokens + u.outputTokens,
-      0
-    );
-    const totalTokens = Math.max(historyTokens, userTokens);
+
+    const histIn = list.reduce((sum, p) => sum + (p.inputTokens ?? 0), 0);
+    const histOut = list.reduce((sum, p) => sum + (p.outputTokens ?? 0), 0);
+    const userIn = this.users().reduce((sum, u) => sum + u.inputTokens, 0);
+    const userOut = this.users().reduce((sum, u) => sum + u.outputTokens, 0);
+
+    const effectiveIn = Math.max(histIn, userIn);
+    const effectiveOut = Math.max(histOut, userOut);
+    const totalTokens = effectiveIn + effectiveOut;
+    const estimatedCostUsd = this.estimateTokensCostUsd(effectiveIn, effectiveOut);
+
     const tickedPct = totalIssues > 0 ? Math.round((totalFixed / totalIssues) * 100) : 0;
     const hallucinatedPct =
       totalIssues > 0 ? ((hallucinatedCount / totalIssues) * 100).toFixed(1) : '0.0';
@@ -315,6 +322,7 @@ export class ProofStateService {
       hallucinatedCount,
       hallucinatedPct,
       totalTokens,
+      estimatedCostUsd,
     };
   });
 
@@ -324,26 +332,36 @@ export class ProofStateService {
 
     const historyByPerson = new Map<
       string,
-      { proofs: number; issues: number; fixed: number; tokens: number; lastUpload: string }
+      {
+        proofs: number;
+        issues: number;
+        fixed: number;
+        inputTokens: number;
+        outputTokens: number;
+        lastUpload: string;
+      }
     >();
 
     for (const item of list) {
       const person = item.createdByUser || 'Unassigned';
-      const itemTokens = (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
+      const inTok = item.inputTokens ?? 0;
+      const outTok = item.outputTokens ?? 0;
       const prev = historyByPerson.get(person);
       if (!prev) {
         historyByPerson.set(person, {
           proofs: 1,
           issues: item.totalCount ?? 0,
           fixed: item.fixedCount ?? 0,
-          tokens: itemTokens,
+          inputTokens: inTok,
+          outputTokens: outTok,
           lastUpload: item.createdAtUtc,
         });
       } else {
         prev.proofs += 1;
         prev.issues += item.totalCount ?? 0;
         prev.fixed += item.fixedCount ?? 0;
-        prev.tokens += itemTokens;
+        prev.inputTokens += inTok;
+        prev.outputTokens += outTok;
         if (new Date(item.createdAtUtc) > new Date(prev.lastUpload)) {
           prev.lastUpload = item.createdAtUtc;
         }
@@ -358,6 +376,8 @@ export class ProofStateService {
         proofs: number;
         issues: number;
         fixed: number;
+        inputTokens: number;
+        outputTokens: number;
         tokens: number;
         lastUpload: string;
       }
@@ -365,14 +385,17 @@ export class ProofStateService {
 
     for (const u of registeredUsers) {
       const hist = historyByPerson.get(u.name);
-      const localTokens = u.inputTokens + u.outputTokens;
+      const effIn = Math.max(hist?.inputTokens ?? 0, u.inputTokens);
+      const effOut = Math.max(hist?.outputTokens ?? 0, u.outputTokens);
       grouped.set(u.name, {
         person: u.name,
         role: u.role,
         proofs: Math.max(hist?.proofs ?? 0, u.proofsRun),
         issues: hist?.issues ?? 0,
         fixed: Math.max(hist?.fixed ?? 0, u.itemsChecked),
-        tokens: Math.max(hist?.tokens ?? 0, localTokens),
+        inputTokens: effIn,
+        outputTokens: effOut,
+        tokens: effIn + effOut,
         lastUpload:
           hist && new Date(hist.lastUpload) > new Date(u.lastActiveUtc || u.createdAtUtc)
             ? hist.lastUpload
@@ -388,7 +411,9 @@ export class ProofStateService {
           proofs: hist.proofs,
           issues: hist.issues,
           fixed: hist.fixed,
-          tokens: hist.tokens,
+          inputTokens: hist.inputTokens,
+          outputTokens: hist.outputTokens,
+          tokens: hist.inputTokens + hist.outputTokens,
           lastUpload: hist.lastUpload,
         });
       }
@@ -401,6 +426,7 @@ export class ProofStateService {
       ...r,
       barPct: Math.round((r.proofs / maxProofs) * 100),
       tickedPct: r.issues > 0 ? Math.round((r.fixed / r.issues) * 100) : 0,
+      estimatedCostUsd: this.estimateTokensCostUsd(r.inputTokens, r.outputTokens),
     }));
   });
 
@@ -408,7 +434,9 @@ export class ProofStateService {
   // 7. INITIALIZATION & CLEANUP
   // ==========================================================================
   init(): void {
-    this.hydrateStoredUsers();
+    localStorage.removeItem('pd_users');
+    this.loadSettingsFromBackend();
+    this.loadUsersFromBackend();
     this.setDashboardRange('30d');
     this.loadHistory();
     this.fetchBackendQueue();
@@ -419,43 +447,32 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 8. USER MANAGEMENT & ADMIN JOB OWNERSHIP REASSIGNMENT
+  // 8. USER MANAGEMENT (100% MYSQL BACKED) & ADMIN JOB SETTINGS / STALL CHECK
   // ==========================================================================
-  private hydrateStoredUsers(): void {
-    try {
-      const raw = localStorage.getItem('pd_users');
-      const parsed: AppUser[] = raw ? JSON.parse(raw) : [];
-      if (parsed.length > 0 && !parsed.some((u) => u.active && u.role === 'Admin')) {
-        parsed[0] = { ...parsed[0], active: true, role: 'Admin' };
-        localStorage.setItem('pd_users', JSON.stringify(parsed));
-      }
-      this.users.set(parsed);
-
-      if (!this.selectedUserId() && parsed.some((u) => u.active)) {
-        const firstActive = parsed.find((u) => u.active)!;
-        this.selectedUserId.set(firstActive.id);
-        localStorage.setItem('pd_active_user_id', firstActive.id);
-      }
-    } catch {
-      this.users.set([]);
-    }
-
+  loadUsersFromBackend(): void {
     this.api.getUsers(this.apiEndpoint()).subscribe({
       next: (serverUsers) => {
-        if (Array.isArray(serverUsers) && serverUsers.length > 0) {
-          this.users.set(serverUsers);
-          localStorage.setItem('pd_users', JSON.stringify(serverUsers));
+        const list = Array.isArray(serverUsers) ? serverUsers : [];
+        this.users.set(list);
+
+        if (list.length > 0) {
+          const validSaved = list.find((u) => u.active && u.id === this.selectedUserId());
+          if (!validSaved) {
+            const firstActive = list.find((u) => u.active);
+            if (firstActive) {
+              this.selectedUserId.set(firstActive.id);
+              localStorage.setItem('pd_active_user_id', firstActive.id);
+            }
+          }
+        } else {
+          this.selectedUserId.set('');
+          localStorage.removeItem('pd_active_user_id');
         }
       },
-      error: () => {},
-    });
-  }
-
-  private saveUsers(next: AppUser[]): void {
-    this.users.set(next);
-    localStorage.setItem('pd_users', JSON.stringify(next));
-    this.api.syncUsers(this.apiEndpoint(), next).subscribe({
-      error: () => {},
+      error: (err) => {
+        console.error('Failed to load users from backend:', err);
+        this.users.set([]);
+      },
     });
   }
 
@@ -463,7 +480,6 @@ export class ProofStateService {
     this.selectedUserId.set(userId);
     this.limitWarning.set(null);
     localStorage.setItem('pd_active_user_id', userId);
-    this.touchUserActivity(userId, {});
 
     if (!this.isAdmin() && this.activeView() === 'dashboard') {
       this.activeView.set('workspace');
@@ -478,26 +494,17 @@ export class ProofStateService {
     const isFirstUser = this.users().length === 0;
     const assignedRole: UserRole = isFirstUser ? 'Admin' : this.newUserRole();
 
-    const newUser: AppUser = {
-      id: `usr-${Date.now()}`,
-      name,
-      role: assignedRole,
-      active: true,
-      createdAtUtc: new Date().toISOString(),
-      proofsRun: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      itemsChecked: 0,
-    };
-
-    const updated = [...this.users(), newUser];
-    this.saveUsers(updated);
-    this.newUserName.set('');
-    this.newUserRole.set('Proofreader');
-
-    if (!this.currentUser()) {
-      this.selectUser(newUser.id);
-    }
+    this.api.createUser(this.apiEndpoint(), { name, role: assignedRole }).subscribe({
+      next: (created) => {
+        this.users.update((prev) => [...prev, created]);
+        this.newUserName.set('');
+        this.newUserRole.set('Proofreader');
+        if (!this.currentUser()) {
+          this.selectUser(created.id);
+        }
+      },
+      error: (err) => console.error('Failed to create user in MySQL:', err),
+    });
   }
 
   toggleUserAccess(userId: string): void {
@@ -505,7 +512,7 @@ export class ProofStateService {
     const updated = this.users().map((u) =>
       u.id === userId ? { ...u, active: !u.active } : u
     );
-    this.saveUsers(updated);
+    this.users.set(updated);
 
     if (this.selectedUserId() === userId) {
       const nextActive = updated.find((u) => u.active);
@@ -515,27 +522,59 @@ export class ProofStateService {
 
   updateUserRole(userId: string, role: UserRole): void {
     if (!this.isAdmin()) return;
-    const updated = this.users().map((u) =>
-      u.id === userId ? { ...u, role } : u
-    );
-    this.saveUsers(updated);
-
-    if (!this.isAdmin() && this.activeView() === 'dashboard') {
-      this.activeView.set('workspace');
-    }
+    this.api.updateUser(this.apiEndpoint(), userId, { role }).subscribe({
+      next: () => {
+        this.users.update((prev) =>
+          prev.map((u) => (u.id === userId ? { ...u, role } : u))
+        );
+        if (!this.isAdmin() && this.activeView() === 'dashboard') {
+          this.activeView.set('workspace');
+        }
+      },
+      error: (err) => console.error('Failed to update user role in MySQL:', err),
+    });
   }
 
   deleteUser(userId: string): void {
     if (!this.isAdmin()) return;
-    const updated = this.users().filter((u) => u.id !== userId);
-    this.saveUsers(updated);
-    if (this.selectedUserId() === userId) {
-      const nextActive = updated.find((u) => u.active);
-      this.selectUser(nextActive ? nextActive.id : '');
-    }
+    this.api.deleteUser(this.apiEndpoint(), userId).subscribe({
+      next: () => {
+        const updated = this.users().filter((u) => u.id !== userId);
+        this.users.set(updated);
+        if (this.selectedUserId() === userId) {
+          const nextActive = updated.find((u) => u.active);
+          this.selectUser(nextActive ? nextActive.id : '');
+        }
+        this.loadHistory();
+      },
+      error: (err) => console.error('Failed to delete user from MySQL:', err),
+    });
   }
 
-  /** Opens the Admin Job Settings pop-up for a specific queue/history job. */
+  /** Returns elapsed minutes if a queued/running job has exceeded stalledThresholdMinutes, else null. */
+  getJobStalledMinutes(job: QueueJobItem): number | null {
+    if (!['queued', 'splitting', 'analyzing'].includes(job.status)) return null;
+    const thresholdMin = this.stalledThresholdMinutes();
+    if (thresholdMin <= 0) return null;
+
+    const createdMs = new Date(job.createdAtUtc).getTime();
+    if (Number.isNaN(createdMs)) return null;
+
+    const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
+    return elapsedMin >= thresholdMin ? elapsedMin : null;
+  }
+
+  getJobElapsedLabel(job: QueueJobItem): string {
+    const createdMs = new Date(job.createdAtUtc).getTime();
+    if (Number.isNaN(createdMs)) return 'Unknown';
+    const diffSec = Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
+    if (diffSec < 60) return `${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    return `${diffHr}h ${diffMin % 60}m ago`;
+  }
+
   openJobSettingsModal(job: QueueJobItem): void {
     if (!this.isAdmin()) return;
     this.editingQueueJob.set(job);
@@ -549,76 +588,97 @@ export class ProofStateService {
     this.editingQueueJob.set(null);
   }
 
-  /** Saves the Admin's owner reassignment across queueJobs, proofHistory & backend. */
   confirmJobOwnerReassignment(): void {
     if (!this.isAdmin()) return;
     const job = this.editingQueueJob();
     const targetUser = this.activeUsers().find((u) => u.id === this.reassignTargetUserId());
     if (!job || !targetUser) return;
 
-    this.queueJobs.update((list) =>
-      list.map((j) =>
-        j.id === job.id || (job.proofId && j.proofId === job.proofId)
-          ? { ...j, submittedBy: targetUser.name }
-          : j
-      )
-    );
-
     if (job.proofId) {
-      this.proofHistory.update((list) =>
-        list.map((p) =>
-          p.id === job.proofId ? { ...p, createdByUser: targetUser.name } : p
-        )
-      );
-
-      if (!job.proofId.startsWith('mock-') && !job.proofId.startsWith('local-')) {
-        this.api
-          .reassignProofOwner(this.apiEndpoint(), job.proofId, {
-            proofId: job.proofId,
-            jobId: job.id,
-            newOwnerUserId: targetUser.id,
-            newOwnerName: targetUser.name,
-            reassignedByAdmin: this.currentUser()?.name || 'Admin',
-          })
-          .subscribe({
-            error: () => {
-              /* Persisted locally until PATCH /api/proofs/{id}/owner is wired */
-            },
-          });
-      }
-    }
-
-    // If user filter was pointing to the old removed user and has no more jobs, reset filter to 'all'
-    const currentFilter = this.queueFilterUser();
-    if (
-      currentFilter !== 'all' &&
-      !this.queueJobs().some((j) => j.submittedBy === currentFilter)
-    ) {
-      this.queueFilterUser.set('all');
+      this.api
+        .reassignProofOwner(this.apiEndpoint(), job.proofId, {
+          proofId: job.proofId,
+          jobId: job.id,
+          newOwnerUserId: targetUser.id,
+          newOwnerName: targetUser.name,
+          reassignedByAdmin: this.currentUser()?.name || 'Admin',
+        })
+        .subscribe({
+          next: () => {
+            this.queueJobs.update((list) =>
+              list.map((j) =>
+                j.id === job.id || j.proofId === job.proofId
+                  ? { ...j, submittedBy: targetUser.name }
+                  : j
+              )
+            );
+            this.loadHistory();
+          },
+          error: (err) => console.error('Failed to reassign proof owner:', err),
+        });
     }
 
     this.closeJobSettingsModal();
   }
 
-  private touchUserActivity(
-    userId: string,
-    delta: { proofsRun?: number; inputTokens?: number; outputTokens?: number; itemsChecked?: number }
-  ): void {
-    if (!userId) return;
-    const now = new Date().toISOString();
-    const updated = this.users().map((u) =>
-      u.id === userId
-        ? {
-            ...u,
-            lastActiveUtc: now,
-            proofsRun: u.proofsRun + (delta.proofsRun ?? 0),
-            inputTokens: u.inputTokens + (delta.inputTokens ?? 0),
-            outputTokens: u.outputTokens + (delta.outputTokens ?? 0),
-            itemsChecked: Math.max(0, u.itemsChecked + (delta.itemsChecked ?? 0)),
-          }
-        : u
-    );
-    this.saveUsers(updated);
+  /** Admin: Deletes the currently inspected job from MySQL (PROOF_QUEUE or PROOF_RUN) and UI. */
+  deleteEditingQueueJob(): void {
+    if (!this.isAdmin()) return;
+    const job = this.editingQueueJob();
+    if (!job) return;
+
+    const removeFromUi = () => {
+      this.queueJobs.update((list) => list.filter((j) => j.id !== job.id));
+      if (job.proofId) {
+        this.proofHistory.update((list) => list.filter((p) => p.id !== job.proofId));
+        if (this.activeProofId() === job.proofId) {
+          this.activeProofId.set(null);
+          this.proofResult.set(null);
+        }
+      }
+      this.closeJobSettingsModal();
+    };
+
+    if (job.id.startsWith('db-q-')) {
+      const numericId = Number(job.id.replace('db-q-', ''));
+      this.api.deleteQueueJob(this.apiEndpoint(), numericId).subscribe({
+        next: () => removeFromUi(),
+        error: () => removeFromUi(),
+      });
+      return;
+    }
+
+    if (job.proofId && !job.proofId.startsWith('sample-')) {
+      this.api.deleteProof(this.apiEndpoint(), job.proofId).subscribe({
+        next: () => removeFromUi(),
+        error: () => removeFromUi(),
+      });
+      return;
+    }
+
+    removeFromUi();
+  }
+
+  /** Admin: Halts local processing and clears all active/queued jobs from MySQL PROOF_QUEUE. */
+  clearAllQueueJobs(): void {
+    if (!this.isAdmin()) return;
+
+    this.stopLoadingStages();
+    this.isLoading.set(false);
+    this.statusMessage.set('Queue halted and cleared by Admin.');
+
+    this.api.clearQueue(this.apiEndpoint()).subscribe({
+      next: () => {
+        this.queueJobs.update((list) =>
+          list.filter((j) => j.status === 'completed' && !j.id.startsWith('db-q-'))
+        );
+      },
+      error: () => {
+        this.queueJobs.update((list) =>
+          list.filter((j) => j.status === 'completed' && !j.id.startsWith('db-q-'))
+        );
+      },
+    });
   }
 
   // ==========================================================================
@@ -680,7 +740,7 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 10. LIVE LOADING STEPPER & SEQUENTIAL / BACKEND QUEUE ENGINE (WITH LIMITS)
+  // 10. LIVE LOADING STEPPER & SEQUENTIAL / BACKEND QUEUE ENGINE
   // ==========================================================================
   setSelectedFilesWithBatchCheck(files: File[]): void {
     this.limitWarning.set(null);
@@ -702,14 +762,14 @@ export class ProofStateService {
           { label: 'Rendering high-DPI page spreads...', status: 'splitting', pct: 45 },
           { label: 'Sending compact payload to Claude...', status: 'analyzing', pct: 68 },
           { label: 'Validating accents, pricing & consistency...', status: 'analyzing', pct: 86 },
-          { label: 'Finalizing numbered corrections sheet...', status: 'analyzing', pct: 95 },
+          { label: 'Saving corrections sheet to MySQL...', status: 'analyzing', pct: 95 },
         ]
       : [
           { label: 'Uploading proof PDF to server...', status: 'splitting', pct: 20 },
           { label: 'Splitting spreads into left & right pages...', status: 'splitting', pct: 42 },
           { label: 'Claude is reading dishes, wines & accents...', status: 'analyzing', pct: 68 },
           { label: 'Cross-checking section consistency & prices...', status: 'analyzing', pct: 85 },
-          { label: 'Finalizing corrections sheet...', status: 'analyzing', pct: 95 },
+          { label: 'Saving corrections sheet to MySQL...', status: 'analyzing', pct: 95 },
         ];
 
     let idx = 0;
@@ -754,11 +814,20 @@ export class ProofStateService {
   fetchBackendQueue(): void {
     this.api.getQueue(this.apiEndpoint()).subscribe({
       next: (serverItems) => {
-        if (!Array.isArray(serverItems)) return;
-        const localOnly = this.queueJobs().filter((j) => j.id.startsWith('local-q-'));
-        this.queueJobs.set([...serverItems, ...localOnly]);
+        const incoming = Array.isArray(serverItems) ? serverItems : [];
+        const activeUploads = this.queueJobs().filter((j) =>
+          ['queued', 'splitting', 'analyzing'].includes(j.status) && j.id.startsWith('upload-q-')
+        );
+
+        const byId = new Map<string, QueueJobItem>();
+        for (const item of [...activeUploads, ...incoming]) {
+          byId.set(item.id, item);
+        }
+
+        this.queueJobs.set(Array.from(byId.values()));
+        this.syncHistoryIntoQueueLibrary(this.proofHistory());
       },
-      error: () => {},
+      error: (err) => console.error('Failed to fetch queue:', err),
     });
   }
 
@@ -768,7 +837,6 @@ export class ProofStateService {
 
     this.limitWarning.set(null);
 
-    // Enforce Admin Overload Guardrails (Non-Admin users)
     if (!this.isAdmin()) {
       const maxBatch = this.maxPdfsPerBatch();
       const activeInQueue = this.activeQueueCount();
@@ -792,7 +860,7 @@ export class ProofStateService {
     const now = new Date().toISOString();
 
     const newJobs: QueueJobItem[] = files.map((file, idx) => ({
-      id: `local-q-${Date.now()}-${idx}`,
+      id: `upload-q-${Date.now()}-${idx}`,
       fileName: file.name,
       fileSizeMb: (file.size / 1024 / 1024).toFixed(2),
       mode: this.selectedMode(),
@@ -877,62 +945,27 @@ export class ProofStateService {
         next: (res) => {
           this.stopLoadingStages();
           const normalized = this.normalizeProofResult(res.result);
-          const proofId = res.id || `local-${Date.now()}`;
-          const createdAtUtc = new Date().toISOString();
-          const rawDump = JSON.stringify(res, null, 2);
+          const proofId = res.id;
+          const createdAtUtc = res.createdAtUtc || new Date().toISOString();
 
           this.updateQueueJob(nextJob.id, {
             status: 'completed',
-            stageLabel: 'Proof complete',
+            stageLabel: 'Saved to MySQL',
             progressPct: 100,
             proofId,
             jobNumber: normalized.job,
             clientName: normalized.client,
             projectName: normalized.project,
+            file: undefined,
           });
 
           this.activeProofId.set(proofId);
           this.activeProofTimestamp.set(createdAtUtc);
           this.proofResult.set(normalized);
-          this.rawJsonDump.set(rawDump);
-
-          this.localProofCache.set(proofId, {
-            result: normalized,
-            createdAtUtc,
-            raw: rawDump,
-          });
-
-          const newSummary: ProofSummary = {
-            id: proofId,
-            jobNumber: normalized.job || 'N/A',
-            clientName: normalized.client || 'Unknown Client',
-            projectName: normalized.project || nextJob.fileName,
-            proofNumber: normalized.proof || '1',
-            createdAtUtc,
-            createdByUser: activeUser?.name || 'Team',
-            timeElapsedMs: res.timeElapsedMs ?? 0,
-            status: 'In Progress',
-            fixedCount: 0,
-            hallucinatedCount: 0,
-            totalCount: normalized.mustFix.length + normalized.consistency.length,
-            inputTokens: res.inputTokens ?? 14000,
-            outputTokens: res.outputTokens ?? 3500,
-          };
-
-          this.proofHistory.update((list) => [
-            newSummary,
-            ...list.filter((p) => p.id !== newSummary.id),
-          ]);
-
-          if (activeUser) {
-            this.touchUserActivity(activeUser.id, {
-              proofsRun: 1,
-              inputTokens: res.inputTokens ?? 14000,
-              outputTokens: res.outputTokens ?? 3500,
-            });
-          }
+          this.rawJsonDump.set(JSON.stringify(res, null, 2));
 
           this.loadHistory();
+          this.loadUsersFromBackend();
           this.processNextQueuedJob();
         },
         error: (err) => {
@@ -951,160 +984,65 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 11. PROOF HISTORY, ITEM CHECKBOXES & SIGNALR REAL-TIME RECEIVER
+  // 11. PROOF HISTORY & ITEM CHECKBOXES (100% MYSQL PERSISTENCE)
   // ==========================================================================
   loadHistory(): void {
     this.api.getProofs(this.apiEndpoint()).subscribe({
       next: (rows) => {
-        if (rows && rows.length > 0) {
-          const serverIds = new Set(rows.map((r) => r.id));
-          const localUnsaved = this.proofHistory().filter((p) => !serverIds.has(p.id));
-          this.proofHistory.set([...localUnsaved, ...rows]);
-          this.syncHistoryIntoQueueLibrary(rows);
-        } else if (this.proofHistory().length === 0) {
-          this.seedMockHistory();
-        }
+        const list = Array.isArray(rows) ? rows : [];
+        this.proofHistory.set(list);
+        this.syncHistoryIntoQueueLibrary(list);
       },
-      error: () => {
-        if (this.proofHistory().length === 0) {
-          this.seedMockHistory();
-        }
+      error: (err) => {
+        console.error('Failed to load proof history from MySQL:', err);
+        this.proofHistory.set([]);
       },
     });
   }
 
   private syncHistoryIntoQueueLibrary(rows: ProofSummary[]): void {
-    const existingProofIds = new Set(
-      this.queueJobs()
-        .map((j) => j.proofId)
-        .filter((id): id is string => Boolean(id))
-    );
+    this.queueJobs.update((curr) => {
+      const byId = new Map<string, QueueJobItem>();
+      const existingProofIds = new Set<string>();
 
-    const historicalItems: QueueJobItem[] = rows
-      .filter((r) => !existingProofIds.has(r.id))
-      .map((r) => ({
-        id: `hist-${r.id}`,
-        fileName: `${r.projectName || 'Menu Proof'} (Job #${r.jobNumber})`,
-        fileSizeMb: '—',
-        mode: 'standard',
-        status: 'completed',
-        stageLabel:
-          r.status === 'Done'
-            ? 'All fixes done'
-            : `${r.fixedCount ?? 0}/${r.totalCount ?? 0} fixed`,
-        progressPct: 100,
-        submittedBy: r.createdByUser || 'Team',
-        createdAtUtc: r.createdAtUtc,
-        proofId: r.id,
-        jobNumber: r.jobNumber,
-        clientName: r.clientName,
-        projectName: r.projectName,
-      }));
+      for (const item of curr) {
+        byId.set(item.id, item);
+        if (item.proofId) existingProofIds.add(item.proofId);
+      }
 
-    if (historicalItems.length > 0) {
-      this.queueJobs.update((curr) => [...curr, ...historicalItems]);
-    }
-  }
+      for (const r of rows) {
+        const histId = `hist-${r.id}`;
+        if (!byId.has(histId) && !existingProofIds.has(r.id)) {
+          byId.set(histId, {
+            id: histId,
+            fileName: `${r.projectName || 'Menu Proof'} (Job #${r.jobNumber})`,
+            fileSizeMb: '—',
+            mode: 'standard',
+            status: 'completed',
+            stageLabel:
+              r.status === 'Done'
+                ? 'All fixes done'
+                : `${r.fixedCount ?? 0}/${r.totalCount ?? 0} fixed`,
+            progressPct: 100,
+            submittedBy: r.createdByUser || 'Unassigned',
+            createdAtUtc: r.createdAtUtc,
+            proofId: r.id,
+            jobNumber: r.jobNumber,
+            clientName: r.clientName,
+            projectName: r.projectName,
+          });
+        }
+      }
 
-  private seedMockHistory(): void {
-    const sample: ProofSummary[] = [
-      {
-        id: 'mock-1',
-        jobNumber: '419193',
-        clientName: 'Omni Scottsdale Resort',
-        projectName: '2023 Brand Standard In-Room',
-        createdAtUtc: new Date().toISOString(),
-        createdByUser: this.currentUser()?.name || 'Unassigned',
-        timeElapsedMs: 4200,
-        status: 'In Progress',
-        fixedCount: 0,
-        hallucinatedCount: 0,
-        totalCount: 3,
-        inputTokens: 14200,
-        outputTokens: 3850,
-      },
-    ];
-    this.proofHistory.set(sample);
-    this.syncHistoryIntoQueueLibrary(sample);
+      return Array.from(byId.values());
+    });
   }
 
   selectHistoryItem(item: ProofSummary): void {
     this.activeFilter.set('all');
-
-    const cached = this.localProofCache.get(item.id);
-    if (cached) {
-      this.activeProofId.set(item.id);
-      this.activeProofTimestamp.set(cached.createdAtUtc);
-      this.proofResult.set(cached.result);
-      this.rawJsonDump.set(cached.raw);
-      return;
-    }
-
-    if (item.id.startsWith('mock-')) {
-      this.activeProofId.set(item.id);
-      this.activeProofTimestamp.set(item.createdAtUtc);
-      const mockData: ProofFormat = {
-        job: item.jobNumber,
-        client: item.clientName,
-        project: item.projectName,
-        proof: '1',
-        mustFix: [
-          {
-            where: 'p2 right – Dessert – Maple Crème Brûlée',
-            problem: 'MAPLE CREME BRULEE _ gf 14',
-            correction: 'MAPLE CRÈME BRÛLÉE _ gf 14',
-            why: 'Missing grave and circumflex accents on Crème Brûlée.',
-            confirm: false,
-            check1: false,
-            check2: false,
-            check3: false,
-          },
-          {
-            where: 'p2 right – Dessert – All the Chocolate',
-            problem: 'ALL THE CHOCOLATE _ 16',
-            correction: 'ALL THE CHOCOLATE _ gf 16',
-            why: 'Confirm with client whether gluten-free tag applies here.',
-            confirm: true,
-            check1: false,
-            check2: false,
-            check3: this.autoFlagClientConfirm(),
-          },
-        ],
-        consistency: [
-          {
-            where: 'p2 left – Soups & Salads – Butternut Sage Squash Soup',
-            problem: 'spiced pecans, roast avocado y cantaloupe crema, chive',
-            correction: 'spiced pecans, roasted avocado & cantaloupe crema, chive',
-            why: 'Other descriptions in this section use "&" and past-participle "roasted".',
-            confirm: false,
-            check1: false,
-            check2: false,
-            check3: false,
-          },
-        ],
-        clientReview: [
-          'p2 left – Starters: Verify "lab-ground beef" is an intended supplier/brand term.',
-          'p3 – Footer legend: Legend defines "vg" (vegan) but no items on the menu use the vg marker.',
-        ],
-        coverPage: ['Client name "Omni Scottsdale Resort & Spa at Montelucia" verified.'],
-        checked:
-          'Verified Espolòn, Château Ste. Michelle, crudité, and rémoulade spellings as accurate.',
-      };
-
-      const rawMock = JSON.stringify(mockData, null, 2);
-      this.localProofCache.set(item.id, {
-        result: mockData,
-        createdAtUtc: item.createdAtUtc,
-        raw: rawMock,
-      });
-      this.proofResult.set(mockData);
-      this.rawJsonDump.set(rawMock);
-      return;
-    }
-
     this.isLoading.set(true);
     this.loadingStageIndex.set(0);
-    this.statusMessage.set(`Loading Job #${item.jobNumber}...`);
+    this.statusMessage.set(`Loading Job #${item.jobNumber} from database...`);
 
     this.api.getProofById(this.apiEndpoint(), item.id).subscribe({
       next: (data) => {
@@ -1112,14 +1050,12 @@ export class ProofStateService {
         this.activeProofId.set(data.id);
         this.activeProofTimestamp.set(ts);
         const normalized = this.normalizeProofResult(data.result);
-        const raw = JSON.stringify(data.result, null, 2);
-        this.localProofCache.set(data.id, { result: normalized, createdAtUtc: ts, raw });
         this.proofResult.set(normalized);
-        this.rawJsonDump.set(raw);
+        this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
         this.isLoading.set(false);
       },
       error: (err) => {
-        console.error('Error loading saved proof:', err);
+        console.error('Error loading saved proof from MySQL:', err);
         this.isLoading.set(false);
       },
     });
@@ -1179,35 +1115,28 @@ export class ProofStateService {
     const updatedResult: ProofFormat = { ...current, [section]: updatedList };
     this.proofResult.set(updatedResult);
 
-    const activeUser = this.currentUser();
-    if (activeUser && box === 'check1') {
-      this.touchUserActivity(activeUser.id, { itemsChecked: nextVal ? 1 : -1 });
-    }
-
     const proofId = this.activeProofId();
     if (proofId) {
-      this.syncCachedAndSummaryCounts(proofId, updatedResult);
+      this.syncSummaryCounts(proofId, updatedResult);
 
-      if (!proofId.startsWith('mock-') && !proofId.startsWith('local-')) {
-        this.api
-          .patchProofItem(this.apiEndpoint(), proofId, {
-            section,
-            index,
-            itemId: target.id,
-            check1: target.check1,
-            check2: target.check2,
-            check3: target.check3,
-            updatedByUser: activeUser?.name,
-            updatedByRole: activeUser?.role,
-          })
-          .subscribe({
-            error: () => {},
-          });
-      }
+      this.api
+        .patchProofItem(this.apiEndpoint(), proofId, {
+          section,
+          index,
+          itemId: target.id,
+          check1: target.check1,
+          check2: target.check2,
+          check3: target.check3,
+          updatedByUser: this.currentUser()?.name,
+          updatedByRole: this.currentUser()?.role,
+        })
+        .subscribe({
+          next: () => this.loadUsersFromBackend(),
+          error: (err) => console.error('Failed to save checkbox state to MySQL:', err),
+        });
     }
   }
 
-  /** SignalR Hook: Call this when another workstation broadcasts an ItemUpdated event. */
   applyRemoteItemPatch(event: RemoteItemPatchEvent): void {
     if (this.activeProofId() !== event.proofId) return;
     const current = this.proofResult();
@@ -1223,15 +1152,10 @@ export class ProofStateService {
 
     const updatedResult: ProofFormat = { ...current, [event.section]: updatedList };
     this.proofResult.set(updatedResult);
-    this.syncCachedAndSummaryCounts(event.proofId, updatedResult);
+    this.syncSummaryCounts(event.proofId, updatedResult);
   }
 
-  private syncCachedAndSummaryCounts(proofId: string, updatedResult: ProofFormat): void {
-    const existingCache = this.localProofCache.get(proofId);
-    if (existingCache) {
-      this.localProofCache.set(proofId, { ...existingCache, result: updatedResult });
-    }
-
+  private syncSummaryCounts(proofId: string, updatedResult: ProofFormat): void {
     const total = updatedResult.mustFix.length + updatedResult.consistency.length;
     const fixed =
       updatedResult.mustFix.filter((i) => i.check1).length +
@@ -1263,32 +1187,31 @@ export class ProofStateService {
       return;
     }
 
-    const removeLocally = () => {
-      this.localProofCache.delete(id);
-      this.proofHistory.update((list) => list.filter((p) => p.id !== id));
-      this.queueJobs.update((list) => list.filter((j) => j.proofId !== id));
-      this.proofResult.set(null);
-      this.activeProofId.set(null);
-    };
-
-    if (id.startsWith('mock-') || id.startsWith('local-')) {
-      removeLocally();
-      return;
-    }
-
     this.api.deleteProof(this.apiEndpoint(), id).subscribe({
-      next: () => removeLocally(),
-      error: () => removeLocally(),
+      next: () => {
+        this.proofHistory.update((list) => list.filter((p) => p.id !== id));
+        this.queueJobs.update((list) => list.filter((j) => j.proofId !== id));
+        this.proofResult.set(null);
+        this.activeProofId.set(null);
+        this.loadUsersFromBackend();
+      },
+      error: (err) => console.error('Failed to delete proof from MySQL:', err),
     });
   }
 
   // ==========================================================================
-  // 12. DEVELOPER SETTINGS & OVERLOAD LIMITERS
+  // 12. DEVELOPER SETTINGS, PRICING MODEL, SAMPLE DATA & OVERLOAD LIMITERS
   // ==========================================================================
   setPipelinePhase(phase: 1 | 2): void {
     if (!this.isAdmin()) return;
     this.pipelinePhase.set(phase);
     localStorage.setItem('pd_pipeline_phase', String(phase));
+  }
+
+  setModelPricingTier(tier: ClaudeModelPricingTier): void {
+    if (!this.isAdmin()) return;
+    this.modelPricingTier.set(tier);
+    localStorage.setItem('pd_model_pricing_tier', tier);
   }
 
   toggleRawDrawerSetting(): void {
@@ -1319,11 +1242,62 @@ export class ProofStateService {
     localStorage.setItem('pd_max_tokens_user', String(clean));
   }
 
+  updateStalledThresholdMinutes(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.stalledThresholdMinutes.set(clean);
+    localStorage.setItem('pd_stalled_threshold_min', String(clean));
+  }
+
   updateApiEndpoint(url: string): void {
     if (!this.isAdmin()) return;
     const trimmed = url.trim() || 'http://localhost:5102';
     this.apiEndpoint.set(trimmed);
     localStorage.setItem('pd_api_endpoint', trimmed);
+  }
+
+  loadSampleAnalyticsDataset(): void {
+    if (!this.isAdmin()) return;
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    const sampleProofs: ProofSummary[] = [
+      {
+        id: 'sample-101',
+        jobNumber: '420118',
+        clientName: 'Manzanita Steakhouse',
+        projectName: 'Autumn Dinner & Wine List',
+        proofNumber: '1',
+        createdAtUtc: new Date(now - 1 * dayMs).toISOString(),
+        createdByUser: this.users()[0]?.name || 'Alex Hrytsyuk',
+        timeElapsedMs: 4800,
+        status: 'In Progress',
+        fixedCount: 4,
+        hallucinatedCount: 1,
+        totalCount: 6,
+        inputTokens: 16400,
+        outputTokens: 4100,
+      },
+      {
+        id: 'sample-102',
+        jobNumber: '420094',
+        clientName: 'Omni Scottsdale Resort',
+        projectName: 'Poolside Cabana & Cocktail Menu',
+        proofNumber: '2',
+        createdAtUtc: new Date(now - 3 * dayMs).toISOString(),
+        createdByUser: this.users()[1]?.name || this.users()[0]?.name || 'Sarah Jenkins',
+        timeElapsedMs: 3900,
+        status: 'Done',
+        fixedCount: 5,
+        hallucinatedCount: 0,
+        totalCount: 5,
+        inputTokens: 14800,
+        outputTokens: 3600,
+      },
+    ];
+
+    this.proofHistory.set(sampleProofs);
+    this.syncHistoryIntoQueueLibrary(sampleProofs);
   }
 
   resetLocalDevSettings(): void {
@@ -1334,14 +1308,52 @@ export class ProofStateService {
     localStorage.removeItem('pd_api_endpoint');
     localStorage.removeItem('pd_max_pdfs_batch');
     localStorage.removeItem('pd_max_tokens_user');
+    localStorage.removeItem('pd_stalled_threshold_min');
+    localStorage.removeItem('pd_model_pricing_tier');
     this.pipelinePhase.set(1);
     this.enableRawDrawer.set(true);
     this.autoFlagClientConfirm.set(true);
     this.apiEndpoint.set('http://localhost:5102');
     this.maxPdfsPerBatch.set(5);
     this.maxTokensPerUser.set(250000);
+    this.stalledThresholdMinutes.set(5);
+    this.modelPricingTier.set('sonnet-4.6');
     this.limitWarning.set(null);
-    this.localProofCache.clear();
-    this.seedMockHistory();
+    this.loadHistory();
+  }
+
+  loadSettingsFromBackend(): void {
+    this.api.getSettings(this.apiEndpoint()).subscribe({
+      next: (s) => {
+        if (!s) return;
+        this.pipelinePhase.set(s.pipelinePhase === 2 ? 2 : 1);
+        this.modelPricingTier.set(s.modelPricingTier || 'sonnet-4.6');
+        this.maxPdfsPerBatch.set(s.maxPdfsPerBatch ?? 5);
+        this.maxTokensPerUser.set(s.maxTokensPerUser ?? 250000);
+        this.enableRawDrawer.set(Boolean(s.enableRawDrawer));
+        this.autoFlagClientConfirm.set(Boolean(s.autoFlagClientConfirm));
+        if (s.apiEndpoint) {
+          this.apiEndpoint.set(s.apiEndpoint);
+        }
+      },
+      error: (err) => console.error('Failed to load APP_SETTINGS from MySQL:', err),
+    });
+  }
+
+  private persistSettingsToBackend(): void {
+    if (!this.isAdmin()) return;
+    this.api
+      .saveSettings(this.apiEndpoint(), {
+        pipelinePhase: this.pipelinePhase(),
+        modelPricingTier: this.modelPricingTier(),
+        maxPdfsPerBatch: this.maxPdfsPerBatch(),
+        maxTokensPerUser: this.maxTokensPerUser(),
+        enableRawDrawer: this.enableRawDrawer(),
+        autoFlagClientConfirm: this.autoFlagClientConfirm(),
+        apiEndpoint: this.apiEndpoint(),
+      })
+      .subscribe({
+        error: (err) => console.error('Failed to save APP_SETTINGS to MySQL:', err),
+      });
   }
 }

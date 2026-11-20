@@ -23,6 +23,7 @@ export type DashboardTab = 'analytics' | 'users' | 'dev';
 export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done' | 'hallucinated';
 export type UserRole = 'Admin' | 'Proofreader' | 'Designer' | 'Viewer';
 export type QueueJobStatus = 'queued' | 'splitting' | 'analyzing' | 'completed' | 'failed';
+export type ClaudeModelPricingTier = 'sonnet-4.6' | 'haiku-4.5' | 'opus-4.6';
 
 /** Represents a team member in the zero-login header dropdown and APP_USER table. */
 export interface AppUser {
@@ -142,4 +143,15 @@ export interface ReassignProofOwnerRequest {
   newOwnerUserId: string;
   newOwnerName: string;
   reassignedByAdmin: string;
+}
+
+/**App Settings Payload**/
+export interface AppSettingsPayload {
+  pipelinePhase: 1 | 2;
+  modelPricingTier: ClaudeModelPricingTier;
+  maxPdfsPerBatch: number;
+  maxTokensPerUser: number;
+  enableRawDrawer: boolean;
+  autoFlagClientConfirm: boolean;
+  apiEndpoint: string;
 }

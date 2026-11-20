@@ -1,7 +1,16 @@
 /**
  * ============================================================================
  * FILE: src/app/services/export.service.ts
- * PURPOSE: Pure Client-Side Export, Print Report & Clipboard Utility Service
+ * PURPOSE: Pure Client-Side Export, Print Report, Email & InDesign (.jsx) Service
+ * ============================================================================
+ *
+ * WHAT THIS SCRIPT DOES:
+ *   Handles all browser-side file generation and clipboard formatting:
+ *     1. Printable PDF Report Builder (Client-only or Full Designer sheet)
+ *     2. Adobe InDesign ExtendScript (.jsx) Automated Find/Replace Generator
+ *     3. Client Approval Email Generator (filters strictly to CLIENT items)
+ *     4. Corrections CSV & Admin Dashboard Analytics CSV Downloads
+ *     5. Plain-Text Corrections Summary Clipboard Copy
  * ============================================================================
  */
 
@@ -220,6 +229,163 @@ export class ExportService {
     }
   }
 
+  /**
+   * Generates and downloads an Adobe InDesign ExtendScript (.jsx) file that runs
+   * automated text find/replace across the active document for all unchecked,
+   * non-hallucinated Must Fix pairs (wrapped in a single Undo step).
+   */
+  downloadInDesignJsxScript(res: ProofFormat): { count: number } {
+    const actionablePairs = res.mustFix.filter(
+      (item) =>
+        !item.check1 &&
+        !item.check2 &&
+        item.problem?.trim() &&
+        item.correction?.trim() &&
+        item.problem.trim() !== item.correction.trim()
+    );
+
+    const jsStringLiteral = (str: string) =>
+      JSON.stringify(str).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+    const pairEntries = actionablePairs
+      .map(
+        (item, idx) =>
+          `  { num: ${idx + 1}, where: ${jsStringLiteral(item.where)}, find: ${jsStringLiteral(item.problem)}, replace: ${jsStringLiteral(item.correction)} }`
+      )
+      .join(',\n');
+
+    const jsxContent = `// ============================================================================
+// Cleveland Menu Proof Desk — Automated InDesign Find/Replace Script
+// Job #${res.job || 'N/A'} | Client: ${res.client || 'Client'} | ${res.project || 'Menu'} (Proof ${res.proof || '1'})
+// Generated: ${new Date().toLocaleString('en-US')}
+// ============================================================================
+#target "indesign"
+
+(function () {
+  if (app.documents.length === 0) {
+    alert("Open the target menu document in Adobe InDesign before running this script.");
+    return;
+  }
+
+  var doc = app.activeDocument;
+  var fixes = [
+${pairEntries}
+  ];
+
+  if (fixes.length === 0) {
+    alert("No unchecked Must Fix find/replace pairs found for this proof.");
+    return;
+  }
+
+  var replacedTotal = 0;
+  var missed = [];
+
+  app.doScript(function () {
+    app.findChangeTextOptions.caseSensitive = true;
+    app.findChangeTextOptions.wholeWord = false;
+    app.findChangeTextOptions.includeLockedLayersForFind = false;
+    app.findChangeTextOptions.includeLockedStoriesForFind = false;
+    app.findChangeTextOptions.includeHiddenLayers = false;
+    app.findChangeTextOptions.includeMasterPages = true;
+
+    for (var i = 0; i < fixes.length; i++) {
+      var item = fixes[i];
+      app.findTextPreferences = NothingEnum.nothing;
+      app.changeTextPreferences = NothingEnum.nothing;
+
+      app.findTextPreferences.findWhat = item.find;
+      app.changeTextPreferences.changeTo = item.replace;
+
+      var hits = doc.changeText();
+      if (hits && hits.length > 0) {
+        replacedTotal += hits.length;
+      } else {
+        missed.push("#" + item.num + " [" + item.where + "] " + item.find);
+      }
+    }
+
+    app.findTextPreferences = NothingEnum.nothing;
+    app.changeTextPreferences = NothingEnum.nothing;
+  }, ScriptLanguage.JAVASCRIPT, undefined, UndoModes.ENTIRE_SCRIPT, "Proof Desk Fixes (Job #${(res.job || 'Menu').replace(/"/g, '')})");
+
+  var summary = "Proof Desk Auto-Replace Complete\\n" +
+    "Applied replacements: " + replacedTotal + " across " + fixes.length + " rule(s).";
+
+  if (missed.length > 0) {
+    summary += "\\n\\nNot found automatically (check line breaks/kerning manually):\\n- " + missed.join("\\n- ");
+  }
+
+  alert(summary);
+})();
+`;
+
+    const blob = new Blob([jsxContent], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${res.job || 'proof'}-p${res.proof || '1'}-indesign-fixes.jsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    return { count: actionablePairs.length };
+  }
+
+  /**
+   * Formats a clean, client-ready approval email containing ONLY items marked
+   * CLIENT (`check3` / `confirm`) plus `For client review` notes—stripping
+   * internal designer comments and AI hallucination flags.
+   */
+  copyClientApprovalEmail(res: ProofFormat): Promise<{ itemCount: number }> {
+    const clientItems = [
+      ...res.mustFix.filter((i) => !i.check2 && (i.check3 || i.confirm)),
+      ...res.consistency.filter((i) => !i.check2 && (i.check3 || i.confirm)),
+    ];
+
+    const lines: string[] = [
+      `Subject: Proof ${res.proof || '1'} Questions & Confirmations — ${res.project || 'Menu'} (Job #${res.job || 'N/A'})`,
+      '',
+      `Hi Team,`,
+      '',
+      `While proofing ${res.project || 'the menu'} (Proof ${res.proof || '1'}, Job #${res.job || 'N/A'}) for ${res.client || 'your property'}, please confirm the following items before we finalize print files:`,
+      '',
+    ];
+
+    if (clientItems.length > 0) {
+      lines.push('ITEMS TO CONFIRM:');
+      clientItems.forEach((item, idx) => {
+        lines.push(`${idx + 1}. ${item.where}`);
+        lines.push(`   Current text: "${item.problem}"`);
+        lines.push(`   Proposed update: "${item.correction}"`);
+        if (item.why) {
+          lines.push(`   Note: ${item.why}`);
+        }
+        lines.push('');
+      });
+    }
+
+    if (res.clientReview && res.clientReview.length > 0) {
+      lines.push('ADDITIONAL REVIEW QUESTIONS:');
+      res.clientReview.forEach((note, idx) => {
+        lines.push(`${idx + 1}. ${note}`);
+      });
+      lines.push('');
+    }
+
+    if (clientItems.length === 0 && (!res.clientReview || res.clientReview.length === 0)) {
+      lines.push('No outstanding client confirmation questions were flagged on this proof.');
+      lines.push('');
+    }
+
+    lines.push('Please reply with your approval or any preferred wording updates and we will revise right away.');
+    lines.push('');
+    lines.push('Thank you,');
+    lines.push('Cleveland Menu Pre-Press & Proofing Team');
+
+    return navigator.clipboard.writeText(lines.join('\n')).then(() => ({
+      itemCount: clientItems.length + (res.clientReview?.length ?? 0),
+    }));
+  }
+
   /** Formats the active proof into a plain-text sheet and copies it to clipboard. */
   copyProofAsText(res: ProofFormat): Promise<void> {
     const lines: string[] = [
@@ -272,22 +438,32 @@ export class ExportService {
   }
 
   /** Downloads filtered Admin Dashboard telemetry rows as CSV. */
-  downloadDashboardAnalyticsCsv(list: ProofSummary[], localDateStamp: string): void {
+  downloadDashboardAnalyticsCsv(
+    list: ProofSummary[],
+    localDateStamp: string,
+    estimateCostFn?: (inputTokens: number, outputTokens: number) => number
+  ): void {
     const escape = (val: string) => `"${(val || '').replace(/"/g, '""')}"`;
     const rows = [
-      ['Job #', 'Client', 'Project', 'User', 'Date', 'Fixed', 'Hallucinated', 'Total Issues', 'Tokens', 'Status'],
-      ...list.map((p) => [
-        escape(p.jobNumber),
-        escape(p.clientName),
-        escape(p.projectName),
-        escape(p.createdByUser || 'Unassigned'),
-        escape(p.createdAtUtc),
-        String(p.fixedCount ?? 0),
-        String(p.hallucinatedCount ?? 0),
-        String(p.totalCount ?? 0),
-        String((p.inputTokens ?? 0) + (p.outputTokens ?? 0)),
-        escape(p.status),
-      ]),
+      ['Job #', 'Client', 'Project', 'User', 'Date', 'Fixed', 'Hallucinated', 'Total Issues', 'Tokens', 'Est. Cost (USD)', 'Status'],
+      ...list.map((p) => {
+        const inTok = p.inputTokens ?? 0;
+        const outTok = p.outputTokens ?? 0;
+        const cost = estimateCostFn ? estimateCostFn(inTok, outTok).toFixed(4) : '0.0000';
+        return [
+          escape(p.jobNumber),
+          escape(p.clientName),
+          escape(p.projectName),
+          escape(p.createdByUser || 'Unassigned'),
+          escape(p.createdAtUtc),
+          String(p.fixedCount ?? 0),
+          String(p.hallucinatedCount ?? 0),
+          String(p.totalCount ?? 0),
+          String(inTok + outTok),
+          cost,
+          escape(p.status),
+        ];
+      }),
     ];
 
     this.triggerCsvDownload(rows, `proof-desk-analytics-${localDateStamp}.csv`);
