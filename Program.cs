@@ -1,24 +1,16 @@
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
-using Anthropic.Models.Messages;
-using Anthropic.Services;
-using projectproof.Models;
-using projectproof.Services;
-using UglyToad.PdfPig;
-using System.Linq;
-
-using projectproof.Data;
-
-using projectproof.BackendServices;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using projectproof.BackendServices;
+using projectproof.Data;
+using projectproof.Models;
+using projectproof.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Configuration (API key, schema, JSON options, db connection string)
 var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
 if (string.IsNullOrWhiteSpace(API_Key))
 {
@@ -32,18 +24,10 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-//int activePhase = 1;
 
-var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-
-// Set environment variable using user-secrets
 if (!string.IsNullOrWhiteSpace(API_Key))
 {
     Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", API_Key);
-}
-else
-{
-    Console.WriteLine("Missing API key in user-secrets");
 }
 
 // Register services
@@ -53,50 +37,165 @@ builder.Services.AddScoped<ProofProcessor>();
 builder.Services.AddCors();
 builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<PDFPageReader>();
-builder.Services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
 
-// build
 var app = builder.Build();
 
-//settings
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseCors(policy =>
+    policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 app.UseAntiforgery();
-app.UseCors(policy => policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
 
-//main proof endpoint
+// ============================================================================
+// 1. MAIN PROOF ENDPOINT (Runs Claude + Saves PROOF_RUN & PROOF_ITEM to MySQL)
+// ============================================================================
 app.MapPost("/api/proof", async (
-    IFormFile file, 
+    IFormFile file,
     ProofProcessor processor,
+    AppDbContext db,
     [FromForm] int? phase,
-    [FromForm] string? mode
-    ) =>
+    [FromForm] string? mode,
+    [FromForm] string? userId
+) =>
 {
     if (file is null || file.Length == 0)
     {
         return Results.BadRequest("No PDF uploaded.");
     }
 
-    //read pdf into memory
     using var stream = new MemoryStream();
     await file.CopyToAsync(stream);
-
     byte[] pdfBytes = stream.ToArray();
+
+    int resolvedUserId = int.TryParse(userId, out var uid) && uid > 0
+        ? uid
+        : (await db.AppUsers.Select(u => u.UserId).FirstOrDefaultAsync());
+
+    // Guarantee a valid FK_USER row exists in APP_USER even on a fresh database
+    if (resolvedUserId == 0)
+    {
+        var fallbackUser = new AppUser
+        {
+            UserId = 1,
+            DisplayName = "Team Admin",
+            Email = "admin@clevelandmenu.local",
+            IsAdmin = true
+        };
+        db.AppUsers.Add(fallbackUser);
+        await db.SaveChangesAsync();
+        resolvedUserId = fallbackUser.UserId;
+    }
+
+    string cleanMode = (mode ?? "standard").ToLowerInvariant();
+    if (cleanMode is not ("standard" or "prepress" or "compare" or "initial"))
+    {
+        cleanMode = "standard";
+    }
 
     try
     {
-        var processing_result = await processor.ProcessAsync(
+        var processingResult = await processor.ProcessAsync(
             pdfBytes,
             file.FileName,
             phase ?? 1
-            );
-        var parsed = processing_result.result;
+        );
+        var parsed = processingResult.result;
+
+        int? parsedJobNum = int.TryParse(parsed.job, out var jn) ? jn : null;
+        int? parsedProofNum = int.TryParse(parsed.proof, out var pn) ? pn : null;
+
+        var proofRun = new ProofRun
+        {
+            JobNum = parsedJobNum,
+            ClientName = Truncate(parsed.client, 50),
+            ProjectName = Truncate(string.IsNullOrWhiteSpace(parsed.project) ? file.FileName : parsed.project, 50),
+            ProofNum = parsedProofNum ?? 1,
+            ProofType = cleanMode,
+            Status = "Completed",
+            SubmittingUserId = resolvedUserId,
+            CreatedAtUtc = DateTime.UtcNow,
+            TimeElapsed = Math.Round((decimal)processingResult.time_elapsed_ms, 2),
+            InputTokens = (int)processingResult.input_tokens,
+            OutputTokens = (int)processingResult.output_tokens,
+            VerifiedTermsJson = JsonSerializer.Serialize(new
+            {
+                checkedSummary = parsed.Checked,
+                whyMap = new
+                {
+                    mustFix = parsed.mustFix.Select(m => m.why).ToList(),
+                    consistency = parsed.consistency.Select(c => c.why).ToList()
+                }
+            })
+        };
+
+        for (int i = 0; i < parsed.mustFix.Count; i++)
+        {
+            var m = parsed.mustFix[i];
+            proofRun.ProofItems.Add(new ProofItem
+            {
+                Section = "mustFix",
+                ItemIndex = i,
+                WhereLocation = Truncate(m.where, 255),
+                Problem = m.problem,
+                Correction = m.correction,
+                IsDone = false,
+                IsHallucinated = false,
+                IsSentToClient = m.confirm
+            });
+        }
+
+        for (int i = 0; i < parsed.consistency.Count; i++)
+        {
+            var c = parsed.consistency[i];
+            proofRun.ProofItems.Add(new ProofItem
+            {
+                Section = "consistency",
+                ItemIndex = i,
+                WhereLocation = Truncate(c.where, 255),
+                Problem = c.problem,
+                Correction = c.correction,
+                IsDone = false,
+                IsHallucinated = false,
+                IsSentToClient = c.confirm
+            });
+        }
+
+        for (int i = 0; i < parsed.clientReview.Count; i++)
+        {
+            proofRun.ProofItems.Add(new ProofItem
+            {
+                Section = "clientReview",
+                ItemIndex = i,
+                Problem = parsed.clientReview[i],
+                IsSentToClient = true
+            });
+        }
+
+        for (int i = 0; i < parsed.coverPage.Count; i++)
+        {
+            proofRun.ProofItems.Add(new ProofItem
+            {
+                Section = "coverPage",
+                ItemIndex = i,
+                Problem = parsed.coverPage[i]
+            });
+        }
+
+        db.ProofRuns.Add(proofRun);
+        await db.SaveChangesAsync();
+
+        var orderedItems = proofRun.ProofItems.OrderBy(x => x.ItemIndex).ToList();
+
         return Results.Ok(new
         {
-            result = parsed,
-            time_elapsed_ms = processing_result.time_elapsed_ms,
-            input_tokens = processing_result.input_tokens,
-            output_tokens = processing_result.output_tokens
+            id = proofRun.RunId.ToString(),
+            createdAtUtc = proofRun.CreatedAtUtc,
+            timeElapsedMs = processingResult.time_elapsed_ms,
+            inputTokens = processingResult.input_tokens,
+            outputTokens = processingResult.output_tokens,
+            result = MapRunToProofFormat(proofRun, orderedItems)
         });
     }
     catch (AnthropicException ex)
@@ -109,200 +208,431 @@ app.MapPost("/api/proof", async (
     }
     catch (Exception ex)
     {
-        return Results.Problem(ex.Message, statusCode: 502);
+        Console.WriteLine($"[POST /api/proof ERROR] {ex}");
+        return Results.Problem(ex.InnerException?.Message ?? ex.Message, statusCode: 500);
     }
 }).DisableAntiforgery();
 
-
-
-
-
-// database junk
-
-
-// pull runs from db
-app.MapGet("/api/proofruns", async (AppDbContext db) =>
+// ============================================================================
+// 2. PROOF RUNS (LIST, DETAIL, CHECKBOX PATCH, OWNER REASSIGN, DELETE)
+// ============================================================================
+app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext db) =>
 {
-    var runs = await db.ProofRuns.ToListAsync();
-    return Results.Ok(runs);
-});
+    var query = db.ProofRuns
+        .Include(p => p.SubmittingUser)
+        .Include(p => p.ProofItems)
+        .AsQueryable();
 
+    if (from.HasValue) query = query.Where(p => p.CreatedAtUtc >= from.Value);
+    if (to.HasValue) query = query.Where(p => p.CreatedAtUtc <= to.Value);
 
-// view all users
-app.MapGet("/api/users", async (AppDbContext db) =>
-{
-    var users = await db.AppUsers.ToListAsync();
-    return Results.Ok(users);
-});
-
-// view all runs from user
-app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
-{
-    var run = await db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
-
-    return run == null ? Results.NotFound() : Results.Ok(run);
-});
-
-// view all runs from timeframe
-app.MapGet("/api/proofruns/time", async (DateTime? start, DateTime? end, AppDbContext db) =>
-{
-    IQueryable<ProofRun> query = db.ProofRuns;
-    if (start.HasValue)
-    {
-        query = query.Where(p => p.CreatedAtUtc >= start.Value);
-    }
-
-    if (end.HasValue)
-    {
-        query = query.Where(p => p.CreatedAtUtc < end.Value);
-    }
     var runs = await query.OrderByDescending(p => p.CreatedAtUtc).ToListAsync();
-    return runs == null ? Results.NotFound() : Results.Ok(runs);
+
+    var summaries = runs.Select(r =>
+    {
+        var actionable = r.ProofItems
+            .Where(i => i.Section == "mustFix" || i.Section == "consistency")
+            .ToList();
+        int total = actionable.Count;
+        int fixedCount = actionable.Count(i => i.IsDone);
+        int hallucinatedCount = actionable.Count(i => i.IsHallucinated);
+
+        return new
+        {
+            id = r.RunId.ToString(),
+            jobNumber = r.JobNum?.ToString() ?? "N/A",
+            clientName = r.ClientName ?? "Unknown Client",
+            projectName = r.ProjectName ?? "Untitled Proof",
+            proofNumber = r.ProofNum?.ToString() ?? "1",
+            createdAtUtc = r.CreatedAtUtc,
+            createdByUser = r.SubmittingUser?.DisplayName ?? "Unassigned",
+            timeElapsedMs = (long)(r.TimeElapsed ?? 0),
+            status = total > 0 && fixedCount == total ? "Done" : "In Progress",
+            fixedCount,
+            hallucinatedCount,
+            totalCount = total,
+            inputTokens = r.InputTokens ?? 0,
+            outputTokens = r.OutputTokens ?? 0
+        };
+    });
+
+    return Results.Ok(summaries);
 });
-// filter specific runs from db
+
 app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 {
-    var run = await db.ProofRuns.Include(p => p.ProofItems).FirstOrDefaultAsync(p => p.RunId == id);
+    var run = await db.ProofRuns
+        .Include(p => p.ProofItems)
+        .FirstOrDefaultAsync(p => p.RunId == id);
 
-    return run == null ? Results.NotFound() : Results.Ok(run);
-});
-//add run to db
-app.MapPost("/api/proofruns", async (ProofRun run, AppDbContext db) =>
-{
-    run.CreatedAtUtc = DateTime.UtcNow;
-    db.ProofRuns.Add(run);
-    await db.SaveChangesAsync();
+    if (run is null) return Results.NotFound();
 
-    return Results.Created($"/api/proofruns/{run.RunId}", run);
-});
+    var items = run.ProofItems.OrderBy(i => i.ItemIndex).ToList();
 
-app.MapPost("/api/users", async (AppUser user, AppDbContext db) =>
-{
-    //any user created through the frontend will always have permissions dropped for the time being.
-    user.IsAdmin = false;
-    db.AppUsers.Add(user);
-    await db.SaveChangesAsync();
-
-    return Results.Created($"/api/proofruns/{user.UserId}", user);
-});
-
-//update existing run
-app.MapPut("/api/proofruns", async (int id, ProofRun run, AppDbContext db) =>
-{
-    var existing_run = await db.ProofRuns.FirstOrDefaultAsync(p => p.RunId == id);
-
-    if (existing_run == null)
+    return Results.Ok(new
     {
-        return Results.NotFound();
-    }
+        id = run.RunId.ToString(),
+        createdAtUtc = run.CreatedAtUtc,
+        timeElapsedMs = (long)(run.TimeElapsed ?? 0),
+        inputTokens = run.InputTokens ?? 0,
+        outputTokens = run.OutputTokens ?? 0,
+        result = MapRunToProofFormat(run, items)
+    });
+});
 
-    existing_run.JobNum = run.JobNum;
-    existing_run.ClientName = run.ClientName;
-    existing_run.ProjectName = run.ProjectName;
-    existing_run.ProofNum = run.ProofNum;
-    existing_run.ProofNum = run.ProofNum;
-    existing_run.ProofType = run.ProofType;
-    existing_run.Status = run.Status;
-    existing_run.TimeElapsed = run.TimeElapsed;
-    existing_run.InputTokens = run.InputTokens;
-    existing_run.OutputTokens = run.OutputTokens;
-    existing_run.VerifiedTermsJson = run.VerifiedTermsJson;
+app.MapPatch("/api/proofruns/{id:int}/items", async (
+    int id,
+    PatchProofItemDto body,
+    AppDbContext db
+) =>
+{
+    ProofItem? item = null;
+    if (body.ItemId.HasValue)
+    {
+        item = await db.ProofItems.FirstOrDefaultAsync(i => i.ProofRunId == id && i.ItemId == body.ItemId.Value);
+    }
+    item ??= await db.ProofItems.FirstOrDefaultAsync(i =>
+        i.ProofRunId == id && i.Section == body.Section && i.ItemIndex == body.Index);
+
+    if (item is null) return Results.NotFound();
+
+    item.IsDone = body.Check1;
+    item.IsHallucinated = body.Check2;
+    item.IsSentToClient = body.Check3;
 
     await db.SaveChangesAsync();
+    return Results.Ok();
+}).DisableAntiforgery();
 
-    return Results.Ok(existing_run);
-});
-
-//update existing user
-app.MapPut("/api/users", async (int id, AppUser user, AppDbContext db) =>
+app.MapPatch("/api/proofruns/{id:int}/owner", async (
+    int id,
+    ReassignOwnerDto body,
+    AppDbContext db
+) =>
 {
-    var existing_user = await db.AppUsers.FirstOrDefaultAsync(p => p.UserId == id);
+    var run = await db.ProofRuns.FirstOrDefaultAsync(p => p.RunId == id);
+    if (run is null) return Results.NotFound();
 
-    if (existing_user == null)
+    if (int.TryParse(body.NewOwnerUserId, out var newUid))
     {
-        return Results.NotFound();
+        run.SubmittingUserId = newUid;
+        await db.SaveChangesAsync();
     }
 
-    existing_user.DisplayName = user.DisplayName;
-    existing_user.Email = user.Email;
+    return Results.Ok();
+}).DisableAntiforgery();
 
+app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
+{
+    var run = await db.ProofRuns
+        .Include(p => p.ProofItems)
+        .FirstOrDefaultAsync(p => p.RunId == id);
+
+    if (run is null) return Results.NotFound();
+
+    db.ProofItems.RemoveRange(run.ProofItems);
+    db.ProofRuns.Remove(run);
     await db.SaveChangesAsync();
+    return Results.NoContent();
+}).DisableAntiforgery();
 
-    return Results.Ok(existing_user);
+// ============================================================================
+// 3. USERS ENDPOINTS (Backed by APP_USER table in MySQL)
+// ============================================================================
+app.MapGet("/api/users", async (AppDbContext db) =>
+{
+    var users = await db.AppUsers
+        .Include(u => u.ProofRuns)
+            .ThenInclude(r => r.ProofItems)
+        .ToListAsync();
+
+    var mapped = users.Select(u => new
+    {
+        id = u.UserId.ToString(),
+        name = u.DisplayName,
+        email = u.Email,
+        role = u.IsAdmin ? "Admin" : "Proofreader",
+        active = true,
+        createdAtUtc = DateTime.UtcNow,
+        lastActiveUtc = u.ProofRuns.OrderByDescending(r => r.CreatedAtUtc).FirstOrDefault()?.CreatedAtUtc,
+        proofsRun = u.ProofRuns.Count,
+        inputTokens = u.ProofRuns.Sum(r => r.InputTokens ?? 0),
+        outputTokens = u.ProofRuns.Sum(r => r.OutputTokens ?? 0),
+        itemsChecked = u.ProofRuns.SelectMany(r => r.ProofItems).Count(i => i.IsDone)
+    });
+
+    return Results.Ok(mapped);
 });
 
-// queue table
-
-// request entry to the queue (not allowed if not logged in/already have request)
-app.MapPost("/api/queue", async (int user_id, AppDbContext db) =>
+app.MapPost("/api/users", async (CreateUserDto body, AppDbContext db) =>
 {
-    var user_exists = await db.AppUsers.AnyAsync(u => u.UserId == user_id);
+    int nextId = (await db.AppUsers.MaxAsync(u => (int?)u.UserId) ?? 0) + 1;
+    string cleanName = body.Name.Trim();
+    string email = string.IsNullOrWhiteSpace(body.Email)
+        ? $"{cleanName.ToLowerInvariant().Replace(" ", ".")}.{nextId}@clevelandmenu.local"
+        : body.Email.Trim();
 
-    if (!user_exists)
+    var newUser = new AppUser
     {
-        return Results.NotFound("User not found. Are you logged in?");
-    }
-
-    var existing_request = await db.ProofQueues.AnyAsync(q => q.UserId == user_id && (q.RunStatus == "Running" || q.RunStatus == "Waiting"));
-
-    if (existing_request)
-    {
-        return Results.Conflict("You already have an active queue request. Please wait.");
-    }
-
-    var queue_entry = new ProofQueue
-    {
-        UserId = user_id,
-        RunStatus = "Waiting",
-        QueuedAtUtc = DateTime.UtcNow
+        UserId = nextId,
+        DisplayName = Truncate(cleanName, 50)!,
+        Email = Truncate(email, 50)!,
+        IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase)
     };
 
-    db.ProofQueues.Add(queue_entry);
+    db.AppUsers.Add(newUser);
     await db.SaveChangesAsync();
 
-    //make new queue entry
-    return Results.Created(
-        $"/api/queue/{queue_entry.QueueId}",
-        new
-        {
-            queue_entry.QueueId,
-            queue_entry.UserId,
-            queue_entry.RunStatus,
-            queue_entry.QueuedAtUtc
-        });
-});
+    return Results.Created($"/api/users/{newUser.UserId}", new
+    {
+        id = newUser.UserId.ToString(),
+        name = newUser.DisplayName,
+        role = newUser.IsAdmin ? "Admin" : (body.Role ?? "Proofreader"),
+        active = true,
+        createdAtUtc = DateTime.UtcNow,
+        proofsRun = 0,
+        inputTokens = 0,
+        outputTokens = 0,
+        itemsChecked = 0
+    });
+}).DisableAntiforgery();
 
-// check queue position
-app.MapGet("/api/queue/{id:int}", async (int id, AppDbContext db) =>
+app.MapPut("/api/users/{id:int}", async (int id, UpdateUserDto body, AppDbContext db) =>
 {
-    var queue_entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
+    var existing = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == id);
+    if (existing is null) return Results.NotFound();
 
-    if (queue_entry == null)
+    if (!string.IsNullOrWhiteSpace(body.Name))
+        existing.DisplayName = Truncate(body.Name.Trim(), 50)!;
+
+    if (!string.IsNullOrWhiteSpace(body.Role))
+        existing.IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase);
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).DisableAntiforgery();
+
+app.MapDelete("/api/users/{id:int}", async (int id, AppDbContext db) =>
+{
+    var existing = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == id);
+    if (existing is null) return Results.NotFound();
+
+    var fallbackId = await db.AppUsers
+        .Where(u => u.UserId != id)
+        .Select(u => u.UserId)
+        .FirstOrDefaultAsync();
+
+    var userRuns = await db.ProofRuns.Where(r => r.SubmittingUserId == id).ToListAsync();
+    foreach (var r in userRuns) r.SubmittingUserId = fallbackId;
+
+    var userQueues = await db.ProofQueues.Where(q => q.UserId == id).ToListAsync();
+    db.ProofQueues.RemoveRange(userQueues);
+
+    db.AppUsers.Remove(existing);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+}).DisableAntiforgery();
+
+// ============================================================================
+// 4. QUEUE ENDPOINTS (Backed by PROOF_QUEUE table in MySQL)
+// ============================================================================
+app.MapGet("/api/queue", async (AppDbContext db) =>
+{
+    var queues = await db.ProofQueues
+        .Include(q => q.User)
+        .OrderByDescending(q => q.QueuedAtUtc)
+        .Take(50)
+        .ToListAsync();
+
+    var mapped = queues.Select(q =>
     {
-        return Results.NotFound("Queue entry not found. Did you submit a proof?");
+        string status = q.RunStatus switch
+        {
+            "Waiting" => "queued",
+            "Running" => "analyzing",
+            "Completed" => "completed",
+            "Failed" or "TimedOut" => "failed",
+            _ => "queued"
+        };
+
+        return new
+        {
+            id = $"db-q-{q.QueueId}",
+            fileName = $"Queue Job #{q.QueueId}",
+            fileSizeMb = "—",
+            mode = "standard",
+            status,
+            stageLabel = q.RunStatus,
+            progressPct = status == "completed" ? 100 : status == "analyzing" ? 65 : 15,
+            submittedBy = q.User?.DisplayName ?? "Team",
+            createdAtUtc = q.QueuedAtUtc
+        };
+    });
+
+    return Results.Ok(mapped);
+});
+app.MapDelete("/api/queue/{id:int}", async (int id, AppDbContext db) =>
+{
+    var entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
+    if (entry is null) return Results.NotFound();
+
+    db.ProofQueues.Remove(entry);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+}).DisableAntiforgery();
+
+app.MapDelete("/api/queue", async (AppDbContext db) =>
+{
+    var all = await db.ProofQueues.ToListAsync();
+    if (all.Count > 0)
+    {
+        db.ProofQueues.RemoveRange(all);
+        await db.SaveChangesAsync();
     }
+    return Results.NoContent();
+}).DisableAntiforgery();
 
-    int position = 0;
-
-    if (queue_entry.RunStatus.CompareTo("Waiting") == 0)
+// ============================================================================
+// 5. GLOBAL APP SETTINGS ENDPOINTS (Backed by menuchecker.APP_SETTINGS)
+// ============================================================================
+app.MapGet("/api/settings", async (AppDbContext db) =>
+{
+    var existing = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync();
+    if (existing is null)
     {
-        position = await db.ProofQueues.CountAsync(q => q.RunStatus == "Waiting" && (
-        q.QueuedAtUtc < queue_entry.QueuedAtUtc || (q.QueuedAtUtc == queue_entry.QueuedAtUtc && q.QueueId < queue_entry.QueueId))) + 1;
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO APP_SETTINGS (ENGINE_MODE, CLAUDE_MODEL, BATCH_PDF, MAX_TOKEN, RAW_JSON, AUTOCHECK_CLIENT, API_ENDPOINT)
+            VALUES ('Standard', 'sonnet-4.6', 5, 250000, 1, 1, 'http://localhost:5102')
+            """);
+        existing = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync();
     }
 
     return Results.Ok(new
     {
-        queue_entry.QueueId,
-        queue_entry.UserId,
-        queue_entry.RunStatus,
-        queue_entry.QueuedAtUtc,
-        queue_entry.StartedAtUtc,
-        queue_entry.EndedAtUtc,
-        queue_position = position
+        pipelinePhase = string.Equals(existing?.EngineMode, "Phase2", StringComparison.OrdinalIgnoreCase) ? 2 : 1,
+        modelPricingTier = existing?.ClaudeModel ?? "sonnet-4.6",
+        maxPdfsPerBatch = existing?.BatchPdf ?? 5,
+        maxTokensPerUser = existing?.MaxToken ?? 250000,
+        enableRawDrawer = existing?.RawJson ?? true,
+        autoFlagClientConfirm = existing?.AutocheckClient ?? true,
+        apiEndpoint = existing?.ApiEndpoint ?? "http://localhost:5102"
     });
 });
-// Start the server
+
+app.MapPut("/api/settings", async (AppSettingsDto body, AppDbContext db) =>
+{
+    string engineMode = body.PipelinePhase == 2 ? "Phase2" : "Standard";
+    string claudeModel = Truncate(string.IsNullOrWhiteSpace(body.ModelPricingTier) ? "sonnet-4.6" : body.ModelPricingTier, 25)!;
+    string endpoint = Truncate(string.IsNullOrWhiteSpace(body.ApiEndpoint) ? "http://localhost:5102" : body.ApiEndpoint.Trim(), 50)!;
+
+    int updated = await db.Database.ExecuteSqlInterpolatedAsync(
+        $"""
+        UPDATE APP_SETTINGS
+        SET ENGINE_MODE = {engineMode},
+            CLAUDE_MODEL = {claudeModel},
+            BATCH_PDF = {body.MaxPdfsPerBatch},
+            MAX_TOKEN = {body.MaxTokensPerUser},
+            RAW_JSON = {body.EnableRawDrawer},
+            AUTOCHECK_CLIENT = {body.AutoFlagClientConfirm},
+            API_ENDPOINT = {endpoint}
+        """);
+
+    if (updated == 0)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO APP_SETTINGS (ENGINE_MODE, CLAUDE_MODEL, BATCH_PDF, MAX_TOKEN, RAW_JSON, AUTOCHECK_CLIENT, API_ENDPOINT)
+            VALUES ({engineMode}, {claudeModel}, {body.MaxPdfsPerBatch}, {body.MaxTokensPerUser}, {body.EnableRawDrawer}, {body.AutoFlagClientConfirm}, {endpoint})
+            """);
+    }
+
+    return Results.Ok();
+}).DisableAntiforgery();
+
 app.Run();
 
-// Data Transfer Records
-public record ProofRequest(string question, string fileBase64, string fileName);
+// ============================================================================
+// HELPER METHODS & DTO RECORDS
+// ============================================================================
+static string? Truncate(string? value, int maxLen) =>
+    string.IsNullOrEmpty(value) ? value : (value.Length <= maxLen ? value : value[..maxLen]);
+
+static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
+{
+    string checkedSummary = "";
+    List<string> mustFixWhys = [];
+    List<string> consistencyWhys = [];
+
+    if (!string.IsNullOrWhiteSpace(run.VerifiedTermsJson))
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(run.VerifiedTermsJson);
+            if (doc.RootElement.TryGetProperty("checkedSummary", out var cs))
+                checkedSummary = cs.GetString() ?? "";
+            if (doc.RootElement.TryGetProperty("whyMap", out var wm))
+            {
+                if (wm.TryGetProperty("mustFix", out var mf))
+                    mustFixWhys = mf.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+                if (wm.TryGetProperty("consistency", out var co))
+                    consistencyWhys = co.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+            }
+        }
+        catch { }
+    }
+
+    var mustFix = items.Where(i => i.Section == "mustFix").Select((i, idx) => new
+    {
+        id = i.ItemId,
+        where = i.WhereLocation ?? "",
+        problem = i.Problem ?? "",
+        correction = i.Correction ?? "",
+        why = idx < mustFixWhys.Count ? mustFixWhys[idx] : "",
+        confirm = i.IsSentToClient,
+        check1 = i.IsDone,
+        check2 = i.IsHallucinated,
+        check3 = i.IsSentToClient
+    }).ToList();
+
+    var consistency = items.Where(i => i.Section == "consistency").Select((i, idx) => new
+    {
+        id = i.ItemId,
+        where = i.WhereLocation ?? "",
+        problem = i.Problem ?? "",
+        correction = i.Correction ?? "",
+        why = idx < consistencyWhys.Count ? consistencyWhys[idx] : "",
+        confirm = i.IsSentToClient,
+        check1 = i.IsDone,
+        check2 = i.IsHallucinated,
+        check3 = i.IsSentToClient
+    }).ToList();
+
+    return new
+    {
+        job = run.JobNum?.ToString() ?? "N/A",
+        client = run.ClientName ?? "Unknown Client",
+        project = run.ProjectName ?? "Untitled Project",
+        proof = run.ProofNum?.ToString() ?? "1",
+        mustFix,
+        consistency,
+        clientReview = items.Where(i => i.Section == "clientReview").Select(i => i.Problem ?? "").ToList(),
+        coverPage = items.Where(i => i.Section == "coverPage").Select(i => i.Problem ?? "").ToList(),
+        @checked = checkedSummary
+    };
+}
+
+public record PatchProofItemDto(string Section, int Index, int? ItemId, bool Check1, bool Check2, bool Check3);
+public record ReassignOwnerDto(string ProofId, string? JobId, string NewOwnerUserId, string NewOwnerName, string? ReassignedByAdmin);
+public record CreateUserDto(string Name, string? Role, string? Email);
+public record UpdateUserDto(string? Name, string? Role);
+
+public record AppSettingsDto(
+    int PipelinePhase,
+    string ModelPricingTier,
+    int MaxPdfsPerBatch,
+    int MaxTokensPerUser,
+    bool EnableRawDrawer,
+    bool AutoFlagClientConfirm,
+    string ApiEndpoint
+);

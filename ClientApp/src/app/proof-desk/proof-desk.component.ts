@@ -3,15 +3,6 @@
  * FILE: src/app/proof-desk/proof-desk.component.ts
  * PURPOSE: Thin UI Presentation Component for Proof Desk
  * ============================================================================
- *
- * WHAT THIS SCRIPT DOES:
- *   Binds `proof-desk.component.html` to `ProofStateService` and
- *   `ExportService`, and manages unified custom combobox dropdowns across:
- *     1. Top-Right Active User Searchable Combobox
- *     2. Proof Queue "Filter by User" Searchable Combobox
- *     3. Admin "Job Settings & Ownership" Reassignment Searchable Combobox
- *     4. Admin "Create Team User" & User Table Role Dropdowns
- * ============================================================================
  */
 
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
@@ -19,7 +10,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
 import { ExportService } from '../services/export.service';
-import { AppUser, UserRole } from '../models/api-contracts';
+import { AppUser, ClaudeModelPricingTier, UserRole } from '../models/api-contracts';
 
 @Component({
   selector: 'app-proof-desk',
@@ -38,6 +29,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   // Ephemeral UI feedback signals
   copySuccess = signal<boolean>(false);
   copiedCellKey = signal<string | null>(null);
+  jsxExportFeedback = signal<string | null>(null);
+  clientEmailCopied = signal<boolean>(false);
 
   // Unified Dropdown Open & Search State
   openDropdownId = signal<string | null>(null);
@@ -160,8 +153,12 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   apiEndpoint = this.state.apiEndpoint;
   maxPdfsPerBatch = this.state.maxPdfsPerBatch;
   maxTokensPerUser = this.state.maxTokensPerUser;
+  stalledThresholdMinutes = this.state.stalledThresholdMinutes;
   currentUserTokensUsed = this.state.currentUserTokensUsed;
   isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
+
+  modelPricingTier = this.state.modelPricingTier;
+  activePricingRates = this.state.activePricingRates;
 
   ngOnInit(): void {
     this.state.init();
@@ -318,6 +315,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   toggleUserAccess = (id: string) => this.state.toggleUserAccess(id);
   deleteUser = (id: string) => this.state.deleteUser(id);
   isRemovedOrInactiveUser = (name: string) => this.state.isRemovedOrInactiveUser(name);
+  getJobStalledMinutes = (job: any) => this.state.getJobStalledMinutes(job);
+  getJobElapsedLabel = (job: any) => this.state.getJobElapsedLabel(job);
+
   openJobSettingsModal = (job: any) => {
     this.closeAllDropdowns();
     this.state.openJobSettingsModal(job);
@@ -329,6 +329,14 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   confirmJobOwnerReassignment = () => {
     this.closeAllDropdowns();
     this.state.confirmJobOwnerReassignment();
+  };
+  deleteEditingQueueJob = () => {
+    this.closeAllDropdowns();
+    this.state.deleteEditingQueueJob();
+  };
+  clearAllQueueJobs = () => {
+    this.closeAllDropdowns();
+    this.state.clearAllQueueJobs();
   };
 
   setView = (view: 'workspace' | 'queue' | 'dashboard') => {
@@ -357,14 +365,17 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   deleteCurrentProof = () => this.state.deleteCurrentProof();
   toggleRawOutput = () => this.state.showRawOutput.update((v) => !v);
 
-  // Delegated Dev Settings & Limiters
+  // Delegated Dev Settings, Limiters, Pricing & Sample Data
   setPipelinePhase = (p: 1 | 2) => this.state.setPipelinePhase(p);
   toggleRawDrawerSetting = () => this.state.toggleRawDrawerSetting();
   toggleAutoFlagClient = () => this.state.toggleAutoFlagClient();
   updateMaxPdfsPerBatch = (v: number) => this.state.updateMaxPdfsPerBatch(v);
   updateMaxTokensPerUser = (v: number) => this.state.updateMaxTokensPerUser(v);
+  updateStalledThresholdMinutes = (v: number) => this.state.updateStalledThresholdMinutes(v);
   updateApiEndpoint = (url: string) => this.state.updateApiEndpoint(url);
   resetLocalDevSettings = () => this.state.resetLocalDevSettings();
+  setModelPricingTier = (tier: ClaudeModelPricingTier) => this.state.setModelPricingTier(tier);
+  loadSampleAnalyticsDataset = () => this.state.loadSampleAnalyticsDataset();
 
   // Delegated Clipboard & File Exports
   copySnippet(text: string, cellKey: string): void {
@@ -389,6 +400,25 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     });
   }
 
+  copyClientEmail(): void {
+    const res = this.proofResult();
+    if (!res) return;
+    this.exporter.copyClientApprovalEmail(res).then(() => {
+      this.clientEmailCopied.set(true);
+      setTimeout(() => this.clientEmailCopied.set(false), 2000);
+    });
+  }
+
+  exportInDesignJsx(): void {
+    const res = this.proofResult();
+    if (!res) return;
+    const { count } = this.exporter.downloadInDesignJsxScript(res);
+    this.jsxExportFeedback.set(
+      count > 0 ? `Downloaded .jsx (${count} rules)` : 'No unchecked fixes'
+    );
+    setTimeout(() => this.jsxExportFeedback.set(null), 2400);
+  }
+
   copyAsText(): void {
     const res = this.proofResult();
     if (!res) return;
@@ -407,7 +437,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   downloadDashboardCsv(): void {
     this.exporter.downloadDashboardAnalyticsCsv(
       this.dashboardFilteredProofs(),
-      this.state.toLocalDateString(new Date())
+      this.state.toLocalDateString(new Date()),
+      (inTok, outTok) => this.state.estimateTokensCostUsd(inTok, outTok)
     );
   }
 }
