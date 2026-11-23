@@ -24,6 +24,7 @@ export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done'
 export type UserRole = 'Admin' | 'Proofreader' | 'Designer' | 'Viewer';
 export type QueueJobStatus = 'queued' | 'splitting' | 'analyzing' | 'completed' | 'failed';
 export type ClaudeModelPricingTier = 'sonnet-4.6' | 'haiku-4.5' | 'opus-4.6';
+export type ChangelogCategory = 'Feature' | 'Improvement' | 'Bug Fix' | 'Infrastructure';
 
 /** Represents a team member in the zero-login header dropdown and APP_USER table. */
 export interface AppUser {
@@ -145,7 +146,7 @@ export interface ReassignProofOwnerRequest {
   reassignedByAdmin: string;
 }
 
-/**App Settings Payload**/
+
 export interface AppSettingsPayload {
   pipelinePhase: 1 | 2;
   modelPricingTier: ClaudeModelPricingTier;
@@ -154,4 +155,29 @@ export interface AppSettingsPayload {
   enableRawDrawer: boolean;
   autoFlagClientConfirm: boolean;
   apiEndpoint: string;
+}
+
+export interface ChangelogItem {
+  id: number;
+  versionTag: string;
+  title: string;
+  category: ChangelogCategory;
+  summaryNotes: string;
+  createdBy: string;
+  createdAtUtc: string;
+}
+
+export interface ChangelogUpsertPayload {
+  versionTag: string;
+  title: string;
+  category: ChangelogCategory;
+  summaryNotes: string;
+  createdBy?: string;
+}
+
+export interface GitCommitSummary {
+  hash: string;
+  subject: string;
+  author: string;
+  date: string;
 }

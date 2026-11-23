@@ -2,6 +2,11 @@
  * ============================================================================
  * FILE: src/app/services/proof-state.service.ts
  * PURPOSE: Centralized Reactive Signal Store (100% Backed by MySQL API)
+ *          Includes:
+ *          - Role-based User Management & Daily Token Cap Enforcement
+ *          - Sequential & Background Queue Processing + Stall Detection
+ *          - Web Audio Chime & Desktop Browser Notifications on Job Completion
+ *          - System-wide Changelog Auto-Popup & Admin Release Editor
  * ============================================================================
  */
 
@@ -9,9 +14,12 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { ProofApiService } from './proof-api.service';
 import {
   AppUser,
+  ChangelogCategory,
+  ChangelogItem,
   ClaudeModelPricingTier,
   DashboardRange,
   DashboardTab,
+  GitCommitSummary,
   IssueFilter,
   ProofFormat,
   ProofMode,
@@ -149,6 +157,7 @@ export class ProofStateService {
     return (inputTokens / 1_000_000) * rates.inputPerM + (outputTokens / 1_000_000) * rates.outputPerM;
   }
 
+  /** Ensures MySQL DATETIME strings without a timezone suffix are parsed as UTC. */
   private ensureUtcIso(ts?: string | null): string {
     if (!ts) return '';
     const trimmed = ts.trim();
@@ -157,7 +166,7 @@ export class ProofStateService {
   }
 
   // ==========================================================================
-  // 6. COMPUTED SELECTORS
+  // 6. COMPUTED SELECTORS (QUEUE, DAILY TOKEN CAP, ANALYTICS)
   // ==========================================================================
   activeQueueCount = computed(
     () =>
@@ -197,6 +206,7 @@ export class ProofStateService {
     return !match || !match.active;
   }
 
+  /** Sums tokens consumed by the active user during today's local calendar day (resets at midnight). */
   currentUserTokensUsed = computed(() => {
     const u = this.currentUser();
     if (!u) return 0;
@@ -443,7 +453,7 @@ export class ProofStateService {
   });
 
   // ==========================================================================
-  // 7. INITIALIZATION, NOTIFICATIONS & AUDIO CHIME
+  // 7. INITIALIZATION, WEB AUDIO CHIME & DESKTOP NOTIFICATIONS
   // ==========================================================================
   init(): void {
     localStorage.removeItem('pd_users');
@@ -455,12 +465,14 @@ export class ProofStateService {
     this.setDashboardRange('30d');
     this.loadHistory();
     this.fetchBackendQueue();
+    this.loadChangelog();
   }
 
   destroy(): void {
     this.stopLoadingStages();
   }
 
+  /** Synthesizes a clean D5 -> A5 two-tone completion chime via Web Audio API. */
   private playCompletionChime(): void {
     try {
       const AudioCtx =
@@ -469,7 +481,7 @@ export class ProofStateService {
       if (!AudioCtx) return;
 
       const ctx = new AudioCtx();
-      const notes = [587.33, 880]; // D5 -> A5 two-tone completion chime
+      const notes = [587.33, 880];
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -484,10 +496,11 @@ export class ProofStateService {
         osc.stop(ctx.currentTime + idx * 0.14 + 0.46);
       });
     } catch {
-      // Ignore if browser blocks autoplay audio prior to user gesture
+      // Ignore if browser blocks audio before user interaction
     }
   }
 
+  /** Plays chime and fires an OS/browser desktop notification when a proof finishes. */
   private notifyJobCompleted(title: string, jobNumber?: string): void {
     this.playCompletionChime();
 
@@ -548,6 +561,11 @@ export class ProofStateService {
 
     if (!this.isAdmin() && this.activeView() === 'dashboard') {
       this.activeView.set('workspace');
+    }
+
+    // Pop up release notes once if the newly selected user hasn't seen the latest version
+    if (this.hasUnreadChangelog()) {
+      this.isChangelogModalOpen.set(true);
     }
   }
 
@@ -1408,5 +1426,143 @@ export class ProofStateService {
     this.limitWarning.set(null);
     this.persistSettingsToBackend();
     this.loadHistory();
+  }
+
+  // ==========================================================================
+  // 13. SYSTEM CHANGELOG, AUTO-POPUP TRACKER & ADMIN RELEASE EDITOR
+  // ==========================================================================
+  changelogEntries = signal<ChangelogItem[]>([]);
+  gitCommits = signal<GitCommitSummary[]>([]);
+  isChangelogModalOpen = signal<boolean>(false);
+
+  editingChangelogId = signal<number | null>(null);
+  changelogVersionInput = signal<string>('v1.0.1');
+  changelogTitleInput = signal<string>('');
+  changelogCategoryInput = signal<ChangelogCategory>('Feature');
+  changelogNotesInput = signal<string>('');
+
+  latestChangelogId = computed(() =>
+    this.changelogEntries().length > 0 ? Math.max(...this.changelogEntries().map((c) => c.id)) : 0
+  );
+
+  hasUnreadChangelog = computed(() => {
+    const latestId = this.latestChangelogId();
+    if (latestId === 0) return false;
+    const seenKey = `pd_seen_changelog_${this.selectedUserId() || 'guest'}`;
+    const lastSeen = Number(localStorage.getItem(seenKey) || 0);
+    return latestId > lastSeen;
+  });
+
+  loadChangelog(): void {
+    this.api.getChangelog(this.apiEndpoint()).subscribe({
+      next: (items) => {
+        const list = (Array.isArray(items) ? items : []).map((c) => ({
+          ...c,
+          createdAtUtc: this.ensureUtcIso(c.createdAtUtc),
+        }));
+        this.changelogEntries.set(list);
+
+        if (this.hasUnreadChangelog()) {
+          this.isChangelogModalOpen.set(true);
+        }
+      },
+      error: (err) => console.error('Failed to load changelog from MySQL:', err),
+    });
+  }
+
+  openChangelogModal(): void {
+    this.isChangelogModalOpen.set(true);
+    this.markChangelogSeen();
+  }
+
+  closeChangelogModal(): void {
+    this.isChangelogModalOpen.set(false);
+    this.markChangelogSeen();
+  }
+
+  private markChangelogSeen(): void {
+    const latestId = this.latestChangelogId();
+    if (latestId > 0) {
+      const seenKey = `pd_seen_changelog_${this.selectedUserId() || 'guest'}`;
+      localStorage.setItem(seenKey, String(latestId));
+    }
+  }
+
+  loadGitCommitsForDraft(): void {
+    if (!this.isAdmin()) return;
+    this.api.getRecentGitCommits(this.apiEndpoint()).subscribe({
+      next: (commits) => this.gitCommits.set(Array.isArray(commits) ? commits : []),
+      error: () => this.gitCommits.set([]),
+    });
+  }
+
+  appendGitCommitToDraft(commit: GitCommitSummary): void {
+    const bullet = `- ${commit.subject} (${commit.hash})`;
+    const current = this.changelogNotesInput().trim();
+    this.changelogNotesInput.set(current ? `${current}\n${bullet}` : bullet);
+    if (!this.changelogTitleInput().trim()) {
+      this.changelogTitleInput.set(commit.subject);
+    }
+  }
+
+  startEditChangelog(entry: ChangelogItem): void {
+    this.editingChangelogId.set(entry.id);
+    this.changelogVersionInput.set(entry.versionTag);
+    this.changelogTitleInput.set(entry.title);
+    this.changelogCategoryInput.set(entry.category);
+    this.changelogNotesInput.set(entry.summaryNotes);
+  }
+
+  resetChangelogForm(): void {
+    this.editingChangelogId.set(null);
+    this.changelogVersionInput.set('v1.0.1');
+    this.changelogTitleInput.set('');
+    this.changelogCategoryInput.set('Feature');
+    this.changelogNotesInput.set('');
+  }
+
+  saveChangelogEntry(): void {
+    if (!this.isAdmin()) return;
+    const title = this.changelogTitleInput().trim();
+    const notes = this.changelogNotesInput().trim();
+    if (!title || !notes) return;
+
+    const payload = {
+      versionTag: this.changelogVersionInput().trim() || 'v1.0.1',
+      title,
+      category: this.changelogCategoryInput(),
+      summaryNotes: notes,
+      createdBy: this.currentUser()?.name || 'Admin',
+    };
+
+    const editId = this.editingChangelogId();
+    if (editId !== null) {
+      this.api.updateChangelog(this.apiEndpoint(), editId, payload).subscribe({
+        next: () => {
+          this.resetChangelogForm();
+          this.loadChangelog();
+        },
+        error: (err) => console.error('Failed to update changelog entry:', err),
+      });
+    } else {
+      this.api.createChangelog(this.apiEndpoint(), payload).subscribe({
+        next: () => {
+          this.resetChangelogForm();
+          this.loadChangelog();
+        },
+        error: (err) => console.error('Failed to publish changelog entry:', err),
+      });
+    }
+  }
+
+  deleteChangelogEntry(id: number): void {
+    if (!this.isAdmin()) return;
+    this.api.deleteChangelog(this.apiEndpoint(), id).subscribe({
+      next: () => {
+        if (this.editingChangelogId() === id) this.resetChangelogForm();
+        this.loadChangelog();
+      },
+      error: (err) => console.error('Failed to delete changelog entry:', err),
+    });
   }
 }

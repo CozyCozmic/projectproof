@@ -2,6 +2,7 @@
  * ============================================================================
  * FILE: src/app/proof-desk/proof-desk.component.ts
  * PURPOSE: Thin UI Presentation Component for Proof Desk
+ *          Delegates state & API calls to ProofStateService and file exports to ExportService
  * ============================================================================
  */
 
@@ -10,7 +11,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
 import { ExportService } from '../services/export.service';
-import { AppUser, ClaudeModelPricingTier, UserRole } from '../models/api-contracts';
+import { AppUser, ChangelogCategory, ClaudeModelPricingTier, UserRole } from '../models/api-contracts';
 
 @Component({
   selector: 'app-proof-desk',
@@ -25,6 +26,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   private elRef = inject(ElementRef);
   readonly Math = Math;
   readonly availableRoles: UserRole[] = ['Admin', 'Proofreader', 'Designer', 'Viewer'];
+  readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
 
   // Ephemeral UI feedback signals
   copySuccess = signal<boolean>(false);
@@ -43,7 +45,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   reassignSearchQuery = signal<string>('');
   highlightedReassignIdx = signal<number>(0);
 
-  // Expose state signals cleanly to the HTML template
+  // ==========================================================================
+  // EXPOSED STATE SIGNALS FOR TEMPLATE BINDING
+  // ==========================================================================
   activeView = this.state.activeView;
   dashboardTab = this.state.dashboardTab;
   selectedMode = this.state.selectedMode;
@@ -160,6 +164,18 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   modelPricingTier = this.state.modelPricingTier;
   activePricingRates = this.state.activePricingRates;
 
+  // Changelog & Release Editor Signals
+  changelogEntries = this.state.changelogEntries;
+  gitCommits = this.state.gitCommits;
+  isChangelogModalOpen = this.state.isChangelogModalOpen;
+  hasUnreadChangelog = this.state.hasUnreadChangelog;
+
+  editingChangelogId = this.state.editingChangelogId;
+  changelogVersionInput = this.state.changelogVersionInput;
+  changelogTitleInput = this.state.changelogTitleInput;
+  changelogCategoryInput = this.state.changelogCategoryInput;
+  changelogNotesInput = this.state.changelogNotesInput;
+
   ngOnInit(): void {
     this.state.init();
   }
@@ -168,9 +184,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.state.destroy();
   }
 
-  // ========================================================================
+  // ==========================================================================
   // UNIFIED CUSTOM COMBOBOX & DROPDOWN HANDLERS
-  // ========================================================================
+  // ==========================================================================
   toggleDropdown(id: string): void {
     if (this.openDropdownId() === id) {
       this.closeAllDropdowns();
@@ -308,9 +324,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     }
   }
 
-  // ========================================================================
-  // DELEGATED STATE & EXPORT ACTIONS
-  // ========================================================================
+  // ==========================================================================
+  // DELEGATED STATE, CHANGELOG & EXPORT ACTIONS
+  // ==========================================================================
   addUser = () => this.state.addUser();
   toggleUserAccess = (id: string) => this.state.toggleUserAccess(id);
   deleteUser = (id: string) => this.state.deleteUser(id);
@@ -365,7 +381,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   deleteCurrentProof = () => this.state.deleteCurrentProof();
   toggleRawOutput = () => this.state.showRawOutput.update((v) => !v);
 
-  // Delegated Dev Settings, Limiters, Pricing & Sample Data
+  // Delegated Dev Settings, Limiters & Pricing Tier
   setPipelinePhase = (p: 1 | 2) => this.state.setPipelinePhase(p);
   toggleRawDrawerSetting = () => this.state.toggleRawDrawerSetting();
   toggleAutoFlagClient = () => this.state.toggleAutoFlagClient();
@@ -375,6 +391,16 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   updateApiEndpoint = (url: string) => this.state.updateApiEndpoint(url);
   resetLocalDevSettings = () => this.state.resetLocalDevSettings();
   setModelPricingTier = (tier: ClaudeModelPricingTier) => this.state.setModelPricingTier(tier);
+
+  // Delegated Changelog & Release Editor Actions
+  openChangelogModal = () => this.state.openChangelogModal();
+  closeChangelogModal = () => this.state.closeChangelogModal();
+  loadGitCommitsForDraft = () => this.state.loadGitCommitsForDraft();
+  appendGitCommitToDraft = (c: any) => this.state.appendGitCommitToDraft(c);
+  startEditChangelog = (e: any) => this.state.startEditChangelog(e);
+  resetChangelogForm = () => this.state.resetChangelogForm();
+  saveChangelogEntry = () => this.state.saveChangelogEntry();
+  deleteChangelogEntry = (id: number) => this.state.deleteChangelogEntry(id);
 
   // Delegated Clipboard & File Exports
   copySnippet(text: string, cellKey: string): void {

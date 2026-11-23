@@ -2,6 +2,7 @@
  * ============================================================================
  * FILE: src/app/services/proof-api.service.ts
  * PURPOSE: Centralized HTTP Gateway for .NET 10 + MySQL Backend API Endpoints
+ *          (Proofs, Queue, Users, Global Settings, and System Changelog)
  * ============================================================================
  */
 
@@ -11,6 +12,9 @@ import { Observable } from 'rxjs';
 import {
   AppSettingsPayload,
   AppUser,
+  ChangelogItem,
+  ChangelogUpsertPayload,
+  GitCommitSummary,
   PatchItemRequest,
   ProofDetailResponse,
   ProofMode,
@@ -27,6 +31,10 @@ export class ProofApiService {
   private base(apiEndpoint: string): string {
     return (apiEndpoint || 'http://localhost:5102').replace(/\/+$/, '');
   }
+
+  // ==========================================================================
+  // 1. PROOF RUNS & CORRECTIONS SHEET ENDPOINTS
+  // ==========================================================================
 
   /** POST /api/proof — Uploads PDF, runs Claude, and saves PROOF_RUN + PROOF_ITEM to MySQL. */
   submitProof(
@@ -92,6 +100,10 @@ export class ProofApiService {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/proofruns/${id}`);
   }
 
+  // ==========================================================================
+  // 2. BACKGROUND QUEUE ENDPOINTS (PROOF_QUEUE)
+  // ==========================================================================
+
   /** GET /api/queue — Fetches background queue statuses from PROOF_QUEUE in MySQL. */
   getQueue(apiEndpoint: string): Observable<QueueJobItem[]> {
     return this.http.get<QueueJobItem[]>(`${this.base(apiEndpoint)}/api/queue`);
@@ -111,6 +123,10 @@ export class ProofApiService {
   clearQueue(apiEndpoint: string): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue`);
   }
+
+  // ==========================================================================
+  // 3. USER REGISTRY ENDPOINTS (APP_USER)
+  // ==========================================================================
 
   /** GET /api/users — Loads registered users from APP_USER in MySQL. */
   getUsers(apiEndpoint: string): Observable<AppUser[]> {
@@ -132,6 +148,10 @@ export class ProofApiService {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/users/${id}`);
   }
 
+  // ==========================================================================
+  // 4. GLOBAL SETTINGS ENDPOINTS (APP_SETTINGS)
+  // ==========================================================================
+
   /** GET /api/settings — Loads global dev/admin settings from menuchecker.APP_SETTINGS. */
   getSettings(apiEndpoint: string): Observable<AppSettingsPayload> {
     return this.http.get<AppSettingsPayload>(`${this.base(apiEndpoint)}/api/settings`);
@@ -140,5 +160,34 @@ export class ProofApiService {
   /** PUT /api/settings — Saves global dev/admin settings to menuchecker.APP_SETTINGS. */
   saveSettings(apiEndpoint: string, payload: AppSettingsPayload): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/settings`, payload);
+  }
+
+  // ==========================================================================
+  // 5. SYSTEM CHANGELOG & GIT COMMIT ENDPOINTS (menuchecker.CHANGELOG)
+  // ==========================================================================
+
+  /** GET /api/changelog — Loads release history from menuchecker.CHANGELOG. */
+  getChangelog(apiEndpoint: string): Observable<ChangelogItem[]> {
+    return this.http.get<ChangelogItem[]>(`${this.base(apiEndpoint)}/api/changelog`);
+  }
+
+  /** POST /api/changelog — Admin: Publishes a new release note entry in MySQL. */
+  createChangelog(apiEndpoint: string, payload: ChangelogUpsertPayload): Observable<ChangelogItem> {
+    return this.http.post<ChangelogItem>(`${this.base(apiEndpoint)}/api/changelog`, payload);
+  }
+
+  /** PUT /api/changelog/{id} — Admin: Updates an existing release note in MySQL. */
+  updateChangelog(apiEndpoint: string, id: number, payload: ChangelogUpsertPayload): Observable<void> {
+    return this.http.put<void>(`${this.base(apiEndpoint)}/api/changelog/${id}`, payload);
+  }
+
+  /** DELETE /api/changelog/{id} — Admin: Deletes a release note entry from MySQL. */
+  deleteChangelog(apiEndpoint: string, id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/changelog/${id}`);
+  }
+
+  /** GET /api/changelog/git-commits — Fetches recent git commits for 1-click release drafting. */
+  getRecentGitCommits(apiEndpoint: string): Observable<GitCommitSummary[]> {
+    return this.http.get<GitCommitSummary[]>(`${this.base(apiEndpoint)}/api/changelog/git-commits`);
   }
 }

@@ -260,6 +260,8 @@
 }
 
 .content-area {
+  display: flex;
+  flex-direction: column;
   background: #11141d;
   border: 1px solid #21262d;
   border-radius: 12px;
@@ -665,6 +667,7 @@
 .live-stage-pills {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 0.5rem;
   margin-top: 0.85rem;
 }
@@ -1002,7 +1005,6 @@
   border: 1px solid rgba(56, 139, 253, 0.35);
 }
 
-/* One-click copyable quote buttons */
 .copyable-snippet {
   display: inline-block;
   width: 100%;
@@ -1381,16 +1383,6 @@ pre {
 .date-controls input[type="date"]:focus {
   border-color: #58a6ff;
   color: #ffffff;
-}
-
-.date-controls input[type="date"]::-webkit-calendar-picker-indicator {
-  cursor: pointer;
-  opacity: 0.85;
-  filter: brightness(1.2);
-}
-
-.date-controls input[type="date"]::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
 }
 
 .kpi-grid {
@@ -1774,7 +1766,138 @@ pre {
 }
 
 /* ==========================================================================
-   13. RESPONSIVE & MOBILE BREAKPOINTS
+   13. SYSTEM CHANGELOG MODAL, UNREAD DOT & ADMIN RELEASE EDITOR
+   ========================================================================== */
+.unread-changelog-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #58a6ff;
+  box-shadow: 0 0 6px #58a6ff;
+}
+
+.changelog-modal-card {
+  max-width: 620px;
+}
+
+.changelog-modal-scroll {
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding-right: 0.25rem;
+}
+
+.changelog-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.changelog-entry-card {
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 8px;
+  padding: 0.95rem 1.1rem;
+}
+
+.changelog-entry-card.latest-release {
+  border-color: rgba(88, 166, 255, 0.45);
+}
+
+.changelog-entry-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+}
+
+.changelog-entry-title {
+  color: #ffffff;
+  font-size: 1rem;
+  margin: 0.2rem 0 0.5rem 0;
+}
+
+.changelog-notes-pre {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  color: #c9d1d9;
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.changelog-editor-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.changelog-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.changelog-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  padding: 0.65rem 0.75rem;
+  resize: vertical;
+}
+
+.changelog-textarea:focus {
+  outline: none;
+  border-color: #58a6ff;
+}
+
+.git-commits-drawer {
+  border-top: 1px dashed #21262d;
+  padding-top: 0.75rem;
+}
+
+.git-commits-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+}
+
+.git-commit-chip {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 0.76rem;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.git-commit-chip:hover {
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+.git-commit-chip code {
+  color: #79c0ff;
+  margin-right: 0.3rem;
+}
+
+/* ==========================================================================
+   14. RESPONSIVE & MOBILE BREAKPOINTS
    ========================================================================== */
 @media (max-width: 1024px) {
   .app-header {
@@ -1836,16 +1959,9 @@ pre {
   }
 
   .content-area {
-  display: flex;
-  flex-direction: column;
-  background: #11141d;
-  border: 1px solid #21262d;
-  border-radius: 12px;
-  padding: 2.25rem;
-  min-height: clamp(480px, calc(100vh - 220px), 860px);
-  min-width: 0;
-  box-sizing: border-box;
-}
+    padding: 1.35rem 1rem;
+    min-height: 360px;
+  }
 
   .upload-card {
     padding: 1.75rem 1rem;

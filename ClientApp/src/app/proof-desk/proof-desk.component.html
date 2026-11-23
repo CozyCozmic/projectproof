@@ -1,3 +1,12 @@
+<!-- ==========================================================================
+     FILE: src/app/proof-desk/proof-desk.component.html
+     PURPOSE: Main Proof Desk UI Template
+              - Header with User Combobox, "What's New" Button, Queue & Dashboard
+              - View 1: Workspace (Dropzone, Queue Sidebar & Corrections Sheet)
+              - View 2: Expanded Proof Queue (4-Step Tracker, Stall Detection & Modal)
+              - View 3: Admin Dashboard (Analytics, Users, Dev Settings & Changelog)
+              - Global Release Notes Modal (Auto-opens on unseen updates)
+=========================================================================== -->
 <div class="proof-desk-container">
   <!-- Top App Navigation / Banner -->
   <header class="app-header">
@@ -70,6 +79,20 @@
         }
       </div>
 
+      <!-- 2. Global "What's New" Release Notes Button (All Users) -->
+      <button
+        type="button"
+        class="nav-pill-btn"
+        (click)="openChangelogModal()"
+        title="View release notes & updates"
+      >
+        What's New
+        @if (hasUnreadChangelog()) {
+          <span class="unread-changelog-dot" title="New update available"></span>
+        }
+      </button>
+
+      <!-- 3. Proof Queue Toggle Pill -->
       <button
         type="button"
         class="nav-pill-btn"
@@ -82,6 +105,7 @@
         }
       </button>
 
+      <!-- 4. Admin Dashboard Toggle Pill -->
       @if (activeView() === 'dashboard') {
         <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
           &larr; Back to proofs
@@ -173,7 +197,7 @@
           }
         </div>
 
-        <!-- Overload / Token Limit Warning Banner -->
+        <!-- Overload / Daily Token Limit Warning Banner -->
         @if (limitWarning(); as warn) {
           <div class="limit-warning-box">
             <span>{{ warn }}</span>
@@ -181,7 +205,7 @@
           </div>
         }
 
-        <!-- Execution Action Button (Role & Token-Limit Gated) -->
+        <!-- Execution Action Button (Role & Daily Token-Limit Gated) -->
         <button
           class="run-proof-btn"
           (click)="onSubmitProof()"
@@ -191,7 +215,7 @@
           @if (!canRunProofs()) {
             Run Proof (Proofreader+ Only)
           } @else if (isCurrentUserOverTokenLimit()) {
-            Token Limit Reached
+            Daily Token Limit Reached
           } @else if (selectedFiles().length > 1) {
             Queue {{ selectedFiles().length }} Proofs
           } @else {
@@ -704,7 +728,7 @@
         </div>
 
         <div class="date-controls">
-          <!-- 2. Searchable Queue User Filter Combobox -->
+          <!-- Searchable Queue User Filter Combobox -->
           <div class="custom-combobox queue-user-box">
             <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'queue-user'">
               <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -918,7 +942,6 @@
               </div>
 
               <label class="search-field-label" style="margin-top: 1rem;">Reassign Job Owner To</label>
-              <!-- 3. Searchable Reassign Job Owner Combobox -->
               <div class="custom-combobox full-width">
                 <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'reassign-user'">
                   <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -995,7 +1018,7 @@
   }
 
   <!-- ======================================================================
-       VIEW 3: ADMIN-ONLY DASHBOARD (ANALYTICS | USERS & ACCESS | DEV SETTINGS)
+       VIEW 3: ADMIN DASHBOARD (ANALYTICS | USERS | DEV SETTINGS | CHANGELOG)
   ======================================================================= -->
   @if (activeView() === 'dashboard' && isAdmin()) {
     <section class="admin-dashboard">
@@ -1023,6 +1046,14 @@
           (click)="dashboardTab.set('dev')"
         >
           Dev Settings
+        </button>
+        <button
+          type="button"
+          class="subnav-tab"
+          [class.active]="dashboardTab() === 'changelog'"
+          (click)="dashboardTab.set('changelog'); loadGitCommitsForDraft()"
+        >
+          Changelog ({{ changelogEntries().length }})
         </button>
       </div>
 
@@ -1131,7 +1162,7 @@
               } @empty {
                 <tr>
                   <td colspan="7" class="empty-state-text">
-                    No user telemetry yet. Add users in the <strong>Users &amp; Access</strong> tab or load sample data in <strong>Dev Settings</strong>.
+                    No user telemetry yet. Add users in the <strong>Users &amp; Access</strong> tab.
                   </td>
                 </tr>
               }
@@ -1161,7 +1192,6 @@
               (keyup.enter)="addUser()"
             />
 
-            <!-- 4. Custom Dark-Card Role Selector for New User -->
             <div class="custom-combobox role-select-box">
               <button
                 type="button"
@@ -1233,7 +1263,6 @@
                       }
                     </td>
                     <td>
-                      <!-- 5. Custom Dark-Card Role Selector per Registered User -->
                       <div class="custom-combobox role-select-box compact">
                         <button
                           type="button"
@@ -1300,13 +1329,13 @@
         </div>
       }
 
-      <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & OVERLOAD LIMITERS -->
+      <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
       @if (dashboardTab() === 'dev') {
         <div class="dashboard-panel dev-settings-panel">
           <div class="panel-header">
             <div>
               <h3>Developer Settings &amp; Usage Limiters</h3>
-              <span class="panel-sub">Configure ingestion pipeline mode, cost rates, batch/token caps, and stall thresholds</span>
+              <span class="panel-sub">Configure ingestion pipeline mode, cost rates, batch/daily token caps, and stall thresholds</span>
             </div>
             <span class="debug-badge">Admin / Dev</span>
           </div>
@@ -1345,7 +1374,6 @@
               </div>
             </div>
 
-            <!-- Claude Pricing Model Tier -->
             <div class="dev-setting-card">
               <div class="dev-setting-info">
                 <strong>Claude Pricing Model (Cost Estimator)</strong>
@@ -1379,7 +1407,6 @@
               </div>
             </div>
 
-            <!-- Max PDFs per Batch Limiter -->
             <div class="dev-setting-card">
               <div class="dev-setting-info">
                 <strong>Max PDFs per Batch Queue</strong>
@@ -1399,7 +1426,6 @@
               </div>
             </div>
 
-            <!-- Max Tokens per User Daily Limiter -->
             <div class="dev-setting-card">
               <div class="dev-setting-info">
                 <strong>Daily Claude Token Cap per User</strong>
@@ -1419,7 +1445,6 @@
               </div>
             </div>
 
-            <!-- Stalled Job Detection Threshold -->
             <div class="dev-setting-card">
               <div class="dev-setting-info">
                 <strong>Stalled Queue Job Threshold</strong>
@@ -1489,6 +1514,163 @@
           </div>
         </div>
       }
+
+      <!-- TAB D: ADMIN CHANGELOG EDITOR & GIT IMPORTER -->
+      @if (dashboardTab() === 'changelog') {
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <div>
+              <h3>{{ editingChangelogId() ? 'Edit Release Note' : 'Publish New Release Note' }}</h3>
+              <span class="panel-sub">Published updates automatically pop up once for every team member on next login</span>
+            </div>
+            <span class="debug-badge">Admin Release Manager</span>
+          </div>
+
+          <div class="changelog-editor-grid">
+            <div class="changelog-form-row">
+              <input
+                type="text"
+                class="dev-text-input"
+                style="width: 145px;"
+                placeholder="Version (e.g. v1.1.0)"
+                [ngModel]="changelogVersionInput()"
+                (ngModelChange)="changelogVersionInput.set($event)"
+              />
+              <input
+                type="text"
+                class="dev-text-input"
+                style="flex: 1; min-width: 220px;"
+                placeholder="Release headline (e.g. Daily Token Caps & Desktop Alerts)"
+                [ngModel]="changelogTitleInput()"
+                (ngModelChange)="changelogTitleInput.set($event)"
+              />
+              <select
+                class="dev-text-input"
+                style="width: 155px;"
+                [ngModel]="changelogCategoryInput()"
+                (ngModelChange)="changelogCategoryInput.set($event)"
+              >
+                @for (cat of changelogCategories; track cat) {
+                  <option [value]="cat">{{ cat }}</option>
+                }
+              </select>
+            </div>
+
+            <textarea
+              class="changelog-textarea"
+              rows="5"
+              placeholder="- Bullet point 1&#10;- Bullet point 2"
+              [ngModel]="changelogNotesInput()"
+              (ngModelChange)="changelogNotesInput.set($event)"
+            ></textarea>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+              <button type="button" class="toolbar-btn" (click)="loadGitCommitsForDraft()">
+                &#8635; Refresh Recent Git Commits
+              </button>
+              <div style="display: flex; gap: 0.5rem;">
+                @if (editingChangelogId()) {
+                  <button type="button" class="toolbar-btn" (click)="resetChangelogForm()">Cancel Edit</button>
+                }
+                <button
+                  type="button"
+                  class="toolbar-btn primary"
+                  [disabled]="!changelogTitleInput().trim() || !changelogNotesInput().trim()"
+                  (click)="saveChangelogEntry()"
+                >
+                  {{ editingChangelogId() ? 'Save Changes' : 'Publish Update' }}
+                </button>
+              </div>
+            </div>
+
+            @if (gitCommits().length > 0) {
+              <div class="git-commits-drawer">
+                <span class="search-field-label">Click a recent Git commit to append to notes:</span>
+                <div class="git-commits-list">
+                  @for (c of gitCommits(); track c.hash) {
+                    <button type="button" class="git-commit-chip" (click)="appendGitCommitToDraft(c)">
+                      <code>{{ c.hash }}</code> {{ c.subject }} <span class="panel-sub">({{ c.date }})</span>
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="dashboard-panel">
+          <div class="panel-header">
+            <h3>Published Release History</h3>
+            <span class="panel-sub">Stored in menuchecker.CHANGELOG</span>
+          </div>
+
+          <div class="changelog-feed">
+            @for (entry of changelogEntries(); track entry.id) {
+              <div class="changelog-entry-card">
+                <div class="changelog-entry-top">
+                  <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                    <span class="role-chip">{{ entry.versionTag }}</span>
+                    <span class="mode-status-tag">{{ entry.category }}</span>
+                    <strong>{{ entry.title }}</strong>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 0.45rem;">
+                    <span class="panel-sub">{{ entry.createdAtUtc | date:'MMM d, y' }} &middot; {{ entry.createdBy }}</span>
+                    <button type="button" class="toolbar-btn" (click)="startEditChangelog(entry)">Edit</button>
+                    <button type="button" class="toolbar-btn danger" (click)="deleteChangelogEntry(entry.id)">Delete</button>
+                  </div>
+                </div>
+                <pre class="changelog-notes-pre">{{ entry.summaryNotes }}</pre>
+              </div>
+            } @empty {
+              <p class="empty-state-text">No release notes published yet.</p>
+            }
+          </div>
+        </div>
+      }
     </section>
+  }
+
+  <!-- ======================================================================
+       GLOBAL RELEASE NOTES / "WHAT'S NEW" MODAL (AUTO-OPENS ON NEW UPDATES)
+  ======================================================================= -->
+  @if (isChangelogModalOpen()) {
+    <div class="modal-backdrop" (click)="closeChangelogModal()">
+      <div class="admin-modal-card changelog-modal-card" (click)="$event.stopPropagation()">
+        <div class="panel-header">
+          <div>
+            <p class="sheet-eyebrow">PROOF DESK UPDATES</p>
+            <h3>What's New &amp; Release History</h3>
+          </div>
+          <button type="button" class="dismiss-warn-btn" (click)="closeChangelogModal()">&times;</button>
+        </div>
+
+        <div class="changelog-modal-scroll">
+          @for (entry of changelogEntries(); track entry.id; let isFirst = $first) {
+            <div class="changelog-entry-card" [class.latest-release]="isFirst">
+              <div class="changelog-entry-top">
+                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                  <span class="role-chip">{{ entry.versionTag }}</span>
+                  <span class="mode-status-tag">{{ entry.category }}</span>
+                  @if (isFirst) {
+                    <span class="status-badge done">LATEST</span>
+                  }
+                </div>
+                <span class="panel-sub">{{ entry.createdAtUtc | date:'MMM d, y' }}</span>
+              </div>
+              <h4 class="changelog-entry-title">{{ entry.title }}</h4>
+              <pre class="changelog-notes-pre">{{ entry.summaryNotes }}</pre>
+            </div>
+          } @empty {
+            <p class="empty-state-text">No release notes published yet.</p>
+          }
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="toolbar-btn primary" (click)="closeChangelogModal()">
+            Got it
+          </button>
+        </div>
+      </div>
+    </div>
   }
 </div>
