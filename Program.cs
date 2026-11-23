@@ -42,6 +42,9 @@ builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<PDFPageReader>();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
+//finally silencing the info logs for dbcommand select polls to the database from the background worker
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
+
 
 var app = builder.Build();
 
@@ -63,180 +66,61 @@ app.MapHub<ProofSyncHub>("/hubs/proofsync");
 app.MapPost("/api/proof", async (
     IFormFile file,
     ProofProcessor processor,
-    AppDbContext db,
-    IHubContext<ProofSyncHub> hubContext,
+    [FromForm] int? user_id,
     [FromForm] int? phase,
     [FromForm] string? mode,
-    [FromForm] string? userId
-) =>
+    AppDbContext db,
+    UploadedProofStorage storage,
+    CancellationToken cancellationToken
+    ) =>
 {
     if (file is null || file.Length == 0)
     {
         return Results.BadRequest("No PDF uploaded.");
     }
 
-    using var stream = new MemoryStream();
-    await file.CopyToAsync(stream);
-    byte[] pdfBytes = stream.ToArray();
-    long fileSizeBytes = pdfBytes.LongLength;
+    var user_exists = await db.AppUsers.AnyAsync(u => u.UserId == user_id);
 
-    int resolvedUserId = int.TryParse(userId, out var uid) && uid > 0
-        ? uid
-        : (await db.AppUsers.Select(u => u.UserId).FirstOrDefaultAsync());
-
-    if (resolvedUserId == 0)
+    if (!user_exists)
     {
-        var fallbackUser = new AppUser
-        {
-            UserId = 1,
-            DisplayName = "Team Admin",
-            Email = "admin@clevelandmenu.local",
-            IsAdmin = true
-        };
-        db.AppUsers.Add(fallbackUser);
-        await db.SaveChangesAsync();
-        resolvedUserId = fallbackUser.UserId;
+        return Results.NotFound("User not found. Are you logged in?");
     }
 
-    string cleanMode = (mode ?? "standard").ToLowerInvariant();
-    if (cleanMode is not ("standard" or "prepress" or "compare" or "initial"))
+    var existing_request = await db.ProofQueues.AnyAsync(q => q.UserId == user_id && (q.RunStatus == "Running" || q.RunStatus == "Waiting"));
+
+    if (existing_request)
     {
-        cleanMode = "standard";
+        return Results.Conflict("You already have an active queue request. Please wait.");
     }
 
-    try
+    string storage_key = await storage.SaveAsync(file, cancellationToken);
+    //create new entry to queue
+    var queue_entry = new ProofQueue
     {
-        var processingResult = await processor.ProcessAsync(
-            pdfBytes,
-            file.FileName,
-            phase ?? 1
-        );
-        var parsed = processingResult.result;
+        UserId = user_id ?? 1,
+        RunStatus = "Waiting",
+        QueuedAtUtc = DateTime.UtcNow,
+        Filepath = storage_key,
+        ProcessingPhase = phase ?? 1,
+        OriginalFilename = Path.GetFileName(file.FileName)
+    };
+    //add entry to table
+    db.ProofQueues.Add(queue_entry);
 
-        int? parsedJobNum = int.TryParse(parsed.job, out var jn) ? jn : null;
-        int? parsedProofNum = int.TryParse(parsed.proof, out var pn) ? pn : null;
-
-        var proofRun = new ProofRun
+    await db.SaveChangesAsync(cancellationToken);
+    //get position in queue
+    int position = await db.ProofQueues.CountAsync(q => q.RunStatus == "Waiting" && (q.QueuedAtUtc < queue_entry.QueuedAtUtc || (q.QueuedAtUtc == queue_entry.QueuedAtUtc && q.QueueId < queue_entry.QueueId)), cancellationToken) + 1;
+    //make new queue entry
+    return Results.Created(
+        $"/api/queue/{queue_entry.QueueId}",
+        new
         {
-            JobNum = parsedJobNum,
-            ClientName = Truncate(parsed.client, 50),
-            ProjectName = Truncate(string.IsNullOrWhiteSpace(parsed.project) ? file.FileName : parsed.project, 50),
-            ProofNum = parsedProofNum ?? 1,
-            FileSizeBytes = fileSizeBytes,
-            ProofType = cleanMode,
-            Status = "Completed",
-            SubmittingUserId = resolvedUserId,
-            CreatedAtUtc = DateTime.UtcNow,
-            TimeElapsed = Math.Round((decimal)processingResult.time_elapsed_ms, 2),
-            InputTokens = (int)processingResult.input_tokens,
-            OutputTokens = (int)processingResult.output_tokens,
-            VerifiedTermsJson = JsonSerializer.Serialize(new
-            {
-                checkedSummary = parsed.Checked,
-                whyMap = new
-                {
-                    mustFix = parsed.mustFix.Select(m => m.why).ToList(),
-                    consistency = parsed.consistency.Select(c => c.why).ToList()
-                }
-            })
-        };
-
-        for (int i = 0; i < parsed.mustFix.Count; i++)
-        {
-            var m = parsed.mustFix[i];
-            proofRun.ProofItems.Add(new ProofItem
-            {
-                Section = "mustFix",
-                ItemIndex = i,
-                WhereLocation = Truncate(m.where, 255),
-                Problem = m.problem,
-                Correction = m.correction,
-                IsDone = false,
-                IsHallucinated = false,
-                IsSentToClient = m.confirm
-            });
-        }
-
-        for (int i = 0; i < parsed.consistency.Count; i++)
-        {
-            var c = parsed.consistency[i];
-            proofRun.ProofItems.Add(new ProofItem
-            {
-                Section = "consistency",
-                ItemIndex = i,
-                WhereLocation = Truncate(c.where, 255),
-                Problem = c.problem,
-                Correction = c.correction,
-                IsDone = false,
-                IsHallucinated = false,
-                IsSentToClient = c.confirm
-            });
-        }
-
-        for (int i = 0; i < parsed.clientReview.Count; i++)
-        {
-            proofRun.ProofItems.Add(new ProofItem
-            {
-                Section = "clientReview",
-                ItemIndex = i,
-                Problem = parsed.clientReview[i],
-                IsSentToClient = true
-            });
-        }
-
-        for (int i = 0; i < parsed.coverPage.Count; i++)
-        {
-            proofRun.ProofItems.Add(new ProofItem
-            {
-                Section = "coverPage",
-                ItemIndex = i,
-                Problem = parsed.coverPage[i]
-            });
-        }
-
-        db.ProofRuns.Add(proofRun);
-        await db.SaveChangesAsync();
-
-        var orderedItems = proofRun.ProofItems.OrderBy(x => x.ItemIndex).ToList();
-
-        await hubContext.Clients.All.SendAsync("ProofCompleted", new
-        {
-            proofId = proofRun.RunId.ToString(),
-            jobNumber = proofRun.JobNum?.ToString() ?? "N/A",
-            clientName = proofRun.ClientName,
-            projectName = proofRun.ProjectName,
-            fileSizeMb = FormatBytesToMb(fileSizeBytes)
+            queue_entry.QueueId,
+            queue_entry.UserId,
+            queue_entry.RunStatus,
+            queue_entry.QueuedAtUtc,
+            queue_position = position
         });
-
-        await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
-        {
-            reason = "DirectProofCompleted",
-            proofId = proofRun.RunId.ToString()
-        });
-
-        return Results.Ok(new
-        {
-            id = proofRun.RunId.ToString(),
-            createdAtUtc = AsUtc(proofRun.CreatedAtUtc),
-            timeElapsedMs = processingResult.time_elapsed_ms,
-            inputTokens = processingResult.input_tokens,
-            outputTokens = processingResult.output_tokens,
-            fileSizeMb = FormatBytesToMb(fileSizeBytes),
-            result = MapRunToProofFormat(proofRun, orderedItems)
-        });
-    }
-    catch (AnthropicException ex)
-    {
-        return Results.Problem(ex.Message, statusCode: 502);
-    }
-    catch (JsonException ex)
-    {
-        return Results.Problem($"invalid_json {ex}", statusCode: 502);
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem(ex.InnerException?.Message ?? ex.Message, statusCode: 500);
-    }
 }).DisableAntiforgery();
 
 // ============================================================================
@@ -519,6 +403,13 @@ app.MapDelete("/api/users/{id:int}", async (int id, AppDbContext db) =>
     await db.SaveChangesAsync();
     return Results.NoContent();
 }).DisableAntiforgery();
+
+//restore missing endpoint to view proofruns created by a specific user
+app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
+{
+    var run = await db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
+    return run == null ? Results.NotFound() : Results.Ok(run);
+});
 
 app.MapGet("/api/users/{id:int}/settings", async (int id, AppDbContext db) =>
 {
