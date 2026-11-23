@@ -6,9 +6,6 @@ using projectproof.Models;
 
 namespace projectproof.Data;
 
-/// <summary>
-/// Entity Framework Core database context mapped strictly to the 'menuchecker' MySQL schema.
-/// </summary>
 public partial class AppDbContext : DbContext
 {
     public AppDbContext()
@@ -20,52 +17,31 @@ public partial class AppDbContext : DbContext
     {
     }
 
-    // =========================================================================
-    // DBSETS (Mapped 1:1 to UPPERCASE_UNDERSCORE tables in menuchecker)
-    // =========================================================================
-
-    /// <summary>Global application and AI pipeline settings (APP_SETTINGS).</summary>
     public virtual DbSet<AppSetting> AppSettings { get; set; }
 
-    /// <summary>Registered Proof Desk users and Admin role flags (APP_USER).</summary>
     public virtual DbSet<AppUser> AppUsers { get; set; }
 
-    /// <summary>Release notes and update history entries (CHANGELOG).</summary>
-    public virtual DbSet<ChangelogEntry> ChangelogEntries { get; set; }
+    public virtual DbSet<Changelog> Changelogs { get; set; }
 
-    /// <summary>Individual menu issues, corrections, and review flags per run (PROOF_ITEM).</summary>
     public virtual DbSet<ProofItem> ProofItems { get; set; }
 
-    /// <summary>Background PDF processing queue entries (PROOF_QUEUE).</summary>
     public virtual DbSet<ProofQueue> ProofQueues { get; set; }
 
-    /// <summary>Completed or active menu proof run metadata and token metrics (PROOF_RUN).</summary>
     public virtual DbSet<ProofRun> ProofRuns { get; set; }
 
-    /// <summary>Legacy/diagnostic test table (TEST).</summary>
     public virtual DbSet<Test> Tests { get; set; }
 
-    // =========================================================================
-    // CONNECTION FALLBACK
-    // =========================================================================
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseMySql(
-            "name=ConnectionStrings:DefaultConnection",
-            Microsoft.EntityFrameworkCore.ServerVersion.Parse("8.0.46-mysql"));
+    public virtual DbSet<UserSetting> UserSettings { get; set; }
 
-    // =========================================================================
-    // FLUENT API SCHEMA & COLUMN MAPPINGS
-    // =========================================================================
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        => optionsBuilder.UseMySql("name=ConnectionStrings:DefaultConnection", Microsoft.EntityFrameworkCore.ServerVersion.Parse("8.0.46-mysql"));
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // Match existing menuchecker schema character set and collation
         modelBuilder
             .UseCollation("utf8mb4_0900_ai_ci")
             .HasCharSet("utf8mb4");
 
-        // ---------------------------------------------------------------------
-        // 1. APP_SETTINGS (Keyless single-row global configuration table)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<AppSetting>(entity =>
         {
             entity
@@ -87,9 +63,6 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.RawJson).HasColumnName("RAW_JSON");
         });
 
-        // ---------------------------------------------------------------------
-        // 2. APP_USER (Team accounts & permissions)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<AppUser>(entity =>
         {
             entity.HasKey(e => e.UserId).HasName("PRIMARY");
@@ -112,41 +85,35 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.IsAdmin).HasColumnName("IS_ADMIN");
         });
 
-        // ---------------------------------------------------------------------
-        // 3. CHANGELOG (System-wide release notes & update history)
-        // ---------------------------------------------------------------------
-        modelBuilder.Entity<ChangelogEntry>(entity =>
+        modelBuilder.Entity<Changelog>(entity =>
         {
             entity.HasKey(e => e.ChangelogId).HasName("PRIMARY");
 
             entity.ToTable("CHANGELOG");
 
             entity.Property(e => e.ChangelogId).HasColumnName("CHANGELOG_ID");
-            entity.Property(e => e.VersionTag)
-                .HasMaxLength(25)
-                .HasColumnName("VERSION_TAG");
-            entity.Property(e => e.Title)
-                .HasMaxLength(120)
-                .HasColumnName("TITLE");
             entity.Property(e => e.Category)
                 .HasDefaultValueSql("'Feature'")
                 .HasColumnType("enum('Feature','Improvement','Bug Fix','Infrastructure')")
                 .HasColumnName("CATEGORY");
-            entity.Property(e => e.SummaryNotes)
-                .HasColumnType("text")
-                .HasColumnName("SUMMARY_NOTES");
+            entity.Property(e => e.CreatedAtUtc)
+                .HasDefaultValueSql("CURRENT_TIMESTAMP")
+                .HasColumnType("datetime")
+                .HasColumnName("CREATED_AT_UTC");
             entity.Property(e => e.CreatedBy)
                 .HasMaxLength(50)
                 .HasColumnName("CREATED_BY");
-            entity.Property(e => e.CreatedAtUtc)
-                .HasColumnType("datetime")
-                .HasDefaultValueSql("CURRENT_TIMESTAMP")
-                .HasColumnName("CREATED_AT_UTC");
+            entity.Property(e => e.SummaryNotes)
+                .HasColumnType("text")
+                .HasColumnName("SUMMARY_NOTES");
+            entity.Property(e => e.Title)
+                .HasMaxLength(120)
+                .HasColumnName("TITLE");
+            entity.Property(e => e.VersionTag)
+                .HasMaxLength(25)
+                .HasColumnName("VERSION_TAG");
         });
 
-        // ---------------------------------------------------------------------
-        // 4. PROOF_ITEM (Line-item corrections & checklist states per proof run)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<ProofItem>(entity =>
         {
             entity.HasKey(e => e.ItemId).HasName("PRIMARY");
@@ -179,9 +146,6 @@ public partial class AppDbContext : DbContext
                 .HasConstraintName("FK_PROOF_ITEM_PROOF_RUN");
         });
 
-        // ---------------------------------------------------------------------
-        // 5. PROOF_QUEUE (Background worker PDF queue & status tracking)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<ProofQueue>(entity =>
         {
             entity.HasKey(e => e.QueueId).HasName("PRIMARY");
@@ -196,6 +160,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.EndedAtUtc)
                 .HasColumnType("datetime")
                 .HasColumnName("ENDED_AT_UTC");
+            entity.Property(e => e.FileSize).HasColumnName("FILE_SIZE");
             entity.Property(e => e.Filepath)
                 .HasMaxLength(150)
                 .HasColumnName("FILEPATH");
@@ -223,9 +188,6 @@ public partial class AppDbContext : DbContext
                 .HasConstraintName("PROOF_QUEUE_ibfk_1");
         });
 
-        // ---------------------------------------------------------------------
-        // 6. PROOF_RUN (Top-level proof runs, job metadata & token counts)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<ProofRun>(entity =>
         {
             entity.HasKey(e => e.RunId).HasName("PRIMARY");
@@ -242,6 +204,7 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(6)
                 .HasDefaultValueSql("CURRENT_TIMESTAMP(6)")
                 .HasColumnName("CREATED_AT_UTC");
+            entity.Property(e => e.FileSizeBytes).HasColumnName("FILE_SIZE_BYTES");
             entity.Property(e => e.InputTokens).HasColumnName("INPUT_TOKENS");
             entity.Property(e => e.JobNum).HasColumnName("JOB_NUM");
             entity.Property(e => e.OutputTokens).HasColumnName("OUTPUT_TOKENS");
@@ -269,9 +232,6 @@ public partial class AppDbContext : DbContext
                 .HasConstraintName("FK_USER");
         });
 
-        // ---------------------------------------------------------------------
-        // 7. TEST (Legacy/diagnostic test table)
-        // ---------------------------------------------------------------------
         modelBuilder.Entity<Test>(entity =>
         {
             entity.HasKey(e => e.JobId).HasName("PRIMARY");
@@ -287,6 +247,47 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.UserName)
                 .HasMaxLength(50)
                 .HasColumnName("user_name");
+        });
+
+        modelBuilder.Entity<UserSetting>(entity =>
+        {
+            entity.HasKey(e => e.UserId).HasName("PRIMARY");
+
+            entity.ToTable("USER_SETTINGS");
+
+            entity.Property(e => e.UserId)
+                .ValueGeneratedNever()
+                .HasColumnName("USER_ID");
+            entity.Property(e => e.DefaultProofMode)
+                .HasMaxLength(20)
+                .HasDefaultValueSql("'standard'")
+                .HasColumnName("DEFAULT_PROOF_MODE");
+            entity.Property(e => e.HideOtherUsersProofs).HasColumnName("HIDE_OTHER_USERS_PROOFS");
+            entity.Property(e => e.NotificationsEnabled)
+                .IsRequired()
+                .HasDefaultValueSql("'1'")
+                .HasColumnName("NOTIFICATIONS_ENABLED");
+            entity.Property(e => e.SoundEnabled)
+                .IsRequired()
+                .HasDefaultValueSql("'1'")
+                .HasColumnName("SOUND_ENABLED");
+            entity.Property(e => e.Theme)
+                .HasMaxLength(25)
+                .HasDefaultValueSql("'Dark'")
+                .HasColumnName("THEME");
+            entity.Property(e => e.TimezoneId)
+                .HasMaxLength(64)
+                .HasDefaultValueSql("'America/New_York'")
+                .HasColumnName("TIMEZONE_ID");
+            entity.Property(e => e.UpdatedAtUtc)
+                .ValueGeneratedOnAddOrUpdate()
+                .HasDefaultValueSql("CURRENT_TIMESTAMP")
+                .HasColumnType("datetime")
+                .HasColumnName("UPDATED_AT_UTC");
+
+            entity.HasOne(d => d.User).WithOne(p => p.UserSetting)
+                .HasForeignKey<UserSetting>(d => d.UserId)
+                .HasConstraintName("FK_USER_SETTINGS_APP_USER");
         });
 
         OnModelCreatingPartial(modelBuilder);

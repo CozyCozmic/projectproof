@@ -367,6 +367,7 @@ app.MapGet("/api/users", async (AppDbContext db) =>
     return Results.Ok(mapped);
 });
 
+// add new user to database
 app.MapPost("/api/users", async (CreateUserDto body, AppDbContext db) =>
 {
     int nextId = (await db.AppUsers.MaxAsync(u => (int?)u.UserId) ?? 0) + 1;
@@ -653,7 +654,7 @@ app.MapPut("/api/settings", async (AppSettingsDto body, AppDbContext db) =>
 // ============================================================================
 app.MapGet("/api/changelog", async (AppDbContext db) =>
 {
-    var entries = await db.ChangelogEntries
+    var entries = await db.Changelogs
         .AsNoTracking()
         .OrderByDescending(c => c.ChangelogId)
         .Take(50)
@@ -682,7 +683,7 @@ app.MapPost("/api/changelog", async (ChangelogUpsertDto body, AppDbContext db) =
         ? body.Category
         : "Feature";
 
-    var entry = new ChangelogEntry
+    var entry = new Changelog
     {
         VersionTag = Truncate(string.IsNullOrWhiteSpace(body.VersionTag) ? "v1.0.1" : body.VersionTag.Trim(), 25)!,
         Title = Truncate(body.Title.Trim(), 120)!,
@@ -692,7 +693,7 @@ app.MapPost("/api/changelog", async (ChangelogUpsertDto body, AppDbContext db) =
         CreatedAtUtc = DateTime.UtcNow
     };
 
-    db.ChangelogEntries.Add(entry);
+    db.Changelogs.Add(entry);
     await db.SaveChangesAsync();
 
     return Results.Created($"/api/changelog/{entry.ChangelogId}", new
@@ -709,7 +710,7 @@ app.MapPost("/api/changelog", async (ChangelogUpsertDto body, AppDbContext db) =
 
 app.MapPut("/api/changelog/{id:int}", async (int id, ChangelogUpsertDto body, AppDbContext db) =>
 {
-    var existing = await db.ChangelogEntries.FirstOrDefaultAsync(c => c.ChangelogId == id);
+    var existing = await db.Changelogs.FirstOrDefaultAsync(c => c.ChangelogId == id);
     if (existing is null) return Results.NotFound();
 
     if (!string.IsNullOrWhiteSpace(body.VersionTag))
@@ -727,10 +728,10 @@ app.MapPut("/api/changelog/{id:int}", async (int id, ChangelogUpsertDto body, Ap
 
 app.MapDelete("/api/changelog/{id:int}", async (int id, AppDbContext db) =>
 {
-    var existing = await db.ChangelogEntries.FirstOrDefaultAsync(c => c.ChangelogId == id);
+    var existing = await db.Changelogs.FirstOrDefaultAsync(c => c.ChangelogId == id);
     if (existing is null) return Results.NotFound();
 
-    db.ChangelogEntries.Remove(existing);
+    db.Changelogs.Remove(existing);
     await db.SaveChangesAsync();
     return Results.NoContent();
 }).DisableAntiforgery();

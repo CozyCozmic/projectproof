@@ -1,8 +1,9 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 
 namespace projectproof.Models;
 
-public partial class ChangelogEntry
+public partial class Changelog
 {
     public int ChangelogId { get; set; }
 

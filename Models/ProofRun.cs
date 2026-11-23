@@ -31,6 +31,8 @@ public partial class ProofRun
 
     public DateTime CreatedAtUtc { get; set; }
 
+    public long? FileSizeBytes { get; set; }
+
     public virtual ICollection<ProofItem> ProofItems { get; set; } = new List<ProofItem>();
 
     public virtual AppUser SubmittingUser { get; set; } = null!;

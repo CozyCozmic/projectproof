@@ -23,5 +23,7 @@ public partial class ProofQueue
 
     public int ProcessingPhase { get; set; }
 
+    public long? FileSize { get; set; }
+
     public virtual AppUser User { get; set; } = null!;
 }
