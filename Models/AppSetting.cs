@@ -5,9 +5,9 @@ namespace projectproof.Models;
 
 public partial class AppSetting
 {
-    public string EngineMode { get; set; } = null!;
+    public string? EngineMode { get; set; }
 
-    public string ClaudeModel { get; set; } = null!;
+    public string? ClaudeModel { get; set; }
 
     public int BatchPdf { get; set; }
 
@@ -17,5 +17,5 @@ public partial class AppSetting
 
     public bool AutocheckClient { get; set; }
 
-    public string ApiEndpoint { get; set; } = null!;
+    public string? ApiEndpoint { get; set; }
 }

@@ -1,11 +1,11 @@
 <!-- ==========================================================================
      FILE: src/app/proof-desk/proof-desk.component.html
      PURPOSE: Main Proof Desk UI Template
-              - Header with User Combobox, "What's New" Button, Queue & Dashboard
+              - Header with User Combobox, Settings, "What's New", Queue & Dashboard
               - View 1: Workspace (Dropzone, Queue Sidebar & Corrections Sheet)
               - View 2: Expanded Proof Queue (4-Step Tracker, Stall Detection & Modal)
               - View 3: Admin Dashboard (Analytics, Users, Dev Settings & Changelog)
-              - Global Release Notes Modal (Auto-opens on unseen updates)
+              - User Settings & Global Release Notes Modals
 =========================================================================== -->
 <div class="proof-desk-container">
   <!-- Top App Navigation / Banner -->
@@ -79,7 +79,17 @@
         }
       </div>
 
-      <!-- 2. Global "What's New" Release Notes Button (All Users) -->
+      <!-- 2. Per-User Preferences Modal Trigger -->
+      <button
+        type="button"
+        class="nav-pill-btn"
+        (click)="openUserSettingsModal()"
+        title="Personal notification, sound & display settings"
+      >
+        Settings
+      </button>
+
+      <!-- 3. Global "What's New" Release Notes Button (All Users) -->
       <button
         type="button"
         class="nav-pill-btn"
@@ -92,7 +102,7 @@
         }
       </button>
 
-      <!-- 3. Proof Queue Toggle Pill -->
+      <!-- 4. Proof Queue Toggle Pill -->
       <button
         type="button"
         class="nav-pill-btn"
@@ -105,7 +115,7 @@
         }
       </button>
 
-      <!-- 4. Admin Dashboard Toggle Pill -->
+      <!-- 5. Admin Dashboard Toggle Pill -->
       @if (activeView() === 'dashboard') {
         <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
           &larr; Back to proofs
@@ -268,6 +278,9 @@
                 <div class="history-item-title">{{ item.projectName || 'Untitled Proof' }}</div>
                 <div class="history-item-sub">
                   {{ item.clientName }} &middot; Job #{{ item.jobNumber }}
+                  @if (item.fileSizeMb && item.fileSizeMb !== '—') {
+                    <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
+                  }
                 </div>
                 <div class="history-item-meta">
                   <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
@@ -817,6 +830,9 @@
                     <span class="role-chip">Job #{{ job.jobNumber }}</span>
                   }
                   <span class="mode-status-tag">{{ job.mode }}</span>
+                  @if (job.fileSizeMb && job.fileSizeMb !== '—') {
+                    <span class="file-size-badge">{{ job.fileSizeMb }} MB</span>
+                  }
                   @if (getJobStalledMinutes(job); as stalledMins) {
                     <span class="status-badge suspended" title="Job has been in queue without completing past threshold">
                       STALLED ({{ stalledMins }}m)
@@ -1059,6 +1075,36 @@
 
       <!-- TAB A: ANALYTICS & USER TELEMETRY -->
       @if (dashboardTab() === 'analytics') {
+        <!-- 5-Minute + Live SignalR Auto-Refresh Bar -->
+        <div class="analytics-sync-bar">
+          <div class="analytics-sync-status">
+            <span class="sync-dot" [class.live]="analyticsLiveSync()"></span>
+            <span>
+              Auto-refresh: <strong>Every {{ analyticsAutoRefreshMinutes() }}m</strong>
+              &middot; Live Sync: <strong>{{ analyticsLiveSync() ? 'ON' : 'OFF' }}</strong>
+            </span>
+            @if (lastAnalyticsRefreshUtc()) {
+              <span class="panel-sub">&middot; Last synced {{ lastAnalyticsRefreshUtc() | date:'h:mm:ss a' }}</span>
+            }
+          </div>
+          <div class="analytics-sync-actions">
+            <button
+              type="button"
+              class="toolbar-btn"
+              (click)="toggleAnalyticsLiveSync()"
+            >
+              {{ analyticsLiveSync() ? 'Pause Live Sync' : 'Resume Live Sync' }}
+            </button>
+            <button
+              type="button"
+              class="toolbar-btn"
+              (click)="refreshAnalyticsNow()"
+            >
+              &#8635; Sync Now
+            </button>
+          </div>
+        </div>
+
         <div class="dashboard-toolbar">
           <div class="range-pills">
             <button type="button" class="range-pill" [class.active]="dashboardRange() === 'week'" (click)="setDashboardRange('week')">This week</button>
@@ -1628,6 +1674,114 @@
         </div>
       }
     </section>
+  }
+
+  <!-- ======================================================================
+       USER SETTINGS MODAL (PER-USER PREFERENCES IN USER_SETTINGS)
+  ======================================================================= -->
+  @if (userSettingsModalOpen()) {
+    <div class="modal-backdrop" (click)="closeUserSettingsModal()">
+      <div class="admin-modal-card" (click)="$event.stopPropagation()">
+        <div class="panel-header">
+          <div>
+            <p class="sheet-eyebrow">USER PREFERENCES</p>
+            <h3>User Settings</h3>
+          </div>
+          <button type="button" class="dismiss-warn-btn" (click)="closeUserSettingsModal()">&times;</button>
+        </div>
+
+        <div class="user-settings-list">
+          <div class="user-setting-row">
+            <div>
+              <strong>Desktop Notifications</strong>
+              <p class="panel-sub">Alert when queued proofs finish processing</p>
+            </div>
+            <label class="switch-control">
+              <input
+                type="checkbox"
+                [checked]="notificationsEnabled()"
+                (change)="notificationsEnabled.set($any($event.target).checked)"
+              />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="user-setting-row">
+            <div>
+              <strong>Completion Chime</strong>
+              <p class="panel-sub">Play two-tone chime when a proof finishes</p>
+            </div>
+            <label class="switch-control">
+              <input
+                type="checkbox"
+                [checked]="soundEnabled()"
+                (change)="soundEnabled.set($any($event.target).checked)"
+              />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="user-setting-row">
+            <div>
+              <strong>Hide Other Users' Proofs</strong>
+              <p class="panel-sub">Show only proofs submitted by your active user</p>
+            </div>
+            <label class="switch-control">
+              <input
+                type="checkbox"
+                [checked]="hideOtherUsersProofs()"
+                (change)="hideOtherUsersProofs.set($any($event.target).checked)"
+              />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-default-mode">Default Proof Mode</label>
+            <select
+              id="pref-default-mode"
+              class="dev-text-input user-setting-select"
+              [ngModel]="defaultProofMode()"
+              (ngModelChange)="defaultProofMode.set($event)"
+            >
+              <option value="standard">Standard proof</option>
+              <option value="prepress">Pre-press (client files)</option>
+              <option value="compare">Compare menus</option>
+              <option value="initial">Initial proofread</option>
+            </select>
+          </div>
+
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-timezone">Timezone</label>
+            <input
+              id="pref-timezone"
+              type="text"
+              class="dev-text-input user-setting-select"
+              [ngModel]="timezoneId()"
+              (ngModelChange)="timezoneId.set($event)"
+            />
+          </div>
+
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-theme">Theme</label>
+            <select
+              id="pref-theme"
+              class="dev-text-input user-setting-select"
+              [ngModel]="theme()"
+              (ngModelChange)="theme.set($event)"
+            >
+              <option value="dark">Dark</option>
+              <option value="midnight">Midnight</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="toolbar-btn" (click)="closeUserSettingsModal()">Cancel</button>
+          <button type="button" class="toolbar-btn primary" (click)="saveUserSettings()">Save Settings</button>
+        </div>
+      </div>
+    </div>
   }
 
   <!-- ======================================================================

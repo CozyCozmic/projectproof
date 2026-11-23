@@ -3,9 +3,11 @@ using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using projectproof.BackendServices;
 using projectproof.Data;
+using projectproof.Hubs;
 using projectproof.Models;
 using projectproof.Services;
 
@@ -30,12 +32,13 @@ if (!string.IsNullOrWhiteSpace(API_Key))
     Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", API_Key);
 }
 
-// Register services + background queue worker
+// Register services + Dani's background queue worker + SignalR
 builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
 builder.Services.AddSingleton<UploadedProofStorage>();
 builder.Services.AddScoped<ProofProcessor>();
 builder.Services.AddHostedService<QueueBackgroundWorker>();
 builder.Services.AddCors();
+builder.Services.AddSignalR();
 builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<PDFPageReader>();
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -46,8 +49,14 @@ var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors(policy =>
-    policy.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod());
+    policy
+        .SetIsOriginAllowed(_ => true)
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials());
+
 app.UseAntiforgery();
+app.MapHub<ProofSyncHub>("/hubs/proofsync");
 
 // ============================================================================
 // 1. DIRECT PROOF ENDPOINT (Immediate processing + Saves PROOF_RUN & PROOF_ITEM)
@@ -56,6 +65,7 @@ app.MapPost("/api/proof", async (
     IFormFile file,
     ProofProcessor processor,
     AppDbContext db,
+    IHubContext<ProofSyncHub> hubContext,
     [FromForm] int? phase,
     [FromForm] string? mode,
     [FromForm] string? userId
@@ -69,6 +79,7 @@ app.MapPost("/api/proof", async (
     using var stream = new MemoryStream();
     await file.CopyToAsync(stream);
     byte[] pdfBytes = stream.ToArray();
+    long fileSizeBytes = pdfBytes.LongLength;
 
     int resolvedUserId = int.TryParse(userId, out var uid) && uid > 0
         ? uid
@@ -112,6 +123,7 @@ app.MapPost("/api/proof", async (
             ClientName = Truncate(parsed.client, 50),
             ProjectName = Truncate(string.IsNullOrWhiteSpace(parsed.project) ? file.FileName : parsed.project, 50),
             ProofNum = parsedProofNum ?? 1,
+            FileSizeBytes = fileSizeBytes,
             ProofType = cleanMode,
             Status = "Completed",
             SubmittingUserId = resolvedUserId,
@@ -188,6 +200,21 @@ app.MapPost("/api/proof", async (
 
         var orderedItems = proofRun.ProofItems.OrderBy(x => x.ItemIndex).ToList();
 
+        await hubContext.Clients.All.SendAsync("ProofCompleted", new
+        {
+            proofId = proofRun.RunId.ToString(),
+            jobNumber = proofRun.JobNum?.ToString() ?? "N/A",
+            clientName = proofRun.ClientName,
+            projectName = proofRun.ProjectName,
+            fileSizeMb = FormatBytesToMb(fileSizeBytes)
+        });
+
+        await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+        {
+            reason = "DirectProofCompleted",
+            proofId = proofRun.RunId.ToString()
+        });
+
         return Results.Ok(new
         {
             id = proofRun.RunId.ToString(),
@@ -195,6 +222,7 @@ app.MapPost("/api/proof", async (
             timeElapsedMs = processingResult.time_elapsed_ms,
             inputTokens = processingResult.input_tokens,
             outputTokens = processingResult.output_tokens,
+            fileSizeMb = FormatBytesToMb(fileSizeBytes),
             result = MapRunToProofFormat(proofRun, orderedItems)
         });
     }
@@ -213,7 +241,7 @@ app.MapPost("/api/proof", async (
 }).DisableAntiforgery();
 
 // ============================================================================
-// 2. PROOF RUNS (LIST, DETAIL, CHECKBOX PATCH, OWNER REASSIGN, DELETE)
+// 2. PROOF RUNS (LIST, DETAIL, LIVE CHECKBOX PATCH, OWNER REASSIGN, DELETE)
 // ============================================================================
 app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext db) =>
 {
@@ -243,6 +271,7 @@ app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext d
             clientName = r.ClientName ?? "Unknown Client",
             projectName = r.ProjectName ?? "Untitled Proof",
             proofNumber = r.ProofNum?.ToString() ?? "1",
+            fileSizeMb = FormatBytesToMb(r.FileSizeBytes),
             createdAtUtc = AsUtc(r.CreatedAtUtc),
             createdByUser = r.SubmittingUser?.DisplayName ?? "Unassigned",
             timeElapsedMs = (long)(r.TimeElapsed ?? 0),
@@ -275,6 +304,7 @@ app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
         timeElapsedMs = (long)(run.TimeElapsed ?? 0),
         inputTokens = run.InputTokens ?? 0,
         outputTokens = run.OutputTokens ?? 0,
+        fileSizeMb = FormatBytesToMb(run.FileSizeBytes),
         result = MapRunToProofFormat(run, items)
     });
 });
@@ -282,7 +312,8 @@ app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 app.MapPatch("/api/proofruns/{id:int}/items", async (
     int id,
     PatchProofItemDto body,
-    AppDbContext db
+    AppDbContext db,
+    IHubContext<ProofSyncHub> hubContext
 ) =>
 {
     ProofItem? item = null;
@@ -300,13 +331,34 @@ app.MapPatch("/api/proofruns/{id:int}/items", async (
     item.IsSentToClient = body.Check3;
 
     await db.SaveChangesAsync();
+
+    // Push live checkbox update to all connected clients watching this Job #
+    await hubContext.Clients.All.SendAsync("ItemPatched", new
+    {
+        proofId = id.ToString(),
+        section = body.Section,
+        index = body.Index,
+        itemId = item.ItemId,
+        check1 = item.IsDone,
+        check2 = item.IsHallucinated,
+        check3 = item.IsSentToClient,
+        updatedByUser = body.UpdatedByUser ?? "Team"
+    });
+
+    await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+    {
+        reason = "ItemPatched",
+        proofId = id.ToString()
+    });
+
     return Results.Ok();
 }).DisableAntiforgery();
 
 app.MapPatch("/api/proofruns/{id:int}/owner", async (
     int id,
     ReassignOwnerDto body,
-    AppDbContext db
+    AppDbContext db,
+    IHubContext<ProofSyncHub> hubContext
 ) =>
 {
     var run = await db.ProofRuns.FirstOrDefaultAsync(p => p.RunId == id);
@@ -316,12 +368,18 @@ app.MapPatch("/api/proofruns/{id:int}/owner", async (
     {
         run.SubmittingUserId = newUid;
         await db.SaveChangesAsync();
+
+        await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+        {
+            reason = "OwnerReassigned",
+            proofId = id.ToString()
+        });
     }
 
     return Results.Ok();
 }).DisableAntiforgery();
 
-app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
+app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
 {
     var run = await db.ProofRuns
         .Include(p => p.ProofItems)
@@ -332,11 +390,19 @@ app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
     db.ProofItems.RemoveRange(run.ProofItems);
     db.ProofRuns.Remove(run);
     await db.SaveChangesAsync();
+
+    await hubContext.Clients.All.SendAsync("ProofDeleted", id.ToString());
+    await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+    {
+        reason = "ProofDeleted",
+        proofId = id.ToString()
+    });
+
     return Results.NoContent();
 }).DisableAntiforgery();
 
 // ============================================================================
-// 3. USERS ENDPOINTS (Backed by APP_USER table in MySQL)
+// 3. USERS & PER-USER SETTINGS ENDPOINTS (APP_USER + USER_SETTINGS)
 // ============================================================================
 app.MapGet("/api/users", async (AppDbContext db) =>
 {
@@ -367,7 +433,7 @@ app.MapGet("/api/users", async (AppDbContext db) =>
     return Results.Ok(mapped);
 });
 
-// add new user to database
+// Add new user + default USER_SETTINGS row to database
 app.MapPost("/api/users", async (CreateUserDto body, AppDbContext db) =>
 {
     int nextId = (await db.AppUsers.MaxAsync(u => (int?)u.UserId) ?? 0) + 1;
@@ -385,6 +451,18 @@ app.MapPost("/api/users", async (CreateUserDto body, AppDbContext db) =>
     };
 
     db.AppUsers.Add(newUser);
+    db.UserSettings.Add(new UserSetting
+    {
+        UserId = nextId,
+        NotificationsEnabled = true,
+        SoundEnabled = true,
+        Theme = "Dark",
+        HideOtherUsersProofs = false,
+        TimezoneId = "America/New_York",
+        DefaultProofMode = "standard",
+        UpdatedAtUtc = DateTime.UtcNow
+    });
+
     await db.SaveChangesAsync();
 
     return Results.Created($"/api/users/{newUser.UserId}", new
@@ -437,8 +515,69 @@ app.MapDelete("/api/users/{id:int}", async (int id, AppDbContext db) =>
     return Results.NoContent();
 }).DisableAntiforgery();
 
+app.MapGet("/api/users/{id:int}/settings", async (int id, AppDbContext db) =>
+{
+    var userExists = await db.AppUsers.AnyAsync(u => u.UserId == id);
+    if (!userExists) return Results.NotFound();
+
+    var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == id);
+    if (settings is null)
+    {
+        settings = new UserSetting
+        {
+            UserId = id,
+            NotificationsEnabled = true,
+            SoundEnabled = true,
+            Theme = "Dark",
+            HideOtherUsersProofs = false,
+            TimezoneId = "America/New_York",
+            DefaultProofMode = "standard",
+            UpdatedAtUtc = DateTime.UtcNow
+        };
+        db.UserSettings.Add(settings);
+        await db.SaveChangesAsync();
+    }
+
+    return Results.Ok(new
+    {
+        userId = settings.UserId.ToString(),
+        notificationsEnabled = settings.NotificationsEnabled ?? true,
+        soundEnabled = settings.SoundEnabled ?? true,
+        theme = settings.Theme,
+        hideOtherUsersProofs = settings.HideOtherUsersProofs,
+        timezoneId = settings.TimezoneId,
+        defaultProofMode = settings.DefaultProofMode
+    });
+});
+
+app.MapPut("/api/users/{id:int}/settings", async (int id, UserSettingsDto body, AppDbContext db) =>
+{
+    var userExists = await db.AppUsers.AnyAsync(u => u.UserId == id);
+    if (!userExists) return Results.NotFound();
+
+    var settings = await db.UserSettings.FirstOrDefaultAsync(s => s.UserId == id);
+    if (settings is null)
+    {
+        settings = new UserSetting { UserId = id };
+        db.UserSettings.Add(settings);
+    }
+
+    settings.NotificationsEnabled = body.NotificationsEnabled;
+    settings.SoundEnabled = body.SoundEnabled;
+    settings.Theme = Truncate(string.IsNullOrWhiteSpace(body.Theme) ? "Dark" : body.Theme.Trim(), 25)!;
+    settings.HideOtherUsersProofs = body.HideOtherUsersProofs;
+    settings.TimezoneId = Truncate(string.IsNullOrWhiteSpace(body.TimezoneId) ? "America/New_York" : body.TimezoneId.Trim(), 64)!;
+    settings.DefaultProofMode = body.DefaultProofMode is "standard" or "prepress" or "compare" or "initial"
+        ? body.DefaultProofMode
+        : "standard";
+    settings.UpdatedAtUtc = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).DisableAntiforgery();
+
 // ============================================================================
-// 4. QUEUE ENDPOINTS (Backed by PROOF_QUEUE + QueueBackgroundWorker)
+// 4. QUEUE ENDPOINTS (Preserves Dani's PROOF_QUEUE + QueueBackgroundWorker)
 // ============================================================================
 app.MapGet("/api/queue", async (AppDbContext db, UploadedProofStorage storage) =>
 {
@@ -474,20 +613,23 @@ app.MapGet("/api/queue", async (AppDbContext db, UploadedProofStorage storage) =
                 .FirstOrDefault();
         }
 
-        string? fileSizeMb = null;
-        try
+        string? fileSizeMb = FormatBytesToMb(q.FileSizeBytes ?? matchedRun?.FileSizeBytes);
+        if (fileSizeMb is null)
         {
-            if (!string.IsNullOrWhiteSpace(q.Filepath))
+            try
             {
-                var fullPath = storage.get_full_path(q.Filepath);
-                if (File.Exists(fullPath))
+                if (!string.IsNullOrWhiteSpace(q.Filepath))
                 {
-                    var bytes = new FileInfo(fullPath).Length;
-                    fileSizeMb = (bytes / 1024.0 / 1024.0).ToString("0.00");
+                    var fullPath = storage.get_full_path(q.Filepath);
+                    if (File.Exists(fullPath))
+                    {
+                        var bytes = new FileInfo(fullPath).Length;
+                        fileSizeMb = FormatBytesToMb(bytes);
+                    }
                 }
             }
+            catch { }
         }
-        catch { }
 
         string? errorMsg = status == "failed"
             ? $"Worker failed processing '{q.OriginalFilename}' (Phase {q.ProcessingPhase}). Click Retry to re-queue."
@@ -519,6 +661,7 @@ app.MapPost("/api/queue", async (
     IFormFile file,
     UploadedProofStorage storage,
     AppDbContext db,
+    IHubContext<ProofSyncHub> hubContext,
     [FromForm] int? userId,
     [FromForm] int? phase
 ) =>
@@ -533,6 +676,7 @@ app.MapPost("/api/queue", async (
     if (resolvedUserId == 0)
         return Results.BadRequest("No user found in APP_USER. Add a user first.");
 
+    long fileSizeBytes = file.Length;
     string storageKey = await storage.SaveAsync(file);
 
     var entry = new ProofQueue
@@ -542,22 +686,33 @@ app.MapPost("/api/queue", async (
         QueuedAtUtc = DateTime.UtcNow,
         Filepath = storageKey,
         OriginalFilename = Truncate(file.FileName, 256) ?? "upload.pdf",
+        FileSizeBytes = fileSizeBytes,
         ProcessingPhase = phase ?? 1
     };
 
     db.ProofQueues.Add(entry);
     await db.SaveChangesAsync();
 
+    await hubContext.Clients.All.SendAsync("QueueUpdated", new
+    {
+        queueId = entry.QueueId,
+        id = $"db-q-{entry.QueueId}",
+        status = "queued",
+        stageLabel = "Waiting",
+        fileSizeMb = FormatBytesToMb(fileSizeBytes)
+    });
+
     return Results.Created($"/api/queue/{entry.QueueId}", new
     {
         id = $"db-q-{entry.QueueId}",
         queueId = entry.QueueId,
         status = "queued",
-        stageLabel = "Waiting"
+        stageLabel = "Waiting",
+        fileSizeMb = FormatBytesToMb(fileSizeBytes)
     });
 }).DisableAntiforgery();
 
-app.MapPost("/api/queue/{id:int}/retry", async (int id, AppDbContext db) =>
+app.MapPost("/api/queue/{id:int}/retry", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
 {
     var entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
     if (entry is null) return Results.NotFound();
@@ -567,20 +722,37 @@ app.MapPost("/api/queue/{id:int}/retry", async (int id, AppDbContext db) =>
     entry.EndedAtUtc = null;
 
     await db.SaveChangesAsync();
+
+    await hubContext.Clients.All.SendAsync("QueueUpdated", new
+    {
+        queueId = entry.QueueId,
+        id = $"db-q-{entry.QueueId}",
+        status = "queued",
+        stageLabel = "Waiting"
+    });
+
     return Results.Ok();
 }).DisableAntiforgery();
 
-app.MapDelete("/api/queue/{id:int}", async (int id, AppDbContext db) =>
+app.MapDelete("/api/queue/{id:int}", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
 {
     var entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
     if (entry is null) return Results.NotFound();
 
     db.ProofQueues.Remove(entry);
     await db.SaveChangesAsync();
+
+    await hubContext.Clients.All.SendAsync("QueueUpdated", new
+    {
+        queueId = id,
+        id = $"db-q-{id}",
+        status = "deleted"
+    });
+
     return Results.NoContent();
 }).DisableAntiforgery();
 
-app.MapDelete("/api/queue", async (AppDbContext db) =>
+app.MapDelete("/api/queue", async (AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
 {
     var all = await db.ProofQueues.ToListAsync();
     if (all.Count > 0)
@@ -588,6 +760,12 @@ app.MapDelete("/api/queue", async (AppDbContext db) =>
         db.ProofQueues.RemoveRange(all);
         await db.SaveChangesAsync();
     }
+
+    await hubContext.Clients.All.SendAsync("QueueUpdated", new
+    {
+        status = "cleared"
+    });
+
     return Results.NoContent();
 }).DisableAntiforgery();
 
@@ -779,16 +957,6 @@ app.MapGet("/api/changelog/git-commits", async () =>
     }
 });
 
-
-
-
-
-
-
-
-
-
-
 app.Run();
 
 // ============================================================================
@@ -798,6 +966,9 @@ static DateTime AsUtc(DateTime dt) => DateTime.SpecifyKind(dt, DateTimeKind.Utc)
 
 static string? Truncate(string? value, int maxLen) =>
     string.IsNullOrEmpty(value) ? value : (value.Length <= maxLen ? value : value[..maxLen]);
+
+static string? FormatBytesToMb(long? bytes) =>
+    bytes.HasValue && bytes.Value > 0 ? (bytes.Value / 1024.0 / 1024.0).ToString("0.00") : null;
 
 static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
 {
@@ -863,10 +1034,27 @@ static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
     };
 }
 
-public record PatchProofItemDto(string Section, int Index, int? ItemId, bool Check1, bool Check2, bool Check3);
+public record PatchProofItemDto(
+    string Section,
+    int Index,
+    int? ItemId,
+    bool Check1,
+    bool Check2,
+    bool Check3,
+    string? UpdatedByUser,
+    string? UpdatedByRole
+);
 public record ReassignOwnerDto(string ProofId, string? JobId, string NewOwnerUserId, string NewOwnerName, string? ReassignedByAdmin);
 public record CreateUserDto(string Name, string? Role, string? Email);
 public record UpdateUserDto(string? Name, string? Role);
+public record UserSettingsDto(
+    bool NotificationsEnabled,
+    bool SoundEnabled,
+    string Theme,
+    bool HideOtherUsersProofs,
+    string TimezoneId,
+    string DefaultProofMode
+);
 public record AppSettingsDto(
     int PipelinePhase,
     string ModelPricingTier,
@@ -876,7 +1064,6 @@ public record AppSettingsDto(
     bool AutoFlagClientConfirm,
     string ApiEndpoint
 );
-
 public record ChangelogUpsertDto(
     string VersionTag,
     string Title,

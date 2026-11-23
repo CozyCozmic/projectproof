@@ -67,6 +67,7 @@ export interface ProofSummary {
   totalCount?: number;
   inputTokens?: number;
   outputTokens?: number;
+  fileSizeMb?: string | null;
 }
 
 export interface ProofDetailResponse {
@@ -76,6 +77,7 @@ export interface ProofDetailResponse {
   inputTokens: number;
   outputTokens: number;
   result: ProofFormat;
+  fileSizeMb?: string | null;
 }
 
 export interface QueueJobItem {
@@ -158,4 +160,14 @@ export interface GitCommitSummary {
   subject: string;
   author: string;
   date: string;
+}
+
+export interface UserSettingsPayload {
+  userId?: string;
+  notificationsEnabled: boolean;
+  soundEnabled: boolean;
+  theme: string;
+  hideOtherUsersProofs: boolean;
+  timezoneId: string;
+  defaultProofMode: ProofMode;
 }

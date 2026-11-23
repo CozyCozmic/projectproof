@@ -428,6 +428,18 @@
   border-radius: 999px;
 }
 
+.file-size-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #8b949e;
+  background: #161b22;
+  border: 1px solid #30363d;
+  padding: 0.03rem 0.4rem;
+  border-radius: 4px;
+}
+
 .expand-queue-btn {
   background: transparent;
   border: 1px solid #30363d;
@@ -1322,6 +1334,45 @@ pre {
   color: #ffffff;
 }
 
+.analytics-sync-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 0.65rem 1.05rem;
+  font-size: 0.8rem;
+}
+
+.analytics-sync-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  color: #c9d1d9;
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6e7681;
+}
+
+.sync-dot.live {
+  background: #3fb950;
+  box-shadow: 0 0 6px #3fb950;
+}
+
+.analytics-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .dashboard-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1693,7 +1744,7 @@ pre {
 }
 
 /* ==========================================================================
-   12. OVERLOAD LIMITER WARNING & ADMIN JOB SETTINGS MODAL
+   12. OVERLOAD LIMITER WARNING, USER SETTINGS & ADMIN JOB SETTINGS MODAL
    ========================================================================== */
 .limit-warning-box {
   display: flex;
@@ -1742,6 +1793,39 @@ pre {
   border-radius: 12px;
   padding: 1.35rem 1.5rem;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.user-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.user-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+}
+
+.user-setting-row strong {
+  color: #ffffff;
+  font-size: 0.85rem;
+}
+
+.user-setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.user-setting-select {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .modal-meta-grid {
