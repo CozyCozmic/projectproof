@@ -6,3 +6,7 @@ appsettings.Development.json
 *.suo
 *.wsuo
 *.sqlite
+
+# Generated Angular & .NET static web assets
+ClientApp/dist/
+wwwroot/*
