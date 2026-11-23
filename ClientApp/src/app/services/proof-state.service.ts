@@ -11,7 +11,9 @@
  */
 
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { ProofApiService } from './proof-api.service';
+import { ProofSyncService } from './proof-sync.service';
 import {
   AppUser,
   ChangelogCategory,
@@ -29,11 +31,15 @@ import {
   RemoteItemPatchEvent,
   ReviewItem,
   UserRole,
+  UserSettingsPayload,
 } from '../models/api-contracts';
 
 @Injectable({ providedIn: 'root' })
 export class ProofStateService {
   private api = inject(ProofApiService);
+
+  private sync = inject(ProofSyncService);
+  private syncSubs = new Subscription();
 
   // ==========================================================================
   // 1. NAVIGATION & VIEW STATE
@@ -109,6 +115,20 @@ export class ProofStateService {
   dashboardRange = signal<DashboardRange>('30d');
   dateFrom = signal<string>('');
   dateTo = signal<string>('');
+
+  userSettingsModalOpen = signal<boolean>(false);
+  notificationsEnabled = signal<boolean>(true);
+  soundEnabled = signal<boolean>(true);
+  theme = signal<string>('dark');
+  hideOtherUsersProofs = signal<boolean>(false);
+  timezoneId = signal<string>(
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'
+  );
+  defaultProofMode = signal<ProofMode>('standard');
+
+  analyticsAutoRefreshMinutes = signal<number>(5);
+  analyticsLiveSync = signal<boolean>(true);
+  lastAnalyticsRefreshUtc = signal<string>('');
 
   pipelinePhase = signal<1 | 2>(
     Number(localStorage.getItem('pd_pipeline_phase')) === 2 ? 2 : 1
@@ -461,19 +481,79 @@ export class ProofStateService {
       Notification.requestPermission().catch(() => {});
     }
     this.loadSettingsFromBackend();
+    this.loadUserSettings();
     this.loadUsersFromBackend();
     this.setDashboardRange('30d');
     this.loadHistory();
     this.fetchBackendQueue();
     this.loadChangelog();
+    this.bindRealtimeSync();
   }
 
   destroy(): void {
     this.stopLoadingStages();
+    this.syncSubs.unsubscribe();
+    this.syncSubs = new Subscription();
+    void this.sync.disconnect();
+  }
+
+  private bindRealtimeSync(): void {
+    this.syncSubs.unsubscribe();
+    this.syncSubs = new Subscription();
+    void this.sync.connect(this.apiEndpoint());
+
+    this.syncSubs.add(
+      this.sync.itemPatched$.subscribe((evt) => {
+        if (this.activeProofId() !== evt.proofId) return;
+        this.applyRemoteItemPatch({
+          proofId: evt.proofId,
+          section: evt.section === 'consistency' ? 'consistency' : 'mustFix',
+          index: evt.index,
+          itemId: evt.itemId,
+          check1: evt.check1,
+          check2: evt.check2,
+          check3: evt.check3,
+          updatedByUser: evt.updatedByUser,
+        } as RemoteItemPatchEvent);
+      })
+    );
+
+    this.syncSubs.add(
+      this.sync.queueUpdated$.subscribe(() => {
+        this.fetchBackendQueue();
+      })
+    );
+
+    this.syncSubs.add(
+      this.sync.proofCompleted$.subscribe((evt) => {
+        this.loadHistory();
+        this.fetchBackendQueue();
+        this.notifyJobCompleted(evt.projectName || evt.clientName || 'Proof', evt.jobNumber);
+      })
+    );
+
+    this.syncSubs.add(
+      this.sync.proofDeleted$.subscribe((deletedProofId) => {
+        if (this.activeProofId() === deletedProofId) {
+          this.activeProofId.set(null);
+          this.activeProofTimestamp.set('');
+        }
+        this.loadHistory();
+      })
+    );
+
+    this.syncSubs.add(
+      this.sync.analyticsUpdated$.subscribe(() => {
+        if (!this.analyticsLiveSync()) return;
+        this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
+        this.loadHistory();
+      })
+    );
   }
 
   /** Synthesizes a clean D5 -> A5 two-tone completion chime via Web Audio API. */
   private playCompletionChime(): void {
+    if (!this.soundEnabled()) return;
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -500,9 +580,9 @@ export class ProofStateService {
     }
   }
 
-  /** Plays chime and fires an OS/browser desktop notification when a proof finishes. */
   private notifyJobCompleted(title: string, jobNumber?: string): void {
     this.playCompletionChime();
+    if (!this.notificationsEnabled()) return;
 
     if (typeof Notification === 'undefined') return;
     const send = () => {
@@ -523,6 +603,49 @@ export class ProofStateService {
   // ==========================================================================
   // 8. USER MANAGEMENT (100% MYSQL BACKED) & ADMIN JOB SETTINGS / STALL CHECK
   // ==========================================================================
+  loadUserSettings(userId?: string): void {
+    const targetId = userId || this.currentUser()?.id;
+    if (!targetId) return;
+
+    this.api.getUserSettings(this.apiEndpoint(), targetId).subscribe({
+      next: (settings) => {
+        this.notificationsEnabled.set(settings.notificationsEnabled ?? true);
+        this.soundEnabled.set(settings.soundEnabled ?? true);
+        if (settings.theme) this.theme.set(settings.theme);
+        this.hideOtherUsersProofs.set(settings.hideOtherUsersProofs ?? false);
+        if (settings.timezoneId) this.timezoneId.set(settings.timezoneId);
+        if (settings.defaultProofMode) this.defaultProofMode.set(settings.defaultProofMode);
+      },
+      error: (err) => {
+        console.error('Failed to load user settings:', err);
+      },
+    });
+  }
+
+  saveUserSettings(): void {
+    const targetId = this.currentUser()?.id;
+    if (!targetId) return;
+
+    const payload: UserSettingsPayload = {
+      userId: targetId,
+      notificationsEnabled: this.notificationsEnabled(),
+      soundEnabled: this.soundEnabled(),
+      theme: this.theme(),
+      hideOtherUsersProofs: this.hideOtherUsersProofs(),
+      timezoneId: this.timezoneId(),
+      defaultProofMode: this.defaultProofMode(),
+    };
+
+    this.api.saveUserSettings(this.apiEndpoint(), targetId, payload).subscribe({
+      next: () => {
+        this.userSettingsModalOpen.set(false);
+      },
+      error: (err) => {
+        console.error('Failed to save user settings:', err);
+      },
+    });
+  }
+  
   loadUsersFromBackend(): void {
     this.api.getUsers(this.apiEndpoint()).subscribe({
       next: (serverUsers) => {

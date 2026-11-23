@@ -1,9 +1,9 @@
 /**
- * ============================================================================
- * FILE: src/app/proof-desk/proof-desk.component.ts
- * PURPOSE: Thin UI Presentation Component for Proof Desk
- *          Delegates state & API calls to ProofStateService and file exports to ExportService
- * ============================================================================
+- ============================================================================
+- FILE: src/app/proof-desk/proof-desk.component.ts
+- PURPOSE: Thin UI Presentation Component for Proof Desk
+-          Delegates state & API calls to ProofStateService and file exports to ExportService
+- ============================================================================
  */
 
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
@@ -27,6 +27,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   readonly Math = Math;
   readonly availableRoles: UserRole[] = ['Admin', 'Proofreader', 'Designer', 'Viewer'];
   readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
+
+  private analyticsRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   // Ephemeral UI feedback signals
   copySuccess = signal<boolean>(false);
@@ -58,6 +60,20 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   newUserRole = this.state.newUserRole;
   activeUsers = this.state.activeUsers;
   currentUser = this.state.currentUser;
+
+  // Per-User Settings Signals
+  userSettingsModalOpen = this.state.userSettingsModalOpen;
+  notificationsEnabled = this.state.notificationsEnabled;
+  soundEnabled = this.state.soundEnabled;
+  theme = this.state.theme;
+  hideOtherUsersProofs = this.state.hideOtherUsersProofs;
+  timezoneId = this.state.timezoneId;
+  defaultProofMode = this.state.defaultProofMode;
+
+  // Analytics Auto-Refresh Signals
+  analyticsAutoRefreshMinutes = this.state.analyticsAutoRefreshMinutes;
+  analyticsLiveSync = this.state.analyticsLiveSync;
+  lastAnalyticsRefreshUtc = this.state.lastAnalyticsRefreshUtc;
 
   filteredActiveUsers = computed(() => {
     const q = this.userSearchQuery().trim().toLowerCase();
@@ -178,10 +194,53 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.state.init();
+    this.startAnalyticsRefreshInterval();
   }
 
   ngOnDestroy(): void {
+    if (this.analyticsRefreshTimer) {
+      clearInterval(this.analyticsRefreshTimer);
+      this.analyticsRefreshTimer = null;
+    }
     this.state.destroy();
+  }
+
+  private startAnalyticsRefreshInterval(): void {
+    if (this.analyticsRefreshTimer) {
+      clearInterval(this.analyticsRefreshTimer);
+    }
+    const minutes = Math.max(1, this.analyticsAutoRefreshMinutes() || 5);
+    this.analyticsRefreshTimer = setInterval(() => {
+      if (this.activeView() === 'dashboard' && this.dashboardTab() === 'analytics') {
+        this.refreshAnalyticsNow();
+      }
+    }, minutes * 60_000);
+  }
+
+  // ==========================================================================
+  // USER SETTINGS & ANALYTICS SYNC ACTIONS
+  // ==========================================================================
+  openUserSettingsModal(): void {
+    this.closeAllDropdowns();
+    this.state.loadUserSettings();
+    this.userSettingsModalOpen.set(true);
+  }
+
+  closeUserSettingsModal(): void {
+    this.userSettingsModalOpen.set(false);
+  }
+
+  saveUserSettings(): void {
+    this.state.saveUserSettings();
+  }
+
+  toggleAnalyticsLiveSync(): void {
+    this.analyticsLiveSync.update((v) => !v);
+  }
+
+  refreshAnalyticsNow(): void {
+    this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
+    this.state.loadHistory();
   }
 
   // ==========================================================================

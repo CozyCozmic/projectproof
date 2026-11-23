@@ -22,6 +22,7 @@ import {
   QueueJobItem,
   ReassignProofOwnerRequest,
   UserRole,
+  UserSettingsPayload,
 } from '../models/api-contracts';
 
 @Injectable({ providedIn: 'root' })
@@ -189,5 +190,15 @@ export class ProofApiService {
   /** GET /api/changelog/git-commits — Fetches recent git commits for 1-click release drafting. */
   getRecentGitCommits(apiEndpoint: string): Observable<GitCommitSummary[]> {
     return this.http.get<GitCommitSummary[]>(`${this.base(apiEndpoint)}/api/changelog/git-commits`);
+  }
+
+    /** GET /api/users/{id}/settings — Loads per-user settings from USER_SETTINGS. */
+  getUserSettings(apiEndpoint: string, userId: string): Observable<UserSettingsPayload> {
+    return this.http.get<UserSettingsPayload>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`);
+  }
+
+  /** PUT /api/users/{id}/settings — Saves per-user settings to USER_SETTINGS. */
+  saveUserSettings(apiEndpoint: string, userId: string, payload: UserSettingsPayload): Observable<void> {
+    return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`, payload);
   }
 }
