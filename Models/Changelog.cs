@@ -11,7 +11,7 @@ public partial class Changelog
 
     public string Title { get; set; } = null!;
 
-    public string Category { get; set; } = "Feature";
+    public string Category { get; set; } = null!;
 
     public string SummaryNotes { get; set; } = null!;
 

@@ -3,7 +3,7 @@ using projectproof.Data;
 using projectproof.Models;
 using projectproof.Services;
 
-namespace projectproof.BackendServices;
+namespace projectproof.Services;
 
 public class QueueBackgroundWorker : BackgroundService
 {

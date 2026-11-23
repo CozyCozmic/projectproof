@@ -1,7 +1,7 @@
 using PDFtoImage;
 using SkiaSharp;
 
-namespace projectproof.BackendServices;
+namespace projectproof.Services;
 
 public sealed class PDFPageReader
 {

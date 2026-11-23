@@ -4,7 +4,6 @@ using Anthropic;
 using Anthropic.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using projectproof.BackendServices;
 using projectproof.Data;
 using projectproof.Models;
 using projectproof.Services;
@@ -215,6 +214,8 @@ app.MapPost("/api/proof", async (
 // ============================================================================
 // 2. PROOF RUNS (LIST, DETAIL, CHECKBOX PATCH, OWNER REASSIGN, DELETE)
 // ============================================================================
+
+//view all runs
 app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext db) =>
 {
     var query = db.ProofRuns
@@ -258,6 +259,7 @@ app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext d
     return Results.Ok(summaries);
 });
 
+//view specific run in detail
 app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 {
     var run = await db.ProofRuns
@@ -279,6 +281,7 @@ app.MapGet("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
     });
 });
 
+//update items of a run (checkbox)
 app.MapPatch("/api/proofruns/{id:int}/items", async (
     int id,
     PatchProofItemDto body,
@@ -321,6 +324,7 @@ app.MapPatch("/api/proofruns/{id:int}/owner", async (
     return Results.Ok();
 }).DisableAntiforgery();
 
+// delete a run
 app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 {
     var run = await db.ProofRuns
@@ -338,6 +342,8 @@ app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db) =>
 // ============================================================================
 // 3. USERS ENDPOINTS (Backed by APP_USER table in MySQL)
 // ============================================================================
+
+//
 app.MapGet("/api/users", async (AppDbContext db) =>
 {
     var users = await db.AppUsers
@@ -778,16 +784,6 @@ app.MapGet("/api/changelog/git-commits", async () =>
         return Results.Ok(Array.Empty<object>());
     }
 });
-
-
-
-
-
-
-
-
-
-
 
 app.Run();
 

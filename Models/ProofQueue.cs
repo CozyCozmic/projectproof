@@ -17,13 +17,13 @@ public partial class ProofQueue
 
     public DateTime? EndedAtUtc { get; set; }
 
-    public string Filepath { get; set; } = null!;
+    public string? Filepath { get; set; }
 
-    public string OriginalFilename { get; set; } = null!;
+    public string? OriginalFilename { get; set; }
 
     public int ProcessingPhase { get; set; }
 
-    public long? FileSize { get; set; }
+    public long? FileSizeBytes { get; set; }
 
     public virtual AppUser User { get; set; } = null!;
 }

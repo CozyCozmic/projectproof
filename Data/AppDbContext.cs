@@ -49,15 +49,15 @@ public partial class AppDbContext : DbContext
                 .ToTable("APP_SETTINGS");
 
             entity.Property(e => e.ApiEndpoint)
-                .HasMaxLength(50)
+                .HasColumnType("text")
                 .HasColumnName("API_ENDPOINT");
             entity.Property(e => e.AutocheckClient).HasColumnName("AUTOCHECK_CLIENT");
             entity.Property(e => e.BatchPdf).HasColumnName("BATCH_PDF");
             entity.Property(e => e.ClaudeModel)
-                .HasMaxLength(25)
+                .HasColumnType("text")
                 .HasColumnName("CLAUDE_MODEL");
             entity.Property(e => e.EngineMode)
-                .HasMaxLength(35)
+                .HasColumnType("text")
                 .HasColumnName("ENGINE_MODE");
             entity.Property(e => e.MaxToken).HasColumnName("MAX_TOKEN");
             entity.Property(e => e.RawJson).HasColumnName("RAW_JSON");
@@ -160,12 +160,12 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.EndedAtUtc)
                 .HasColumnType("datetime")
                 .HasColumnName("ENDED_AT_UTC");
-            entity.Property(e => e.FileSize).HasColumnName("FILE_SIZE");
+            entity.Property(e => e.FileSizeBytes).HasColumnName("FILE_SIZE_BYTES");
             entity.Property(e => e.Filepath)
-                .HasMaxLength(150)
+                .HasMaxLength(500)
                 .HasColumnName("FILEPATH");
             entity.Property(e => e.OriginalFilename)
-                .HasMaxLength(256)
+                .HasMaxLength(500)
                 .HasColumnName("ORIGINAL_FILENAME");
             entity.Property(e => e.ProcessingPhase)
                 .HasDefaultValueSql("'1'")
@@ -198,7 +198,7 @@ public partial class AppDbContext : DbContext
 
             entity.Property(e => e.RunId).HasColumnName("RUN_ID");
             entity.Property(e => e.ClientName)
-                .HasMaxLength(50)
+                .HasColumnType("text")
                 .HasColumnName("CLIENT_NAME");
             entity.Property(e => e.CreatedAtUtc)
                 .HasMaxLength(6)
@@ -209,7 +209,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.JobNum).HasColumnName("JOB_NUM");
             entity.Property(e => e.OutputTokens).HasColumnName("OUTPUT_TOKENS");
             entity.Property(e => e.ProjectName)
-                .HasMaxLength(50)
+                .HasColumnType("text")
                 .HasColumnName("PROJECT_NAME");
             entity.Property(e => e.ProofNum).HasColumnName("PROOF_NUM");
             entity.Property(e => e.ProofType)
