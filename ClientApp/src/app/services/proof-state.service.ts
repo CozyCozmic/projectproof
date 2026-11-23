@@ -200,11 +200,16 @@ export class ProofStateService {
   currentUserTokensUsed = computed(() => {
     const u = this.currentUser();
     if (!u) return 0;
-    const fromUser = u.inputTokens + u.outputTokens;
-    const fromHistory = this.proofHistory()
-      .filter((p) => p.createdByUser === u.name)
+
+    const todayStr = this.toLocalDateString(new Date());
+    return this.proofHistory()
+      .filter(
+        (p) =>
+          p.createdByUser === u.name &&
+          p.createdAtUtc &&
+          this.toLocalDateString(new Date(p.createdAtUtc)) === todayStr
+      )
       .reduce((sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0), 0);
-    return Math.max(fromUser, fromHistory);
   });
 
   isCurrentUserOverTokenLimit = computed(() => {
@@ -877,7 +882,6 @@ export class ProofStateService {
           createdAtUtc: this.ensureUtcIso(item.createdAtUtc),
         }));
 
-        // Trigger chime + desktop notification if a backend queue job just completed
         const prevMap = new Map(this.queueJobs().map((j) => [j.id, j.status]));
         for (const item of incoming) {
           const prevStatus = prevMap.get(item.id);
@@ -921,7 +925,7 @@ export class ProofStateService {
       const tokenCap = this.maxTokensPerUser();
       if (tokenCap > 0 && this.currentUserTokensUsed() >= tokenCap) {
         this.limitWarning.set(
-          `Token limit reached (${this.currentUserTokensUsed().toLocaleString()} / ${tokenCap.toLocaleString()} tokens). Ask an Admin to raise the limit in Dev Settings.`
+          `Daily token limit reached (${this.currentUserTokensUsed().toLocaleString()} / ${tokenCap.toLocaleString()} tokens today). Resets at midnight, or ask an Admin to raise the limit in Dev Settings.`
         );
         return;
       }

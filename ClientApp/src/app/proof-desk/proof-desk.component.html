@@ -1399,11 +1399,11 @@
               </div>
             </div>
 
-            <!-- Max Tokens per User Limiter -->
+            <!-- Max Tokens per User Daily Limiter -->
             <div class="dev-setting-card">
               <div class="dev-setting-info">
-                <strong>Max Claude Tokens per User</strong>
-                <p>Prevent any single non-Admin user from exceeding this cumulative token cap (0 = unlimited).</p>
+                <strong>Daily Claude Token Cap per User</strong>
+                <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
               </div>
               <div class="dev-endpoint-controls">
                 <input
@@ -1415,7 +1415,7 @@
                   [ngModel]="maxTokensPerUser()"
                   (ngModelChange)="updateMaxTokensPerUser($event)"
                 />
-                <span class="panel-sub">tokens</span>
+                <span class="panel-sub">tokens / day</span>
               </div>
             </div>
 
