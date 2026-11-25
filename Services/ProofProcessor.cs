@@ -7,6 +7,8 @@ using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Logging;
+using projectproof.Helpers;
+using projectproof.Endpoints;
 
 namespace projectproof.Services
 {

@@ -1,5 +1,7 @@
 using PDFtoImage;
 using SkiaSharp;
+using projectproof.Helpers;
+using projectproof.Endpoints;
 
 namespace projectproof.Services;
 

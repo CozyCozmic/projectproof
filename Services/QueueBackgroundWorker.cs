@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
 using projectproof.Hubs;
 using projectproof.Models;
+using projectproof.Helpers;
+using projectproof.Endpoints;
 
 namespace projectproof.Services;
 
