@@ -82,6 +82,9 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Email)
                 .HasMaxLength(50)
                 .HasColumnName("EMAIL");
+            entity.Property(e => e.GroupType)
+                .HasColumnType("enum('Designer','Proofreader','Admin','Viewer')")
+                .HasColumnName("GROUP_TYPE");
             entity.Property(e => e.IsAdmin).HasColumnName("IS_ADMIN");
         });
 

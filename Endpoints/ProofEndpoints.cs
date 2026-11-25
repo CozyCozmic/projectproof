@@ -2,10 +2,11 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
+using projectproof.Helpers;
 using projectproof.Hubs;
 using projectproof.Models;
 using projectproof.Services;
-using projectproof.Helpers;
+using static Microsoft.EntityFrameworkCore.DbLoggerCategory;
 
 namespace projectproof.Endpoints;
 
@@ -146,6 +147,31 @@ public static class ProofEndpoints
                 fileSizeMb = HelperMethods.FormatBytesToMb(run.FileSizeBytes),
                 result = HelperMethods.MapRunToProofFormat(run, items)
             });
+        });
+
+        //view runs from a specific group
+        app.MapGet("/api/proofruns/{group}", async (string group, AppDbContext db) =>
+        {
+            var runs = await db.ProofRuns
+                        .AsNoTracking()
+                        .Where(p => p.SubmittingUser.GroupType == group)
+                        .Select(p => new
+                        {
+                            id = p.RunId.ToString(),
+                            jobNumber = p.JobNum,
+                            clientName = p.ClientName,
+                            projectName = p.ProjectName,
+                            proofNumber = p.ProofNum,
+                            fileSizeMb = HelperMethods.FormatBytesToMb(p.FileSizeBytes),
+                            createdAtUtc = HelperMethods.AsUtc(p.CreatedAtUtc),
+                            createdByUser = p.SubmittingUser,
+                            timeElapsedMs = (long)(p.TimeElapsed),
+                            inputTokens = p.InputTokens,
+                            outputTokens = p.OutputTokens
+                        })
+                        .ToListAsync();
+
+            return Results.Ok(runs);
         });
 
         //update items of a run (checkbox)
