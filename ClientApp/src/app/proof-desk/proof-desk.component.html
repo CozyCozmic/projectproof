@@ -177,13 +177,16 @@
           @if (selectedFiles().length === 1) {
             <h2 class="selected-filename">{{ selectedFiles()[0].name }}</h2>
             <p class="selected-meta">{{ (selectedFiles()[0].size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
+          <div class="staged-batch-bar" (click)="$event.stopPropagation()"><span>{{ selectedFiles().length }} / {{ maxPdfsPerBatch() }} files &middot; {{ stagedTotalSizeMb() }} MB total</span><button type="button" class="staged-clear-btn" (click)="clearStagedFiles($event)">Clear</button></div>
           } @else if (selectedFiles().length > 1) {
             <h2 class="selected-filename">{{ selectedFiles().length }} files ready to queue</h2>
             <p class="selected-meta">Click Run Proof to process sequentially</p>
+          <div class="staged-batch-bar" (click)="$event.stopPropagation()"><span>{{ selectedFiles().length }} / {{ maxPdfsPerBatch() }} files &middot; {{ stagedTotalSizeMb() }} MB total</span><button type="button" class="staged-clear-btn" (click)="clearStagedFiles($event)">Clear</button></div>
           } @else {
             <h2>Drop a menu proof here</h2>
             <p>PDF from InDesign, or JPG/PNG page images &middot; Max {{ maxPdfsPerBatch() }} PDFs per batch</p>
           }
+          @if (selectedFiles().length > 0) {<div class="staged-file-list" (click)="$event.stopPropagation()">@for (file of selectedFiles(); track $index) {<div class="staged-file-chip"><span class="staged-ext-badge">{{ getFileExtBadge(file.name) }}</span><span class="staged-file-name" [title]="file.name">{{ file.name }}</span><span class="staged-file-size">{{ (file.size / 1024 / 1024).toFixed(2) }} MB</span><button type="button" class="staged-remove-btn" title="Remove file" aria-label="Remove file" (click)="removeStagedFile($index, $event)">&times;</button></div>}</div>}
         </div>
 
         <!-- Overload / Daily Token Limit Warning Banner -->

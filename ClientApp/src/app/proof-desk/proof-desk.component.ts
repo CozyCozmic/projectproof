@@ -531,10 +531,33 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   matchesRowFilter = (item: any) => this.state.matchesRowFilter(item);
   setDashboardRange = (r: any) => this.state.setDashboardRange(r);
 
+  stagedTotalSizeMb = computed(() => {
+    const bytes = this.selectedFiles().reduce((sum, f) => sum + (f?.size || 0), 0);
+    return (bytes / 1024 / 1024).toFixed(2);
+  });
+
+  getFileExtBadge(name: string): string {
+    const ext = (name || '').split('.').pop()?.toUpperCase() || 'FILE';
+    return ext === 'JPEG' ? 'JPG' : ext;
+  }
+
+  removeStagedFile(index: number, event?: Event): void {
+    event?.stopPropagation();
+    this.state.limitWarning.set(null);
+    this.selectedFiles.update((list) => list.filter((_, i) => i !== index));
+  }
+
+  clearStagedFiles(event?: Event): void {
+    event?.stopPropagation();
+    this.state.limitWarning.set(null);
+    this.selectedFiles.set([]);
+  }
+
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     if (input.files && input.files.length > 0) {
       this.state.setSelectedFilesWithBatchCheck(Array.from(input.files));
+      input.value = '';
     }
   }
 
