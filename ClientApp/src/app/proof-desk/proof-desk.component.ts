@@ -65,7 +65,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   userSettingsModalOpen = this.state.userSettingsModalOpen;
   notificationsEnabled = this.state.notificationsEnabled;
   soundEnabled = this.state.soundEnabled;
-  theme = this.state.theme;
+  theme = computed(() => (this.state.theme() || 'dark').toLowerCase());
+  setTheme(val: string): void { this.state.theme.set((val || 'dark').toLowerCase()); }
   hideOtherUsersProofs = this.state.hideOtherUsersProofs;
   timezoneId = this.state.timezoneId;
   defaultProofMode = this.state.defaultProofMode;
@@ -123,7 +124,117 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     const targetId = this.reassignTargetUserId();
     const match = this.activeUsers().find((u) => u.id === targetId);
     return match ? `${match.name} (${match.role})` : 'Select active user...';
+  })
+  currentUserTokensUsed = this.state.currentUserTokensUsed;
+  maxTokensPerUser = this.state.maxTokensPerUser;
+  isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
+
+  timezoneSearchQuery = signal<string>('');
+  highlightedTimezoneIdx = signal<number>(0);
+  modeSearchQuery = signal<string>('');
+  highlightedModeIdx = signal<number>(0);
+
+  readonly proofModeOptions: { value: 'standard' | 'prepress' | 'compare' | 'initial'; label: string; tag: string; disabled: boolean }[] = [
+    { value: 'standard', label: 'Standard proof', tag: 'Active', disabled: false },
+    { value: 'prepress', label: 'Pre-press (client files)', tag: 'Disabled', disabled: true },
+    { value: 'compare', label: 'Compare menus', tag: 'Disabled', disabled: true },
+    { value: 'initial', label: 'Initial proofread', tag: 'Disabled', disabled: true },
+  ];
+
+  readonly allTimezones: string[] = (() => {
+    try {
+      const supported = (Intl as any).supportedValuesOf?.('timeZone');
+      if (Array.isArray(supported) && supported.length > 0) return supported;
+    } catch {}
+    return ['America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Phoenix','America/Toronto','Europe/London','Europe/Berlin','Asia/Tokyo','UTC'];
+  })();
+
+  filteredTimezones = computed(() => {
+    const q = this.timezoneSearchQuery().trim().toLowerCase();
+    if (!q) return this.allTimezones.slice(0, 80);
+    return this.allTimezones.filter((tz) => tz.toLowerCase().includes(q)).slice(0, 80);
   });
+
+  filteredProofModes = computed(() => {
+    const q = this.modeSearchQuery().trim().toLowerCase();
+    if (!q) return this.proofModeOptions;
+    return this.proofModeOptions.filter((m) => m.label.toLowerCase().includes(q) || m.value.toLowerCase().includes(q));
+  });
+
+  selectedProofModeLabel = computed(() => {
+    const current = this.defaultProofMode();
+    return this.proofModeOptions.find((m) => m.value === current)?.label ?? 'Standard proof';
+  });
+
+  onTimezoneSearch(value: string): void {
+    this.timezoneSearchQuery.set(value);
+    this.highlightedTimezoneIdx.set(0);
+    this.openDropdown('pref-timezone');
+  }
+
+  pickTimezone(tz: string): void {
+    this.timezoneId.set(tz);
+    this.timezoneSearchQuery.set('');
+    this.closeAllDropdowns();
+  }
+
+  onTimezoneKeydown(event: KeyboardEvent): void {
+    const list = this.filteredTimezones();
+    if (this.openDropdownId() !== 'pref-timezone' && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      this.openDropdown('pref-timezone');
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedTimezoneIdx.update((i) => (i + 1) % list.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedTimezoneIdx.update((i) => (i - 1 + list.length) % list.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = list[this.highlightedTimezoneIdx()];
+      if (target) this.pickTimezone(target);
+    } else if (event.key === 'Escape') {
+      this.closeAllDropdowns();
+    }
+  }
+
+  onModeSearch(value: string): void {
+    this.modeSearchQuery.set(value);
+    this.highlightedModeIdx.set(0);
+    this.openDropdown('pref-mode');
+  }
+
+  pickProofMode(mode: { value: 'standard' | 'prepress' | 'compare' | 'initial'; disabled: boolean }): void {
+    if (mode.disabled || mode.value !== 'standard') return;
+    this.defaultProofMode.set('standard');
+    this.state.setMode('standard');
+    this.modeSearchQuery.set('');
+    this.closeAllDropdowns();
+  }
+
+  onModeKeydown(event: KeyboardEvent): void {
+    const list = this.filteredProofModes();
+    if (this.openDropdownId() !== 'pref-mode' && (event.key === 'ArrowDown' || event.key === 'Enter')) {
+      this.openDropdown('pref-mode');
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedModeIdx.update((i) => (i + 1) % list.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.length > 0) this.highlightedModeIdx.update((i) => (i - 1 + list.length) % list.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = list[this.highlightedModeIdx()];
+      if (target && !target.disabled) this.pickProofMode(target);
+    } else if (event.key === 'Escape') {
+      this.closeAllDropdowns();
+    }
+  };
 
   isAdmin = this.state.isAdmin;
   canRunProofs = this.state.canRunProofs;
@@ -172,10 +283,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   autoFlagClientConfirm = this.state.autoFlagClientConfirm;
   apiEndpoint = this.state.apiEndpoint;
   maxPdfsPerBatch = this.state.maxPdfsPerBatch;
-  maxTokensPerUser = this.state.maxTokensPerUser;
   stalledThresholdMinutes = this.state.stalledThresholdMinutes;
-  currentUserTokensUsed = this.state.currentUserTokensUsed;
-  isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
 
   modelPricingTier = this.state.modelPricingTier;
   activePricingRates = this.state.activePricingRates;

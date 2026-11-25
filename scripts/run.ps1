@@ -90,7 +90,7 @@ else {
 }
 
 Write-Host "==> Starting Angular dev server (ng serve -o)..." -ForegroundColor Cyan
-$NgProc = Start-Process -FilePath "npm" -ArgumentList @("--prefix", "ClientApp", "run", "start", "--", "-o") -WorkingDirectory $RepoRoot -PassThru
+$NgProc = Invoke-Native -Label "Building Angular bundle into wwwroot..." -Command { npm --prefix ClientApp run build }; Get-ChildItem wwwroot -Exclude favicon.ico -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force; Copy-Item -Path "ClientApp\dist\ClientApp\browser\*" -Destination "wwwroot" -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Test-Path "wwwroot\index.html")) { Copy-Item -Path "ClientApp\dist\ClientApp\*" -Destination "wwwroot" -Recurse -Force }
 
 try {
     Invoke-Native -Label "Starting Proof Desk (.NET 10)..." -Command {
@@ -98,8 +98,5 @@ try {
     }
 }
 finally {
-    if ($NgProc -and -not $NgProc.HasExited) {
-        Write-Host "==> Stopping Angular dev server..." -ForegroundColor DarkCyan
-        Stop-Process -Id $NgProc.Id -Force -ErrorAction SilentlyContinue
-    }
+    Get-Process node,projectproof -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

@@ -2099,3 +2099,4 @@ pre {
     min-width: 680px;
   }
 }
+.mode-tab.disabled-mode{opacity:.48;cursor:not-allowed;display:inline-flex;align-items:center;justify-content:center;gap:.35rem}.mode-disabled-pill{font-size:.6rem;font-weight:700;padding:.05rem .35rem;border-radius:4px;background:rgba(248,81,73,.16);color:#f85149}.combobox-option.option-disabled,.combobox-option:disabled{opacity:.45;cursor:not-allowed}.daily-token-header{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.35rem}.token-cap-badge{font-size:.72rem;font-weight:700;color:#58a6ff}.token-cap-badge.unlimited{color:#3fb950}.token-cap-badge.over{color:#f85149}.daily-token-track{width:100%;height:8px;background:#21262d;border-radius:999px;overflow:hidden}.daily-token-fill{height:100%;background:#58a6ff;border-radius:999px}.daily-token-fill.unlimited{background:#2ea043;opacity:.75}.daily-token-fill.over{background:#f85149}

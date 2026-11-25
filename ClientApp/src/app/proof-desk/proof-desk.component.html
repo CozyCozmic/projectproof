@@ -145,30 +145,9 @@
           >
             Standard proof
           </button>
-          <button
-            type="button"
-            class="mode-tab"
-            [class.active]="selectedMode() === 'prepress'"
-            (click)="setMode('prepress')"
-          >
-            Pre-press (client files)
-          </button>
-          <button
-            type="button"
-            class="mode-tab"
-            [class.active]="selectedMode() === 'compare'"
-            (click)="setMode('compare')"
-          >
-            Compare menus
-          </button>
-          <button
-            type="button"
-            class="mode-tab"
-            [class.active]="selectedMode() === 'initial'"
-            (click)="setMode('initial')"
-          >
-            Initial proofread
-          </button>
+          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Pre-press (client files)</span><span class="mode-disabled-pill">Disabled</span></button>
+          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Compare menus</span><span class="mode-disabled-pill">Disabled</span></button>
+          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Initial proofread</span><span class="mode-disabled-pill">Disabled</span></button>
         </div>
 
         <!-- Interactive Multi-File Drop Zone -->
@@ -1736,44 +1715,10 @@
             </label>
           </div>
 
-          <div class="user-setting-field">
-            <label class="search-field-label" for="pref-default-mode">Default Proof Mode</label>
-            <select
-              id="pref-default-mode"
-              class="dev-text-input user-setting-select"
-              [ngModel]="defaultProofMode()"
-              (ngModelChange)="defaultProofMode.set($event)"
-            >
-              <option value="standard">Standard proof</option>
-              <option value="prepress">Pre-press (client files)</option>
-              <option value="compare">Compare menus</option>
-              <option value="initial">Initial proofread</option>
-            </select>
-          </div>
-
-          <div class="user-setting-field">
-            <label class="search-field-label" for="pref-timezone">Timezone</label>
-            <input
-              id="pref-timezone"
-              type="text"
-              class="dev-text-input user-setting-select"
-              [ngModel]="timezoneId()"
-              (ngModelChange)="timezoneId.set($event)"
-            />
-          </div>
-
-          <div class="user-setting-field">
-            <label class="search-field-label" for="pref-theme">Theme</label>
-            <select
-              id="pref-theme"
-              class="dev-text-input user-setting-select"
-              [ngModel]="theme()"
-              (ngModelChange)="theme.set($event)"
-            >
-              <option value="dark">Dark</option>
-              <option value="midnight">Midnight</option>
-            </select>
-          </div>
+          <div class="user-setting-field"><div class="daily-token-header"><span class="search-field-label" style="margin-bottom:0;">Max Daily Tokens</span>@if (maxTokensPerUser() <= 0 || isAdmin()) {<span class="token-cap-badge unlimited">Unlimited ({{ currentUserTokensUsed() | number }} used today)</span>} @else {<span class="token-cap-badge" [class.over]="isCurrentUserOverTokenLimit()">{{ currentUserTokensUsed() | number }} / {{ maxTokensPerUser() | number }} ({{ Math.min(100, Math.round((currentUserTokensUsed() / maxTokensPerUser()) * 100)) }}%)</span>}</div><div class="daily-token-track">@if (maxTokensPerUser() > 0 && !isAdmin()) {<div class="daily-token-fill" [class.over]="isCurrentUserOverTokenLimit()" [style.width.%]="Math.min(100, (currentUserTokensUsed() / maxTokensPerUser()) * 100)"></div>} @else {<div class="daily-token-fill unlimited" style="width:100%;"></div>}</div></div>
+<div class="user-setting-field"><label class="search-field-label" for="pref-default-mode">Default Proof Mode</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-mode'"><input id="pref-default-mode" type="text" class="combobox-input" [placeholder]="selectedProofModeLabel()" [ngModel]="modeSearchQuery()" (ngModelChange)="onModeSearch($event)" (focus)="openDropdown('pref-mode')" (keydown)="onModeKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle proof modes" (click)="toggleDropdown('pref-mode')">&#9662;</button></div>@if (openDropdownId() === 'pref-mode') {<div class="combobox-menu" role="listbox">@for (m of filteredProofModes(); track m.value) {<button type="button" class="combobox-option" [class.selected]="defaultProofMode() === m.value" [class.highlighted]="highlightedModeIdx() === $index" [class.option-disabled]="m.disabled" [disabled]="m.disabled" (mouseenter)="!m.disabled && highlightedModeIdx.set($index)" (click)="pickProofMode(m)"><span class="option-primary-label">{{ m.label }}</span><span class="role-chip" [class.removed-chip]="m.disabled">{{ m.tag }}</span></button>}</div>}</div></div>
+<div class="user-setting-field"><label class="search-field-label" for="pref-timezone">Timezone</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-timezone'"><input id="pref-timezone" type="text" class="combobox-input" [placeholder]="timezoneId() || 'Search timezone...'" [ngModel]="timezoneSearchQuery()" (ngModelChange)="onTimezoneSearch($event)" (focus)="openDropdown('pref-timezone')" (keydown)="onTimezoneKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle timezones" (click)="toggleDropdown('pref-timezone')">&#9662;</button></div>@if (openDropdownId() === 'pref-timezone') {<div class="combobox-menu" role="listbox">@for (tz of filteredTimezones(); track tz) {<button type="button" class="combobox-option" [class.selected]="timezoneId() === tz" [class.highlighted]="highlightedTimezoneIdx() === $index" (mouseenter)="highlightedTimezoneIdx.set($index)" (click)="pickTimezone(tz)"><span class="option-primary-label">{{ tz }}</span></button>}</div>}</div></div>
+<div class="user-setting-field"><label class="search-field-label" for="pref-theme">Theme</label><select id="pref-theme" class="dev-text-input user-setting-select" [ngModel]="theme()" (ngModelChange)="setTheme($event)"><option value="dark">Dark</option></select></div>
         </div>
 
         <div class="modal-footer">

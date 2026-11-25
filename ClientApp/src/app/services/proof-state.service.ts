@@ -526,7 +526,50 @@ export class ProofStateService {
     );
 
     this.syncSubs.add(
-      this.sync.queueUpdated$.subscribe(() => {
+      this.sync.queueUpdated$.subscribe((evt: any) => {
+        const targetId =
+          evt?.id || (evt?.queueId !== undefined && evt?.queueId !== null ? `db-q-${evt.queueId}` : '');
+
+        if (evt?.status === 'deleted') {
+          if (targetId) {
+            this.pendingWatchQueueIds.delete(targetId);
+            this.queueJobs.update((list) => list.filter((j) => j.id !== targetId));
+          }
+          const stillActive = this.queueJobs().some((j) =>
+            ['queued', 'splitting', 'analyzing'].includes(j.status)
+          );
+          if (!stillActive && this.pendingWatchQueueIds.size === 0) {
+            this.isLoading.set(false);
+            this.stopLoadingStages();
+            this.stopQueuePolling();
+            this.statusMessage.set('Ready');
+          }
+          return;
+        }
+
+        if (targetId && evt?.status) {
+          this.queueJobs.update((list) =>
+            list.map((j) =>
+              j.id === targetId
+                ? {
+                    ...j,
+                    status: evt.status,
+                    stageLabel: evt.stageLabel ?? j.stageLabel,
+                    progressPct:
+                      evt.status === 'queued'
+                        ? 15
+                        : evt.status === 'analyzing'
+                          ? 65
+                          : evt.status === 'completed'
+                            ? 100
+                            : j.progressPct,
+                    errorMessage: evt.status === 'queued' ? undefined : j.errorMessage,
+                  }
+                : j
+            )
+          );
+        }
+
         this.fetchBackendQueue();
       })
     );
@@ -908,7 +951,8 @@ export class ProofStateService {
   }
 
   setMode(mode: ProofMode): void {
-    this.selectedMode.set(mode);
+    if (mode !== 'standard') return;
+    this.selectedMode.set('standard');
   }
 
   toggleFilter(filter: IssueFilter): void {
