@@ -96,6 +96,11 @@ export class ProofStateService {
   reassignTargetUserId = signal<string>('');
 
   private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private queuePollTimer: ReturnType<typeof setInterval> | null = null;
+  private pendingWatchQueueIds = new Set<string>();
+  private autoLoadedProofIds = new Set<string>();
+  private inFlightProofLoads = new Set<string>();
+  private analyticsRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   // ==========================================================================
   // 4. ACTIVE PROOF & TEAM LIBRARY STATE
@@ -492,6 +497,8 @@ export class ProofStateService {
 
   destroy(): void {
     this.stopLoadingStages();
+    this.stopQueuePolling();
+    this.stopAnalyticsAutoRefresh();
     this.syncSubs.unsubscribe();
     this.syncSubs = new Subscription();
     void this.sync.disconnect();
@@ -867,6 +874,8 @@ export class ProofStateService {
     if (!this.isAdmin()) return;
 
     this.stopLoadingStages();
+    this.stopQueuePolling();
+    this.stopAnalyticsAutoRefresh();
     this.isLoading.set(false);
     this.statusMessage.set('Queue halted and cleared by Admin.');
 
@@ -987,6 +996,8 @@ export class ProofStateService {
     }
 
     this.stopLoadingStages();
+    this.stopQueuePolling();
+    this.stopAnalyticsAutoRefresh();
     this.statusTimer = setInterval(() => {
       idx = Math.min(idx + 1, stages.length - 1);
       this.loadingStageIndex.set(idx);
@@ -1014,6 +1025,68 @@ export class ProofStateService {
     );
   }
 
+  private startQueuePolling(): void {
+    if (this.queuePollTimer) return;
+    this.queuePollTimer = setInterval(() => {
+      this.fetchBackendQueue();
+    }, 3000);
+  }
+
+  private stopQueuePolling(): void {
+    if (this.queuePollTimer) {
+      clearInterval(this.queuePollTimer);
+      this.queuePollTimer = null;
+    }
+  }
+
+  private startAnalyticsAutoRefresh(): void {
+    this.stopAnalyticsAutoRefresh();
+    const minutes = Math.max(1, Number(this.analyticsAutoRefreshMinutes()) || 5);
+    this.analyticsRefreshTimer = setInterval(() => {
+      if (!this.analyticsLiveSync()) return;
+      this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
+      this.loadHistory();
+    }, minutes * 60 * 1000);
+  }
+
+  private stopAnalyticsAutoRefresh(): void {
+    if (this.analyticsRefreshTimer) {
+      clearInterval(this.analyticsRefreshTimer);
+      this.analyticsRefreshTimer = null;
+    }
+  }
+
+  private loadCompletedProofRun(proofId: string, fallbackTitle?: string): void {
+    if (!proofId || this.autoLoadedProofIds.has(proofId) || this.inFlightProofLoads.has(proofId)) return;
+    this.autoLoadedProofIds.add(proofId);
+    this.inFlightProofLoads.add(proofId);
+
+    this.activeProofId.set(proofId);
+    this.activeFilter.set('all');
+    this.statusMessage.set(`Loading completed proof${fallbackTitle ? ' (' + fallbackTitle + ')' : ''}...`);
+
+    this.api.getProofById(this.apiEndpoint(), proofId).subscribe({
+      next: (data) => {
+        this.inFlightProofLoads.delete(proofId);
+        const normalized = this.normalizeProofResult(data.result);
+        this.proofResult.set(normalized);
+        this.activeProofTimestamp.set(this.ensureUtcIso(data.createdAtUtc) || new Date().toISOString());
+        this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
+        this.isLoading.set(false);
+        this.stopLoadingStages();
+        this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
+        this.loadHistory();
+        this.loadUsersFromBackend();
+      },
+      error: (err) => {
+        this.inFlightProofLoads.delete(proofId);
+        console.error('Failed to load completed proof run:', err);
+        this.isLoading.set(false);
+        this.stopLoadingStages();
+      },
+    });
+  }
+
   fetchBackendQueue(): void {
     this.api.getQueue(this.apiEndpoint()).subscribe({
       next: (serverItems) => {
@@ -1024,10 +1097,21 @@ export class ProofStateService {
         }));
 
         const prevMap = new Map(this.queueJobs().map((j) => [j.id, j.status]));
+        let completedJobToLoad: QueueJobItem | null = null;
+        let failedJobToReport: QueueJobItem | null = null;
+
         for (const item of incoming) {
           const prevStatus = prevMap.get(item.id);
           if (prevStatus && prevStatus !== 'completed' && item.status === 'completed') {
             this.notifyJobCompleted(item.projectName || item.fileName, item.jobNumber);
+          }
+
+          if (item.status === 'completed' && item.proofId && this.pendingWatchQueueIds.has(item.id)) {
+            this.pendingWatchQueueIds.delete(item.id);
+            completedJobToLoad = item;
+          } else if (item.status === 'failed' && this.pendingWatchQueueIds.has(item.id)) {
+            this.pendingWatchQueueIds.delete(item.id);
+            failedJobToReport = item;
           }
         }
 
@@ -1040,8 +1124,26 @@ export class ProofStateService {
           byId.set(item.id, item);
         }
 
-        this.queueJobs.set(Array.from(byId.values()));
+        const merged = Array.from(byId.values());
+        this.queueJobs.set(merged);
         this.syncHistoryIntoQueueLibrary(this.proofHistory());
+
+        const anyActive = merged.some((j) => ['queued', 'splitting', 'analyzing'].includes(j.status));
+        if (!anyActive && this.pendingWatchQueueIds.size === 0) {
+          this.stopQueuePolling();
+    this.stopAnalyticsAutoRefresh();
+        }
+
+        if (completedJobToLoad?.proofId) {
+          this.activeView.set('workspace');
+          this.loadCompletedProofRun(completedJobToLoad.proofId, completedJobToLoad.projectName || completedJobToLoad.fileName);
+        } else if (failedJobToReport) {
+          this.isLoading.set(false);
+          this.stopLoadingStages();
+          this.limitWarning.set(
+            failedJobToReport.errorMessage || `Queue job failed for ${failedJobToReport.fileName}. Open Proof Queue to retry.`
+          );
+        }
       },
       error: (err) => console.error('Failed to fetch queue:', err),
     });
@@ -1073,55 +1175,98 @@ export class ProofStateService {
     }
 
     const activeUser = this.currentUser();
+    const phase = this.pipelinePhase();
     const now = new Date().toISOString();
 
-    const newJobs: QueueJobItem[] = files.map((file, idx) => ({
+    const tempJobs: QueueJobItem[] = files.map((file, idx) => ({
       id: `upload-q-${Date.now()}-${idx}`,
       fileName: file.name,
       fileSizeMb: (file.size / 1024 / 1024).toFixed(2),
       mode: this.selectedMode(),
       status: 'queued',
-      stageLabel: 'Waiting in queue...',
-      progressPct: 8,
+      stageLabel: 'Uploading to queue...',
+      progressPct: 10,
       submittedBy: activeUser?.name || 'Team',
       createdAtUtc: now,
-      file,
     }));
 
-    this.queueJobs.update((existing) => [...newJobs, ...existing]);
+    this.queueJobs.update((existing) => [...tempJobs, ...existing]);
     this.selectedFiles.set([]);
+    this.isLoading.set(true);
+    this.activeFilter.set('all');
+    this.statusMessage.set(
+      files.length === 1
+        ? `Uploading ${files[0].name} to background queue...`
+        : `Queueing ${files.length} proofs in background worker...`
+    );
 
-    if (newJobs.length > 1) {
+    if (files.length > 1) {
       this.activeView.set('queue');
     }
 
-    if (!this.isLoading()) {
-      this.processNextQueuedJob();
-    }
+    files.forEach((file, idx) => {
+      const tempId = tempJobs[idx].id;
+      this.api
+        .enqueueProof(this.apiEndpoint(), {
+          file,
+          phase,
+          user: activeUser,
+        })
+        .subscribe({
+          next: (created) => {
+            const backendId = created.id || `db-q-${created.queueId}`;
+            this.queueJobs.update((list) =>
+              list.map((item) =>
+                item.id === tempId
+                  ? {
+                      ...item,
+                      id: backendId,
+                      status: 'queued',
+                      stageLabel: created.stageLabel || 'Waiting',
+                      progressPct: 15,
+                      fileSizeMb: created.fileSizeMb ?? item.fileSizeMb,
+                    }
+                  : item
+              )
+            );
+            this.pendingWatchQueueIds.add(backendId);
+            this.statusMessage.set(`Queued (${file.name}) — waiting for background worker...`);
+            this.startQueuePolling();
+            this.fetchBackendQueue();
+          },
+          error: (err) => {
+            console.error('Failed to enqueue proof:', err);
+            this.updateQueueJob(tempId, {
+              status: 'failed',
+              stageLabel: 'Failed to enqueue',
+              progressPct: 100,
+              errorMessage: err?.error?.detail || err?.error || err?.message || 'Queue upload failed',
+            });
+            this.isLoading.set(false);
+            this.stopLoadingStages();
+            this.limitWarning.set(
+              typeof err?.error === 'string'
+                ? err.error
+                : err?.error?.detail || err?.message || 'Failed to enqueue proof.'
+            );
+          },
+        });
+    });
   }
 
   retryQueueJob(jobId: string): void {
     if (jobId.startsWith('db-q-')) {
       const numericId = Number(jobId.replace('db-q-', ''));
       this.api.retryQueueJob(this.apiEndpoint(), numericId).subscribe({
-        next: () => this.fetchBackendQueue(),
+        next: () => {
+          this.pendingWatchQueueIds.add(jobId);
+          this.isLoading.set(true);
+          this.statusMessage.set('Re-queued job — waiting for background worker...');
+          this.startQueuePolling();
+          this.fetchBackendQueue();
+        },
         error: (err) => console.error('Failed to retry queue job in MySQL:', err),
       });
-      return;
-    }
-
-    const job = this.queueJobs().find((j) => j.id === jobId);
-    if (!job || !job.file) return;
-
-    this.updateQueueJob(jobId, {
-      status: 'queued',
-      stageLabel: 'Re-queued for processing...',
-      progressPct: 8,
-      errorMessage: undefined,
-    });
-
-    if (!this.isLoading()) {
-      this.processNextQueuedJob();
     }
   }
 
@@ -1143,73 +1288,6 @@ export class ProofStateService {
       });
     }
   }
-
-  private processNextQueuedJob(): void {
-    const nextJob = [...this.queueJobs()]
-      .reverse()
-      .find((j) => j.status === 'queued' && j.file);
-    if (!nextJob || !nextJob.file) {
-      this.isLoading.set(false);
-      this.stopLoadingStages();
-      return;
-    }
-
-    const activeUser = this.currentUser();
-    this.isLoading.set(true);
-    this.activeFilter.set('all');
-    this.startLoadingStages(this.pipelinePhase() === 2, nextJob.id);
-
-    this.api
-      .submitProof(this.apiEndpoint(), {
-        file: nextJob.file,
-        mode: nextJob.mode,
-        phase: this.pipelinePhase(),
-        user: activeUser,
-      })
-      .subscribe({
-        next: (res) => {
-          this.stopLoadingStages();
-          const normalized = this.normalizeProofResult(res.result);
-          const proofId = res.id;
-          const createdAtUtc = this.ensureUtcIso(res.createdAtUtc) || new Date().toISOString();
-
-          this.updateQueueJob(nextJob.id, {
-            status: 'completed',
-            stageLabel: 'Saved to MySQL',
-            progressPct: 100,
-            proofId,
-            jobNumber: normalized.job,
-            clientName: normalized.client,
-            projectName: normalized.project,
-            file: undefined,
-          });
-
-          this.activeProofId.set(proofId);
-          this.activeProofTimestamp.set(createdAtUtc);
-          this.proofResult.set(normalized);
-          this.rawJsonDump.set(JSON.stringify(res, null, 2));
-
-          this.notifyJobCompleted(normalized.project || nextJob.fileName, normalized.job);
-
-          this.loadHistory();
-          this.loadUsersFromBackend();
-          this.processNextQueuedJob();
-        },
-        error: (err) => {
-          console.error('Proof run failed:', err);
-          this.stopLoadingStages();
-          this.updateQueueJob(nextJob.id, {
-            status: 'failed',
-            stageLabel: 'Failed — check backend logs',
-            progressPct: 100,
-            errorMessage: err?.error?.detail || err?.message || 'Backend error',
-          });
-          this.statusMessage.set('Error processing proof. Check backend logs.');
-          this.processNextQueuedJob();
-        },
-      });
-  }
-
   // ==========================================================================
   // 11. PROOF HISTORY & ITEM CHECKBOXES (100% MYSQL PERSISTENCE)
   // ==========================================================================

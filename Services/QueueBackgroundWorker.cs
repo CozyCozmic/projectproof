@@ -1,20 +1,25 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
+using projectproof.Hubs;
 using projectproof.Models;
-using projectproof.Services;
 
 namespace projectproof.Services;
 
 public class QueueBackgroundWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IHubContext<ProofSyncHub> _hubContext;
     private readonly ILogger<QueueBackgroundWorker> _logger;
 
     public QueueBackgroundWorker(
         IServiceScopeFactory scopeFactory,
+        IHubContext<ProofSyncHub> hubContext,
         ILogger<QueueBackgroundWorker> logger)
     {
         _scopeFactory = scopeFactory;
+        _hubContext = hubContext;
         _logger = logger;
     }
 
@@ -67,6 +72,14 @@ public class QueueBackgroundWorker : BackgroundService
         queueEntry.StartedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
 
+        await _hubContext.Clients.All.SendAsync("QueueUpdated", new
+        {
+            queueId = queueEntry.QueueId,
+            id = $"db-q-{queueEntry.QueueId}",
+            status = "analyzing",
+            stageLabel = "Running"
+        }, cancellationToken);
+
         _logger.LogInformation("Starting job {QueueId} for file {File}", queueEntry.QueueId, queueEntry.OriginalFilename);
 
         try
@@ -79,6 +92,9 @@ public class QueueBackgroundWorker : BackgroundService
             }
 
             byte[] pdfBytes = await File.ReadAllBytesAsync(pdfPath, cancellationToken);
+            long resolvedBytes = queueEntry.FileSizeBytes is > 0
+                ? queueEntry.FileSizeBytes.Value
+                : pdfBytes.LongLength;
 
             var result = await processor.ProcessAsync(
                 pdfBytes,
@@ -89,6 +105,16 @@ public class QueueBackgroundWorker : BackgroundService
             var proofData = result.result;
             string clientName = string.IsNullOrWhiteSpace(proofData.client) ? "Unknown Client" : proofData.client;
             string projectName = string.IsNullOrWhiteSpace(proofData.project) ? queueEntry.OriginalFilename : proofData.project;
+
+            string verifiedTermsJson = JsonSerializer.Serialize(new
+            {
+                checkedSummary = proofData.Checked ?? "",
+                whyMap = new
+                {
+                    mustFix = proofData.mustFix.Select(m => m.why ?? "").ToList(),
+                    consistency = proofData.consistency.Select(c => c.why ?? "").ToList()
+                }
+            });
 
             var proofRun = new ProofRun
             {
@@ -102,6 +128,8 @@ public class QueueBackgroundWorker : BackgroundService
                 TimeElapsed = Math.Round((decimal)result.time_elapsed_ms, 2),
                 InputTokens = (int)result.input_tokens,
                 OutputTokens = (int)result.output_tokens,
+                FileSizeBytes = resolvedBytes,
+                VerifiedTermsJson = verifiedTermsJson,
                 CreatedAtUtc = DateTime.UtcNow
             };
 
@@ -117,6 +145,24 @@ public class QueueBackgroundWorker : BackgroundService
 
             await db.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Successfully saved ProofRun {RunId} for queued job {QueueId}", proofRun.RunId, queueEntry.QueueId);
+
+            await _hubContext.Clients.All.SendAsync("QueueUpdated", new
+            {
+                queueId = queueEntry.QueueId,
+                id = $"db-q-{queueEntry.QueueId}",
+                status = "completed",
+                stageLabel = "Completed",
+                proofId = proofRun.RunId.ToString()
+            }, cancellationToken);
+
+            await _hubContext.Clients.All.SendAsync("ProofCompleted", new
+            {
+                proofId = proofRun.RunId.ToString(),
+                jobNumber = proofRun.JobNum?.ToString(),
+                clientName = proofRun.ClientName,
+                projectName = proofRun.ProjectName,
+                fileSizeMb = resolvedBytes > 0 ? (resolvedBytes / 1024.0 / 1024.0).ToString("0.00") : null
+            }, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -136,6 +182,14 @@ public class QueueBackgroundWorker : BackgroundService
                     failedEntry.EndedAtUtc = DateTime.UtcNow;
                     await db.SaveChangesAsync(cancellationToken);
                 }
+
+                await _hubContext.Clients.All.SendAsync("QueueUpdated", new
+                {
+                    queueId = queueEntry.QueueId,
+                    id = $"db-q-{queueEntry.QueueId}",
+                    status = "failed",
+                    stageLabel = "Failed"
+                }, cancellationToken);
             }
             catch (Exception statusEx)
             {

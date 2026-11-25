@@ -1,32 +1,7 @@
-#!/usr/bin/env bash
-set -euo pipefail
+$shPath = Join-Path (Get-Location) "scripts\run.sh"
+$shRaw = [System.IO.File]::ReadAllText($shPath)
 
-export PATH="/usr/bin:/bin:${PATH:-}"
-
-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
-if [[ "$SCRIPT_DIR" == "${BASH_SOURCE[0]}" ]]; then
-    SCRIPT_DIR="."
-fi
-
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$REPO_ROOT" || exit 1
-
-if ! command -v dotnet >/dev/null 2>&1; then
-    echo "Error: .NET SDK (net10.0) is not installed or not in PATH." >&2
-    exit 1
-fi
-
-if ! command -v npm >/dev/null 2>&1; then
-    echo "Error: Node.js / npm is not installed or not in PATH." >&2
-    exit 1
-fi
-
-echo "==> Restoring locked .NET packages..."
-dotnet restore --locked-mode
-
-echo "==> Installing locked Angular packages..."
-npm --prefix ClientApp ci
-
+$oldShBlock = @'
 echo "==> Building Angular production bundle..."
 npm --prefix ClientApp run build
 
@@ -43,3 +18,26 @@ cp -R "$BROWSER_DIST/." "$WWW_ROOT/"
 
 echo "==> Starting Proof Desk (.NET 10)..."
 dotnet run --no-restore
+'@
+
+$newShBlock = @'
+echo "==> Starting Angular dev server (ng serve -o)..."
+npm --prefix ClientApp run start -- -o &
+NG_PID=$!
+
+cleanup() {
+    if kill -0 "$NG_PID" 2>/dev/null; then
+        echo "==> Stopping Angular dev server..."
+        kill "$NG_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
+
+echo "==> Starting Proof Desk (.NET 10)..."
+dotnet run --no-restore
+'@
+
+if ($shRaw.Contains($oldShBlock)) {
+    [System.IO.File]::WriteAllText($shPath, $shRaw.Replace($oldShBlock, $newShBlock))
+}
+wsl bash -n scripts/run.sh

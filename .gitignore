@@ -10,3 +10,7 @@ appsettings.Development.json
 # Generated Angular & .NET static web assets
 ClientApp/dist/
 wwwroot/*
+
+# Runtime uploaded proofs
+App_Data/
+*.pdf

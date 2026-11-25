@@ -37,7 +37,7 @@ export class ProofApiService {
   // 1. PROOF RUNS & CORRECTIONS SHEET ENDPOINTS
   // ==========================================================================
 
-  /** POST /api/proof — Uploads PDF, runs Claude, and saves PROOF_RUN + PROOF_ITEM to MySQL. */
+  /** POST /api/proof â€” Uploads PDF, runs Claude, and saves PROOF_RUN + PROOF_ITEM to MySQL. */
   submitProof(
     apiEndpoint: string,
     payload: {
@@ -59,7 +59,7 @@ export class ProofApiService {
     return this.http.post<ProofDetailResponse>(`${this.base(apiEndpoint)}/api/proof`, formData);
   }
 
-  /** GET /api/proofruns — Retrieves all saved proof summaries from MySQL. */
+  /** GET /api/proofruns â€” Retrieves all saved proof summaries from MySQL. */
   getProofs(apiEndpoint: string, from?: string, to?: string): Observable<ProofSummary[]> {
     let params = new HttpParams();
     if (from) params = params.set('from', from);
@@ -67,12 +67,12 @@ export class ProofApiService {
     return this.http.get<ProofSummary[]>(`${this.base(apiEndpoint)}/api/proofruns`, { params });
   }
 
-  /** GET /api/proofruns/{id} — Loads full corrections sheet + checkbox states from MySQL. */
+  /** GET /api/proofruns/{id} â€” Loads full corrections sheet + checkbox states from MySQL. */
   getProofById(apiEndpoint: string, id: string): Observable<ProofDetailResponse> {
     return this.http.get<ProofDetailResponse>(`${this.base(apiEndpoint)}/api/proofruns/${id}`);
   }
 
-  /** PATCH /api/proofruns/{id}/items — Persists DONE / HALLUC. / CLIENT ticks in MySQL. */
+  /** PATCH /api/proofruns/{id}/items â€” Persists DONE / HALLUC. / CLIENT ticks in MySQL. */
   patchProofItem(
     apiEndpoint: string,
     proofId: string,
@@ -84,7 +84,7 @@ export class ProofApiService {
     );
   }
 
-  /** PATCH /api/proofruns/{id}/owner — Updates SUBMITTING_USER_ID in MySQL. */
+  /** PATCH /api/proofruns/{id}/owner â€” Updates SUBMITTING_USER_ID in MySQL. */
   reassignProofOwner(
     apiEndpoint: string,
     proofId: string,
@@ -96,7 +96,7 @@ export class ProofApiService {
     );
   }
 
-  /** DELETE /api/proofruns/{id} — Deletes a proof run and its items from MySQL. */
+  /** DELETE /api/proofruns/{id} â€” Deletes a proof run and its items from MySQL. */
   deleteProof(apiEndpoint: string, id: string): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/proofruns/${id}`);
   }
@@ -104,23 +104,42 @@ export class ProofApiService {
   // ==========================================================================
   // 2. BACKGROUND QUEUE ENDPOINTS (PROOF_QUEUE)
   // ==========================================================================
-
+  /** POST /api/queue - Uploads PDF to disk and creates a Waiting row in PROOF_QUEUE. */
+  enqueueProof(
+    apiEndpoint: string,
+    payload: {
+      file: File;
+      phase: 1 | 2;
+      user?: AppUser | null;
+    }
+  ): Observable<{ id: string; queueId: number; status: string; stageLabel: string; fileSizeMb?: string | null }> {
+    const formData = new FormData();
+    formData.append('file', payload.file);
+    formData.append('phase', String(payload.phase));
+    if (payload.user?.id) {
+      formData.append('userId', payload.user.id);
+    }
+    return this.http.post<{ id: string; queueId: number; status: string; stageLabel: string; fileSizeMb?: string | null }>(
+      `${this.base(apiEndpoint)}/api/queue`,
+      formData
+    );
+  }
   /** GET /api/queue — Fetches background queue statuses from PROOF_QUEUE in MySQL. */
   getQueue(apiEndpoint: string): Observable<QueueJobItem[]> {
     return this.http.get<QueueJobItem[]>(`${this.base(apiEndpoint)}/api/queue`);
   }
 
-  /** POST /api/queue/{id}/retry — Resets a Failed queue job back to Waiting in MySQL. */
+  /** POST /api/queue/{id}/retry â€” Resets a Failed queue job back to Waiting in MySQL. */
   retryQueueJob(apiEndpoint: string, queueId: number): Observable<void> {
     return this.http.post<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}/retry`, {});
   }
 
-  /** DELETE /api/queue/{id} — Deletes a single queue entry from PROOF_QUEUE in MySQL. */
+  /** DELETE /api/queue/{id} â€” Deletes a single queue entry from PROOF_QUEUE in MySQL. */
   deleteQueueJob(apiEndpoint: string, queueId: number): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}`);
   }
 
-  /** DELETE /api/queue — Admin: Halts and removes all rows from PROOF_QUEUE in MySQL. */
+  /** DELETE /api/queue â€” Admin: Halts and removes all rows from PROOF_QUEUE in MySQL. */
   clearQueue(apiEndpoint: string): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue`);
   }
@@ -129,22 +148,22 @@ export class ProofApiService {
   // 3. USER REGISTRY ENDPOINTS (APP_USER)
   // ==========================================================================
 
-  /** GET /api/users — Loads registered users from APP_USER in MySQL. */
+  /** GET /api/users â€” Loads registered users from APP_USER in MySQL. */
   getUsers(apiEndpoint: string): Observable<AppUser[]> {
     return this.http.get<AppUser[]>(`${this.base(apiEndpoint)}/api/users`);
   }
 
-  /** POST /api/users — Creates a new user in APP_USER in MySQL. */
+  /** POST /api/users â€” Creates a new user in APP_USER in MySQL. */
   createUser(apiEndpoint: string, payload: { name: string; role: UserRole }): Observable<AppUser> {
     return this.http.post<AppUser>(`${this.base(apiEndpoint)}/api/users`, payload);
   }
 
-  /** PUT /api/users/{id} — Updates user name or role in APP_USER in MySQL. */
+  /** PUT /api/users/{id} â€” Updates user name or role in APP_USER in MySQL. */
   updateUser(apiEndpoint: string, id: string, payload: { name?: string; role?: UserRole }): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${id}`, payload);
   }
 
-  /** DELETE /api/users/{id} — Deletes a user from APP_USER in MySQL. */
+  /** DELETE /api/users/{id} â€” Deletes a user from APP_USER in MySQL. */
   deleteUser(apiEndpoint: string, id: string): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/users/${id}`);
   }
@@ -153,12 +172,12 @@ export class ProofApiService {
   // 4. GLOBAL SETTINGS ENDPOINTS (APP_SETTINGS)
   // ==========================================================================
 
-  /** GET /api/settings — Loads global dev/admin settings from menuchecker.APP_SETTINGS. */
+  /** GET /api/settings â€” Loads global dev/admin settings from menuchecker.APP_SETTINGS. */
   getSettings(apiEndpoint: string): Observable<AppSettingsPayload> {
     return this.http.get<AppSettingsPayload>(`${this.base(apiEndpoint)}/api/settings`);
   }
 
-  /** PUT /api/settings — Saves global dev/admin settings to menuchecker.APP_SETTINGS. */
+  /** PUT /api/settings â€” Saves global dev/admin settings to menuchecker.APP_SETTINGS. */
   saveSettings(apiEndpoint: string, payload: AppSettingsPayload): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/settings`, payload);
   }
@@ -167,37 +186,37 @@ export class ProofApiService {
   // 5. SYSTEM CHANGELOG & GIT COMMIT ENDPOINTS (menuchecker.CHANGELOG)
   // ==========================================================================
 
-  /** GET /api/changelog — Loads release history from menuchecker.CHANGELOG. */
+  /** GET /api/changelog â€” Loads release history from menuchecker.CHANGELOG. */
   getChangelog(apiEndpoint: string): Observable<ChangelogItem[]> {
     return this.http.get<ChangelogItem[]>(`${this.base(apiEndpoint)}/api/changelog`);
   }
 
-  /** POST /api/changelog — Admin: Publishes a new release note entry in MySQL. */
+  /** POST /api/changelog â€” Admin: Publishes a new release note entry in MySQL. */
   createChangelog(apiEndpoint: string, payload: ChangelogUpsertPayload): Observable<ChangelogItem> {
     return this.http.post<ChangelogItem>(`${this.base(apiEndpoint)}/api/changelog`, payload);
   }
 
-  /** PUT /api/changelog/{id} — Admin: Updates an existing release note in MySQL. */
+  /** PUT /api/changelog/{id} â€” Admin: Updates an existing release note in MySQL. */
   updateChangelog(apiEndpoint: string, id: number, payload: ChangelogUpsertPayload): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/changelog/${id}`, payload);
   }
 
-  /** DELETE /api/changelog/{id} — Admin: Deletes a release note entry from MySQL. */
+  /** DELETE /api/changelog/{id} â€” Admin: Deletes a release note entry from MySQL. */
   deleteChangelog(apiEndpoint: string, id: number): Observable<void> {
     return this.http.delete<void>(`${this.base(apiEndpoint)}/api/changelog/${id}`);
   }
 
-  /** GET /api/changelog/git-commits — Fetches recent git commits for 1-click release drafting. */
+  /** GET /api/changelog/git-commits â€” Fetches recent git commits for 1-click release drafting. */
   getRecentGitCommits(apiEndpoint: string): Observable<GitCommitSummary[]> {
     return this.http.get<GitCommitSummary[]>(`${this.base(apiEndpoint)}/api/changelog/git-commits`);
   }
 
-    /** GET /api/users/{id}/settings — Loads per-user settings from USER_SETTINGS. */
+    /** GET /api/users/{id}/settings â€” Loads per-user settings from USER_SETTINGS. */
   getUserSettings(apiEndpoint: string, userId: string): Observable<UserSettingsPayload> {
     return this.http.get<UserSettingsPayload>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`);
   }
 
-  /** PUT /api/users/{id}/settings — Saves per-user settings to USER_SETTINGS. */
+  /** PUT /api/users/{id}/settings â€” Saves per-user settings to USER_SETTINGS. */
   saveUserSettings(apiEndpoint: string, userId: string, payload: UserSettingsPayload): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`, payload);
   }
