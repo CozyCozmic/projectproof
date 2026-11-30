@@ -8,6 +8,7 @@ public static class SettingsEndpoints
 {
     public static void MapSettingsEndpoints(this WebApplication app)
     {
+        // per-user settings
         app.MapGet("/api/users/{id:int}/settings", async (int id, AppDbContext db) =>
         {
             var userExists = await db.AppUsers.AnyAsync(u => u.UserId == id);
@@ -68,6 +69,9 @@ public static class SettingsEndpoints
             await db.SaveChangesAsync();
             return Results.Ok();
         }).DisableAntiforgery();
+
+        //global application settings
+
         app.MapGet("/api/settings", async (AppDbContext db) =>
         {
             var existing = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync();

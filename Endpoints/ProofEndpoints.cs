@@ -14,9 +14,8 @@ public static class ProofEndpoints
 {
     public static void MapProofEndpoints(this WebApplication app)
     {
-        // ============================================================================
-        // 1. DIRECT PROOF ENDPOINT (Immediate processing + Saves PROOF_RUN & PROOF_ITEM)
-        // ============================================================================
+        //main pipeline endpoint, first point of entry for normal queue process
+
         app.MapPost("/api/proof", async (
             IFormFile file,
             //ProofProcessor processor,
@@ -77,9 +76,7 @@ public static class ProofEndpoints
                 });
         }).DisableAntiforgery();
 
-        // ============================================================================
-        // 2. PROOF RUNS (LIST, DETAIL, LIVE CHECKBOX PATCH, OWNER REASSIGN, DELETE)
-        // ============================================================================
+        // /proofruns/ endpoints
 
         //view all runs
         app.MapGet("/api/proofruns", async (DateTime? from, DateTime? to, AppDbContext db) =>

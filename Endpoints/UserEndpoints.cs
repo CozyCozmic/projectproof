@@ -8,6 +8,7 @@ public static class UserEndpoints
 {
     public static void MapUserEndpoints(this WebApplication app)
     {
+        // all app_user related database endpoints
         app.MapGet("/api/users", async (AppDbContext db) =>
         {
             var users = await db.AppUsers

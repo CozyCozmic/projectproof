@@ -13,6 +13,8 @@ public static class QueueEndpoints
 {
     public static void MapQueueEndpoints(this WebApplication app)
     {
+        // all queue related endpoints
+
         app.MapGet("/api/queue", async (AppDbContext db, UploadedProofStorage storage) =>
         {
             var queues = await db.ProofQueues

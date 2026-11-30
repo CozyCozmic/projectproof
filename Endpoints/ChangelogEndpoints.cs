@@ -9,6 +9,7 @@ public static class ChangelogEndpoints
 {
     public static void MapChangelogEndpoints(this WebApplication app)
     {
+        // all changelog related endpoints
         app.MapGet("/api/changelog", async (AppDbContext db) =>
         {
             var entries = await db.Changelogs
