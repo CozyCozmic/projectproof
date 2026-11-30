@@ -29,7 +29,9 @@ namespace projectproof.Models
         int MaxTokensPerUser,
         bool EnableRawDrawer,
         bool AutoFlagClientConfirm,
-        string ApiEndpoint
+        string ApiEndpoint,
+        int PdfSizeMaxMb,
+        int PageCountMax
     );
     public record ChangelogUpsertDto(
         string VersionTag,
