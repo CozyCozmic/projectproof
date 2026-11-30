@@ -14,3 +14,38 @@ body {
 *::after {
   box-sizing: border-box;
 }
+
+/* Dark GitHub-style custom scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #58a6ff #0d1117;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d1117;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3b4654;
+  border-radius: 999px;
+  border: 2px solid #0d1117;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #58a6ff;
+  border-color: #0d1117;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: #79c0ff;
+  border-color: #0d1117;
+}
+
+::-webkit-scrollbar-corner {
+  background: #0d1117;
+}

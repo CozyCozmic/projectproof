@@ -1,3 +1,5 @@
+import { ChangelogModalComponent } from './changelog-modal.component';
+import { formatGitCommitMarkdown, renderChangelogMarkdown } from './proof-desk-changelog.helpers';
 /**
 - ============================================================================
 - FILE: src/app/proof-desk/proof-desk.component.ts
@@ -6,7 +8,7 @@
 - ============================================================================
  */
 
-import { Component, ElementRef, HostListener, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, computed, ElementRef, HostListener, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
@@ -16,11 +18,22 @@ import { AppUser, ChangelogCategory, ClaudeModelPricingTier, UserRole } from '..
 @Component({
   selector: 'app-proof-desk',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [ChangelogModalComponent, CommonModule, FormsModule],
   templateUrl: './proof-desk.component.html',
   styleUrl: './proof-desk.component.css',
 })
 export class ProofDeskComponent implements OnInit, OnDestroy {
+  showBackToTop = signal(false);
+
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    const y = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+    this.showBackToTop.set(y > 320);
+  }
+
+  scrollToTop(): void {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   readonly state = inject(ProofStateService);
   private exporter = inject(ExportService);
   private elRef = inject(ElementRef);
@@ -597,67 +610,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   loadGitCommitsForDraft = () => this.state.loadGitCommitsForDraft();
   changelogPreviewMode = false;
 
-  private escapeHtmlText(raw: string): string {
-    return String(raw ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
+  renderChangelogMarkdown = (mdText: string | null | undefined): string => renderChangelogMarkdown(mdText);
 
-  private formatInlineMd(line: string): string {
-    const bt = String.fromCharCode(96);
-    const codeRe = new RegExp(bt + '([^' + bt + ']+)' + bt, 'g');
-    let out = this.escapeHtmlText(line);
-    out = out.replace(codeRe, '<code>$1</code>');
-    out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    return out;
-  }
-
-  renderChangelogMarkdown(mdText: string | null | undefined): string {
-    const raw = String(mdText ?? '').replace(/\r\n/g, '\n').trim();
-    if (!raw) return '<p class="md-paragraph">No notes provided.</p>';
-    const lines = raw.split('\n');
-    const parts: string[] = [];
-    let inList = false;
-
-    const closeList = () => {
-      if (inList) {
-        parts.push('</ul>');
-        inList = false;
-      }
-    };
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        closeList();
-        continue;
-      }
-      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
-      if (hMatch) {
-        closeList();
-        parts.push('<div class="md-heading">' + this.formatInlineMd(hMatch[2]) + '</div>');
-        continue;
-      }
-      const bMatch = trimmed.match(/^[-*+]\s+(.+)$/);
-      if (bMatch) {
-        if (!inList) {
-          parts.push('<ul class="md-bullet-list">');
-          inList = true;
-        }
-        parts.push('<li>' + this.formatInlineMd(bMatch[1]) + '</li>');
-        continue;
-      }
-      closeList();
-      parts.push('<p class="md-paragraph">' + this.formatInlineMd(trimmed) + '</p>');
-    }
-
-    closeList();
-    return parts.join('');
-  }
-
+  formatGitCommitForDraft = (c: any): string => formatGitCommitMarkdown(c);
   insertMarkdownSnippet(snippet: string): void {
     const cur = String(this.state.changelogNotesInput() ?? '');
     const sep = cur.trim().length > 0 && !cur.endsWith('\n') ? '\n' : '';
