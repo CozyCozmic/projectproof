@@ -111,7 +111,7 @@ public static class SettingsEndpoints
                     RAW_JSON = {body.EnableRawDrawer},
                     AUTOCHECK_CLIENT = {body.AutoFlagClientConfirm},
                     API_ENDPOINT = {endpoint},
-                    PDF_SIZE_MAX_MB = {body.PdfSizeMaxMb}
+                    PDF_SIZE_MAX_MB = {body.PdfSizeMaxMb},
                     PAGE_COUNT_MAX = {body.PageCountMax}
                 """);
 

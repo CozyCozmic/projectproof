@@ -72,11 +72,11 @@ export class ProofStateService {
   });
 
   isAdmin = computed(() => this.effectiveRole() === 'Admin');
-  canRunProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
-  canEditCheckboxes = computed(() =>
-    ['Admin', 'Proofreader', 'Designer'].includes(this.effectiveRole())
-  );
-  canDeleteProofs = computed(() => ['Admin', 'Proofreader'].includes(this.effectiveRole()));
+  isExecutive = computed(() => this.effectiveRole() === 'Executive');
+  canViewDashboard = computed(() => ['Admin', 'Executive'].includes(this.effectiveRole()));
+  canRunProofs = computed(() => ['Admin', 'Executive', 'Proofreader'].includes(this.effectiveRole()));
+  canEditCheckboxes = computed(() => ['Admin', 'Executive', 'Proofreader', 'Designer'].includes(this.effectiveRole()));
+  canDeleteProofs = computed(() => ['Admin', 'Executive', 'Proofreader'].includes(this.effectiveRole()));
 
   // ==========================================================================
   // 3. UPLOAD QUEUE, GUARDRAIL WARNINGS & LIVE STEPPER
@@ -150,6 +150,8 @@ export class ProofStateService {
   apiEndpoint = signal<string>(
     localStorage.getItem('pd_api_endpoint') || 'http://localhost:5102'
   );
+  pdfSizeMaxMb = signal<number>(Math.max(0, Number(localStorage.getItem('pd_pdf_size_max_mb')) || 0));
+  pageCountMax = signal<number>(Math.max(0, Number(localStorage.getItem('pd_page_count_max')) || 0));
 
   maxPdfsPerBatch = signal<number>(
     Number(localStorage.getItem('pd_max_pdfs_batch')) || 5
@@ -785,7 +787,7 @@ export class ProofStateService {
     this.limitWarning.set(null);
     localStorage.setItem('pd_active_user_id', userId);
 
-    if (!this.isAdmin() && this.activeView() === 'dashboard') {
+    if (!this.canViewDashboard() && this.activeView() === 'dashboard') {
       this.activeView.set('workspace');
     }
 
@@ -796,7 +798,7 @@ export class ProofStateService {
   }
 
   addUser(): void {
-    if (!this.isAdmin()) return;
+    if (!this.canViewDashboard()) return;
     const name = this.newUserName().trim();
     if (!name) return;
 
@@ -817,7 +819,7 @@ export class ProofStateService {
   }
 
   toggleUserAccess(userId: string): void {
-    if (!this.isAdmin()) return;
+    if (!this.canViewDashboard()) return;
     const updated = this.users().map((u) =>
       u.id === userId ? { ...u, active: !u.active } : u
     );
@@ -830,13 +832,13 @@ export class ProofStateService {
   }
 
   updateUserRole(userId: string, role: UserRole): void {
-    if (!this.isAdmin()) return;
+    if (!this.canViewDashboard()) return;
     this.api.updateUser(this.apiEndpoint(), userId, { role }).subscribe({
       next: () => {
         this.users.update((prev) =>
           prev.map((u) => (u.id === userId ? { ...u, role } : u))
         );
-        if (!this.isAdmin() && this.activeView() === 'dashboard') {
+        if (!this.canViewDashboard() && this.activeView() === 'dashboard') {
           this.activeView.set('workspace');
         }
       },
@@ -845,7 +847,7 @@ export class ProofStateService {
   }
 
   deleteUser(userId: string): void {
-    if (!this.isAdmin()) return;
+    if (!this.canViewDashboard()) return;
     this.api.deleteUser(this.apiEndpoint(), userId).subscribe({
       next: () => {
         const updated = this.users().filter((u) => u.id !== userId);
@@ -993,7 +995,7 @@ export class ProofStateService {
   // 9. NAVIGATION & FILTER ACTIONS
   // ==========================================================================
   setView(view: 'workspace' | 'queue' | 'dashboard'): void {
-    if (view === 'dashboard' && !this.isAdmin()) {
+    if (view === 'dashboard' && !this.canViewDashboard()) {
       this.activeView.set('workspace');
       return;
     }
@@ -1751,6 +1753,22 @@ export class ProofStateService {
     localStorage.setItem('pd_stalled_threshold_min', String(clean));
   }
 
+  updatePdfSizeMaxMb(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.pdfSizeMaxMb.set(clean);
+    localStorage.setItem('pd_pdf_size_max_mb', String(clean));
+    this.persistSettingsToBackend();
+  }
+
+  updatePageCountMax(val: number): void {
+    if (!this.isAdmin()) return;
+    const clean = Math.max(0, Math.floor(Number(val) || 0));
+    this.pageCountMax.set(clean);
+    localStorage.setItem('pd_page_count_max', String(clean));
+    this.persistSettingsToBackend();
+  }
+
   updateApiEndpoint(url: string): void {
     if (!this.isAdmin()) return;
     const trimmed = url.trim() || 'http://localhost:5102';
@@ -1775,6 +1793,8 @@ export class ProofStateService {
     this.apiEndpoint.set('http://localhost:5102');
     this.maxPdfsPerBatch.set(5);
     this.maxTokensPerUser.set(250000);
+    this.pdfSizeMaxMb.set(0);
+    this.pageCountMax.set(0);
     this.stalledThresholdMinutes.set(5);
     this.modelPricingTier.set('sonnet-4.6');
     this.limitWarning.set(null);

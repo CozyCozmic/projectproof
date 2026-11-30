@@ -23,7 +23,7 @@ public static class UserEndpoints
                     id = u.UserId.ToString(),
                     name = u.DisplayName,
                     email = u.Email,
-                    role = u.IsAdmin ? "Admin" : "Proofreader",
+                    role = u.IsAdmin ? "Admin" : (string.Equals(u.GroupType, "Executive", StringComparison.OrdinalIgnoreCase) ? "Executive" : "Proofreader"),
                     group = u.GroupType,
                     active = true,
                     createdAtUtc = DateTime.UtcNow,
@@ -53,7 +53,7 @@ public static class UserEndpoints
                 DisplayName = HelperMethods.Truncate(cleanName, 50)!,
                 Email = HelperMethods.Truncate(email, 50)!,
                 IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase),
-                GroupType = body.Group
+                GroupType = HelperMethods.Truncate(string.IsNullOrWhiteSpace(body.Group) ? (string.Equals(body.Role, "Executive", StringComparison.OrdinalIgnoreCase) ? "Executive" : (string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase) ? "Admin" : (body.Role ?? "Proofreader"))) : body.Group.Trim(), 20)!
             };
 
             db.AppUsers.Add(newUser);
@@ -95,7 +95,10 @@ public static class UserEndpoints
                 existing.DisplayName = HelperMethods.Truncate(body.Name.Trim(), 50)!;
 
             if (!string.IsNullOrWhiteSpace(body.Role))
+            {
                 existing.IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase);
+                existing.GroupType = body.Role.Trim();
+            }
 
             await db.SaveChangesAsync();
             return Results.Ok();

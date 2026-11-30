@@ -120,7 +120,7 @@
         <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
           &larr; Back to proofs
         </button>
-      } @else if (isAdmin()) {
+      } @else if (canViewDashboard()) {
         <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
           Dashboard
         </button>
@@ -1123,7 +1123,7 @@
   <!-- ======================================================================
        VIEW 3: ADMIN DASHBOARD (ANALYTICS | USERS | DEV SETTINGS | CHANGELOG)
   ======================================================================= -->
-  @if (activeView() === 'dashboard' && isAdmin()) {
+  @if (activeView() === 'dashboard' && canViewDashboard()) {
     <section class="admin-dashboard">
       <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
         <button
@@ -1142,22 +1142,26 @@
         >
           Users &amp; Access ({{ users().length }})
         </button>
-        <button
-          type="button"
-          class="subnav-tab"
-          [class.active]="dashboardTab() === 'dev'"
-          (click)="dashboardTab.set('dev')"
-        >
-          Dev Settings
-        </button>
-        <button
-          type="button"
-          class="subnav-tab"
-          [class.active]="dashboardTab() === 'changelog'"
-          (click)="dashboardTab.set('changelog'); loadGitCommitsForDraft()"
-        >
-          Changelog ({{ changelogEntries().length }})
-        </button>
+        @if (isAdmin()) {
+          <button
+            type="button"
+            class="subnav-tab"
+            [class.active]="dashboardTab() === 'dev'"
+            (click)="dashboardTab.set('dev')"
+          >
+            Dev Settings
+          </button>
+        }
+        @if (isAdmin()) {
+          <button
+            type="button"
+            class="subnav-tab"
+            [class.active]="dashboardTab() === 'changelog'"
+            (click)="dashboardTab.set('changelog'); loadGitCommitsForDraft()"
+          >
+            Changelog ({{ changelogEntries().length }})
+          </button>
+        }
       </div>
 
       <!-- TAB A: ANALYTICS & USER TELEMETRY -->
@@ -1463,7 +1467,7 @@
       }
 
       <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
-      @if (dashboardTab() === 'dev') {
+      @if (dashboardTab() === 'dev' && isAdmin()) {
         <div class="dashboard-panel dev-settings-panel">
           <div class="panel-header">
             <div>
@@ -1561,6 +1565,44 @@
 
             <div class="dev-setting-card">
               <div class="dev-setting-info">
+                <strong>Max PDF File Size</strong>
+                <p>Maximum allowed PDF upload size in megabytes (0 = unlimited).</p>
+              </div>
+              <div class="dev-endpoint-controls">
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  class="dev-text-input"
+                  style="width: 100px;"
+                  [ngModel]="pdfSizeMaxMb()"
+                  (ngModelChange)="updatePdfSizeMaxMb($event)"
+                />
+                <span class="panel-sub">MB (0 = unlimited)</span>
+              </div>
+            </div>
+
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
+                <strong>Max PDF Page Count</strong>
+                <p>Maximum allowed pages per PDF proof (0 = unlimited).</p>
+              </div>
+              <div class="dev-endpoint-controls">
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  class="dev-text-input"
+                  style="width: 100px;"
+                  [ngModel]="pageCountMax()"
+                  (ngModelChange)="updatePageCountMax($event)"
+                />
+                <span class="panel-sub">pages (0 = unlimited)</span>
+              </div>
+            </div>
+
+            <div class="dev-setting-card">
+              <div class="dev-setting-info">
                 <strong>Daily Claude Token Cap per User</strong>
                 <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
               </div>
@@ -1649,7 +1691,7 @@
       }
 
       <!-- TAB D: ADMIN CHANGELOG EDITOR & GIT IMPORTER -->
-      @if (dashboardTab() === 'changelog') {
+      @if (dashboardTab() === 'changelog' && isAdmin()) {
         <div class="dashboard-panel">
           <div class="panel-header">
             <div>

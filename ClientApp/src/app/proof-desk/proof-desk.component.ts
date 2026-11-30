@@ -38,7 +38,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   private exporter = inject(ExportService);
   private elRef = inject(ElementRef);
   readonly Math = Math;
-  readonly availableRoles: UserRole[] = ['Admin', 'Proofreader', 'Designer', 'Viewer'];
+  readonly availableRoles: UserRole[] = ['Admin', 'Executive', 'Proofreader', 'Designer', 'Viewer'];
   readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
 
   private analyticsRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -139,6 +139,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   })
   currentUserTokensUsed = this.state.currentUserTokensUsed;
   maxTokensPerUser = this.state.maxTokensPerUser;
+  pdfSizeMaxMb = this.state.pdfSizeMaxMb;
+  pageCountMax = this.state.pageCountMax;
+  updatePdfSizeMaxMb = (v: number) => this.state.updatePdfSizeMaxMb(v);
+  updatePageCountMax = (v: number) => this.state.updatePageCountMax(v);
   isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
 
   timezoneSearchQuery = signal<string>('');
@@ -249,6 +253,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   };
 
   isAdmin = this.state.isAdmin;
+  isExecutive = this.state.isExecutive;
+  canViewDashboard = this.state.canViewDashboard;
   canRunProofs = this.state.canRunProofs;
   canEditCheckboxes = this.state.canEditCheckboxes;
   canDeleteProofs = this.state.canDeleteProofs;
