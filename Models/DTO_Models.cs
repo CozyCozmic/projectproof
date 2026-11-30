@@ -12,7 +12,7 @@ namespace projectproof.Models
         string? UpdatedByRole
     );
     public record ReassignOwnerDto(string ProofId, string? JobId, string NewOwnerUserId, string NewOwnerName, string? ReassignedByAdmin);
-    public record CreateUserDto(string Name, string? Role, string? Email);
+    public record CreateUserDto(string Name, string? Role, string? Email, string? Group);
     public record UpdateUserDto(string? Name, string? Role);
     public record UserSettingsDto(
         bool NotificationsEnabled,

@@ -24,6 +24,7 @@ public static class UserEndpoints
                     name = u.DisplayName,
                     email = u.Email,
                     role = u.IsAdmin ? "Admin" : "Proofreader",
+                    group = u.GroupType,
                     active = true,
                     createdAtUtc = DateTime.UtcNow,
                     lastActiveUtc = latestRun != null ? HelperMethods.AsUtc(latestRun.CreatedAtUtc) : (DateTime?)null,
@@ -51,7 +52,8 @@ public static class UserEndpoints
                 UserId = nextId,
                 DisplayName = HelperMethods.Truncate(cleanName, 50)!,
                 Email = HelperMethods.Truncate(email, 50)!,
-                IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase)
+                IsAdmin = string.Equals(body.Role, "Admin", StringComparison.OrdinalIgnoreCase),
+                GroupType = body.Group
             };
 
             db.AppUsers.Add(newUser);
@@ -74,6 +76,7 @@ public static class UserEndpoints
                 id = newUser.UserId.ToString(),
                 name = newUser.DisplayName,
                 role = newUser.IsAdmin ? "Admin" : (body.Role ?? "Proofreader"),
+                group = newUser.GroupType,
                 active = true,
                 createdAtUtc = DateTime.UtcNow,
                 proofsRun = 0,
@@ -123,6 +126,11 @@ public static class UserEndpoints
         app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
         {
             var run = await db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
+            return run == null ? Results.NotFound() : Results.Ok(run);
+        });
+        app.MapGet("/api/proofruns/{group}", async (string group, AppDbContext db) =>
+        {
+            var run = await db.ProofRuns.Where(p => p.SubmittingUser.GroupType == group).ToListAsync();
             return run == null ? Results.NotFound() : Results.Ok(run);
         });
 
