@@ -128,11 +128,6 @@ public static class UserEndpoints
             var run = await db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
             return run == null ? Results.NotFound() : Results.Ok(run);
         });
-        app.MapGet("/api/proofruns/{group}", async (string group, AppDbContext db) =>
-        {
-            var run = await db.ProofRuns.Where(p => p.SubmittingUser.GroupType == group).ToListAsync();
-            return run == null ? Results.NotFound() : Results.Ok(run);
-        });
 
     }
 }
