@@ -19,6 +19,7 @@ export interface AppUser {
   name: string;
   email?: string;
   role: UserRole;
+  groupType?: UserRole;
   active: boolean;
   createdAtUtc: string;
   lastActiveUtc?: string;

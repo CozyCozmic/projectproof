@@ -67,7 +67,6 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   soundEnabled = this.state.soundEnabled;
   theme = computed(() => (this.state.theme() || 'dark').toLowerCase());
   setTheme(val: string): void { this.state.theme.set((val || 'dark').toLowerCase()); }
-  hideOtherUsersProofs = this.state.hideOtherUsersProofs;
   timezoneId = this.state.timezoneId;
   defaultProofMode = this.state.defaultProofMode;
 
@@ -265,6 +264,12 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   searchQuery = this.state.searchQuery;
   filteredHistory = this.state.filteredHistory;
+  hideOtherUsersProofs = this.state.hideOtherUsersProofs;
+  historyScope = this.state.historyScope;
+  historyPageSize = this.state.historyPageSize;
+  selectedProofIds = this.state.selectedProofIds;
+  activeQueueJobs = this.state.activeQueueJobs;
+  filteredHistoryEntries = this.state.filteredHistoryEntries;
 
   totalIssuesCount = this.state.totalIssuesCount;
   fixedIssuesCount = this.state.fixedIssuesCount;
@@ -569,6 +574,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   toggleCheckbox = (sec: 'mustFix' | 'consistency', idx: number, box: 'check1' | 'check2' | 'check3') =>
     this.state.toggleCheckbox(sec, idx, box);
   deleteCurrentProof = () => this.state.deleteCurrentProof();
+  loadTeamHistory = () => this.state.loadTeamHistory();
+  loadUserHistory = () => this.state.loadUserHistory();
+  toggleProofSelection = (id: string) => this.state.toggleProofSelection(id);
+  deleteSelectedProofs = () => this.state.deleteSelectedProofs();
   toggleRawOutput = () => this.state.showRawOutput.update((v) => !v);
 
   // Delegated Dev Settings, Limiters & Pricing Tier
@@ -641,6 +650,123 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
       this.copySuccess.set(true);
       setTimeout(() => this.copySuccess.set(false), 1800);
     });
+  }
+
+  historyFilterUser = '';
+  historyFilterMode = '';
+  historyFilterClient = '';
+
+  get distinctHistoryUsers(): string[] {
+    const vals = (this.state.proofHistory() ?? []).map((x: any) => String(x?.createdByUser ?? '').trim()).filter(Boolean);
+    return Array.from(new Set(vals)).sort();
+  }
+
+  get distinctHistoryModes(): string[] {
+    const vals = (this.state.proofHistory() ?? []).map((x: any) => String(x?.mode ?? x?.proofMode ?? '').trim()).filter(Boolean);
+    return Array.from(new Set(vals)).sort();
+  }
+
+  get distinctHistoryClients(): string[] {
+    const vals = (this.state.proofHistory() ?? []).map((x: any) => String(x?.clientName ?? '').trim()).filter(Boolean);
+    return Array.from(new Set(vals)).sort();
+  }
+
+  get visibleHistoryJobs(): any[] {
+    const base = this.state.filteredHistoryEntries() ?? [];
+    return base.filter((item: any) => {
+      if (this.historyFilterUser && String(item?.createdByUser ?? '') !== this.historyFilterUser) return false;
+      const modeVal = String(item?.mode ?? item?.proofMode ?? '');
+      if (this.historyFilterMode && modeVal !== this.historyFilterMode) return false;
+      if (this.historyFilterClient && String(item?.clientName ?? '') !== this.historyFilterClient) return false;
+      return true;
+    });
+  }
+
+  selectAllVisibleHistory(): void {
+    const ids = this.visibleHistoryJobs.map((item: any) => String(item.id));
+    this.state.selectedProofIds.set(ids);
+  }
+
+  clearHistorySelection(): void {
+    this.state.selectedProofIds.set([]);
+  }
+
+  selectMyHistoryJobs(): void {
+    const u = this.state.currentUser();
+    if (!u) return;
+    const ids = this.visibleHistoryJobs
+      .filter((item: any) => {
+        const creator = String(item?.createdByUser ?? '').trim();
+        return creator === u.name || creator === u.id || creator === u.email;
+      })
+      .map((item: any) => String(item.id));
+    this.state.selectedProofIds.set(ids);
+  }
+
+  openHistoryInWorkspace = (item: any, event?: Event): void => {
+    event?.stopPropagation();
+    this.selectHistoryItem(item);
+    this.setView('workspace');
+  };
+
+  getHistoryDurationLabel(item: any): string | null {
+    const startRaw = item?.createdAtUtc ?? item?.startedAtUtc;
+    const endRaw = item?.completedAtUtc ?? item?.finishedAtUtc;
+    if (!startRaw || !endRaw) return null;
+    const startMs = new Date(startRaw).getTime();
+    const endMs = new Date(endRaw).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return null;
+    const totalSecs = Math.round((endMs - startMs) / 1000);
+    if (totalSecs < 60) return totalSecs + 's';
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+    return secs > 0 ? mins + 'm ' + secs + 's' : mins + 'm';
+  }
+
+  openHistorySettings = (item: any, event?: Event): void => {
+    event?.stopPropagation();
+    this.openJobSettingsModal(item);
+  };
+
+  exportSelectedHistoryCsv(): void {
+    const selectedIds = this.state.selectedProofIds();
+    const rows = selectedIds.length > 0
+      ? this.visibleHistoryJobs.filter((item: any) => selectedIds.includes(String(item.id)))
+      : this.visibleHistoryJobs;
+    if (!rows.length) return;
+    const headers = ['Id', 'Project', 'Client', 'JobNumber', 'Mode', 'CreatedBy', 'CreatedAtUtc', 'Status'];
+    const escapeCsv = (v: any) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const lines = [
+      headers.join(','),
+      ...rows.map((r: any) => [
+        r.id,
+        r.projectName || r.fileName || 'Untitled Proof',
+        r.clientName || '',
+        r.jobNumber || '',
+        r.mode || r.proofMode || '',
+        r.createdByUser || '',
+        r.createdAtUtc || '',
+        r.status || ''
+      ].map(escapeCsv).join(','))
+    ];
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'proof-history-export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  exportSelectedHistoryReport(): void {
+    const selectedIds = this.state.selectedProofIds();
+    const firstItem = selectedIds.length > 0
+      ? this.visibleHistoryJobs.find((item: any) => selectedIds.includes(String(item.id)))
+      : this.visibleHistoryJobs[0];
+    if (firstItem) {
+      this.selectHistoryItem(firstItem);
+    }
+    this.downloadClientReportPdf(false);
   }
 
   downloadCsv(): void {

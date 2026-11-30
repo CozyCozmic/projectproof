@@ -72,6 +72,14 @@ export class ProofApiService {
     return this.http.get<ProofDetailResponse>(`${this.base(apiEndpoint)}/api/proofruns/${id}`);
   }
 
+  getProofsByGroup(apiEndpoint: string, group: string): Observable<ProofSummary[]> {
+    return this.http.get<ProofSummary[]>(`${this.base(apiEndpoint)}/api/proofruns/${encodeURIComponent(group)}`);
+  }
+
+  getProofsByUser(apiEndpoint: string, userId: string): Observable<ProofSummary[]> {
+    return this.http.get<ProofSummary[]>(`${this.base(apiEndpoint)}/api/proofruns/user_${encodeURIComponent(userId)}`);
+  }
+
   /** PATCH /api/proofruns/{id}/items â€” Persists DONE / HALLUC. / CLIENT ticks in MySQL. */
   patchProofItem(
     apiEndpoint: string,

@@ -126,6 +126,9 @@ export class ProofStateService {
   soundEnabled = signal<boolean>(true);
   theme = signal<string>('dark');
   hideOtherUsersProofs = signal<boolean>(false);
+  historyScope = signal<'team' | 'user'>('team');
+  historyPageSize = signal<number>(20);
+  selectedProofIds = signal<string[]>([]);
   timezoneId = signal<string>(
     Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'
   );
@@ -275,17 +278,67 @@ export class ProofStateService {
     });
   });
 
+  private resolveCreatorName(r: any): string {
+    const rawUserId = String(r?.submittingUserId ?? r?.SubmittingUserId ?? r?.userId ?? r?.UserId ?? '');
+    const matchedUser = rawUserId ? this.users().find((usr) => usr.id === rawUserId) : undefined;
+    return typeof r?.createdByUser === 'string' && r.createdByUser.trim()
+      ? r.createdByUser
+      : r?.createdByUser?.displayName ?? r?.createdByUser?.DisplayName ?? r?.submittingUser?.displayName ?? r?.SubmittingUser?.DisplayName ?? matchedUser?.name ?? (rawUserId || 'Unassigned');
+  }
+
+  private normalizeProofRows(rows: any[]): ProofSummary[] {
+    return (Array.isArray(rows) ? rows : []).map((r) => ({
+      ...r,
+      id: String(r?.id ?? r?.runId ?? r?.RunId ?? ''),
+      createdByUser: this.resolveCreatorName(r),
+      createdAtUtc: this.ensureUtcIso(r?.createdAtUtc ?? r?.CreatedAtUtc ?? ''),
+    }));
+  }
+
+  private matchesCurrentUser(creator: string | undefined): boolean {
+    const u = this.currentUser();
+    if (!u) return true;
+    const val = (creator ?? '').trim();
+    return val === u.name || val === u.id || val === u.email;
+  }
+
   filteredHistory = computed(() => {
     const q = this.searchQuery().trim().toLowerCase();
-    const list = this.proofHistory();
-    if (!q) return list;
-    return list.filter(
-      (p) =>
+    const restrictToSelf = this.hideOtherUsersProofs() || this.historyScope() === 'user';
+    const list = this.proofHistory().filter((p) => {
+      if (restrictToSelf && !this.matchesCurrentUser(p.createdByUser)) return false;
+      if (!q) return true;
+      return (
         p.jobNumber?.toLowerCase().includes(q) ||
         p.clientName?.toLowerCase().includes(q) ||
         p.projectName?.toLowerCase().includes(q) ||
         p.createdByUser?.toLowerCase().includes(q)
-    );
+      );
+    });
+    const size = this.historyPageSize();
+    return size > 0 ? list.slice(0, size) : list;
+  });
+
+  filteredHistoryEntries = computed(() => this.filteredHistory());
+
+  activeQueueJobs = computed(() => {
+    const u = this.currentUser();
+    const restrictToSelf = this.hideOtherUsersProofs();
+    const userFilter = this.queueFilterUser();
+    const q = this.searchQuery().trim().toLowerCase();
+    return this.queueJobs().filter((job) => {
+      if (String(job.status).toLowerCase() === 'completed') return false;
+      if (restrictToSelf && u && job.submittedBy !== u.name && job.submittedBy !== u.id) return false;
+      if (userFilter && userFilter !== 'all' && job.submittedBy !== userFilter) return false;
+      if (!q) return true;
+      return (
+        job.fileName.toLowerCase().includes(q) ||
+        (job.jobNumber ?? '').toLowerCase().includes(q) ||
+        (job.clientName ?? '').toLowerCase().includes(q) ||
+        (job.projectName ?? '').toLowerCase().includes(q) ||
+        job.submittedBy.toLowerCase().includes(q)
+      );
+    });
   });
 
   totalIssuesCount = computed(() => {
@@ -1338,10 +1391,7 @@ export class ProofStateService {
   loadHistory(): void {
     this.api.getProofs(this.apiEndpoint()).subscribe({
       next: (rows) => {
-        const list = (Array.isArray(rows) ? rows : []).map((r) => ({
-          ...r,
-          createdAtUtc: this.ensureUtcIso(r.createdAtUtc),
-        }));
+        const list = this.normalizeProofRows(rows);
         this.proofHistory.set(list);
         this.syncHistoryIntoQueueLibrary(list);
       },
@@ -1350,6 +1400,55 @@ export class ProofStateService {
         this.proofHistory.set([]);
       },
     });
+  }
+
+  loadTeamHistory(): void {
+    this.historyScope.set('team');
+    const group = this.currentUser()?.groupType;
+    const req$ = group ? this.api.getProofsByGroup(this.apiEndpoint(), group) : this.api.getProofs(this.apiEndpoint());
+    req$.subscribe({
+      next: (rows) => {
+        const list = this.normalizeProofRows(rows);
+        if (list.length === 0 && group) {
+          this.loadHistory();
+          return;
+        }
+        this.proofHistory.set(list);
+      },
+      error: () => this.loadHistory(),
+    });
+  }
+
+  loadUserHistory(): void {
+    this.historyScope.set('user');
+    const userId = this.currentUser()?.id;
+    if (!userId) return;
+    this.api.getProofsByUser(this.apiEndpoint(), userId).subscribe({
+      next: (rows) => {
+        const normalized = this.normalizeProofRows(rows);
+        if (normalized.length > 0) {
+          this.proofHistory.set(normalized);
+          return;
+        }
+        this.api.getProofs(this.apiEndpoint()).subscribe({
+          next: (allRows) => this.proofHistory.set(this.normalizeProofRows(allRows)),
+          error: () => this.proofHistory.set([]),
+        });
+      },
+      error: () => this.loadHistory(),
+    });
+  }
+
+  toggleProofSelection(id: string): void {
+    this.selectedProofIds.update((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  }
+
+  deleteSelectedProofs(): void {
+    const ids = this.selectedProofIds();
+    if (!ids.length) return;
+    ids.forEach((id) => this.api.deleteProof(this.apiEndpoint(), id).subscribe({ next: () => {} }));
+    this.proofHistory.update((list) => list.filter((p) => !ids.includes(String(p.id))));
+    this.selectedProofIds.set([]);
   }
 
   private syncHistoryIntoQueueLibrary(rows: ProofSummary[]): void {
