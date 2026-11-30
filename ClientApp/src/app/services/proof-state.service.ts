@@ -1444,11 +1444,21 @@ export class ProofStateService {
   }
 
   deleteSelectedProofs(): void {
-    const ids = this.selectedProofIds();
+    const ids = this.selectedProofIds().map((id) => String(id));
     if (!ids.length) return;
-    ids.forEach((id) => this.api.deleteProof(this.apiEndpoint(), id).subscribe({ next: () => {} }));
-    this.proofHistory.update((list) => list.filter((p) => !ids.includes(String(p.id))));
+    const idSet = new Set(ids);
+
+    this.proofHistory.update((list) => list.filter((p) => !idSet.has(String(p.id))));
+    this.queueJobs.update((list) =>
+      list.filter((j) => !idSet.has(String(j.proofId)) && !idSet.has(j.id.replace(/^hist-/, '')))
+    );
     this.selectedProofIds.set([]);
+
+    ids.forEach((id) => {
+      this.api.deleteProof(this.apiEndpoint(), id).subscribe({
+        error: () => this.loadHistory(),
+      });
+    });
   }
 
   private syncHistoryIntoQueueLibrary(rows: ProofSummary[]): void {
