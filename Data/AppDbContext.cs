@@ -60,6 +60,8 @@ public partial class AppDbContext : DbContext
                 .HasColumnType("text")
                 .HasColumnName("ENGINE_MODE");
             entity.Property(e => e.MaxToken).HasColumnName("MAX_TOKEN");
+            entity.Property(e => e.PageCountMax).HasColumnName("PAGE_COUNT_MAX");
+            entity.Property(e => e.PdfSizeMaxMb).HasColumnName("PDF_SIZE_MAX_MB");
             entity.Property(e => e.RawJson).HasColumnName("RAW_JSON");
         });
 

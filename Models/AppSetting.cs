@@ -18,4 +18,8 @@ public partial class AppSetting
     public bool AutocheckClient { get; set; }
 
     public string? ApiEndpoint { get; set; }
+
+    public int? PdfSizeMaxMb { get; set; }
+
+    public int? PageCountMax { get; set; }
 }

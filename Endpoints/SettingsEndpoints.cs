@@ -89,7 +89,9 @@ public static class SettingsEndpoints
                 maxTokensPerUser = existing?.MaxToken ?? 250000,
                 enableRawDrawer = existing?.RawJson ?? true,
                 autoFlagClientConfirm = existing?.AutocheckClient ?? true,
-                apiEndpoint = existing?.ApiEndpoint ?? "http://localhost:5102"
+                apiEndpoint = existing?.ApiEndpoint ?? "http://localhost:5102",
+                pdfSizeMaxMb = existing?.PdfSizeMaxMb ?? 0,
+                pageCountMax = existing?.PageCountMax ?? 0,
             });
         });
 
@@ -101,22 +103,24 @@ public static class SettingsEndpoints
 
             int updated = await db.Database.ExecuteSqlInterpolatedAsync(
                 $"""
-        UPDATE APP_SETTINGS
-        SET ENGINE_MODE = {engineMode},
-            CLAUDE_MODEL = {claudeModel},
-            BATCH_PDF = {body.MaxPdfsPerBatch},
-            MAX_TOKEN = {body.MaxTokensPerUser},
-            RAW_JSON = {body.EnableRawDrawer},
-            AUTOCHECK_CLIENT = {body.AutoFlagClientConfirm},
-            API_ENDPOINT = {endpoint}
-        """);
+                UPDATE APP_SETTINGS
+                SET ENGINE_MODE = {engineMode},
+                    CLAUDE_MODEL = {claudeModel},
+                    BATCH_PDF = {body.MaxPdfsPerBatch},
+                    MAX_TOKEN = {body.MaxTokensPerUser},
+                    RAW_JSON = {body.EnableRawDrawer},
+                    AUTOCHECK_CLIENT = {body.AutoFlagClientConfirm},
+                    API_ENDPOINT = {endpoint},
+                    PDF_SIZE_MAX_MB = {body.PdfSizeMaxMb}
+                    PAGE_COUNT_MAX = {body.PageCountMax}
+                """);
 
             if (updated == 0)
             {
                 await db.Database.ExecuteSqlInterpolatedAsync(
                     $"""
-            INSERT INTO APP_SETTINGS (ENGINE_MODE, CLAUDE_MODEL, BATCH_PDF, MAX_TOKEN, RAW_JSON, AUTOCHECK_CLIENT, API_ENDPOINT)
-            VALUES ({engineMode}, {claudeModel}, {body.MaxPdfsPerBatch}, {body.MaxTokensPerUser}, {body.EnableRawDrawer}, {body.AutoFlagClientConfirm}, {endpoint})
+            INSERT INTO APP_SETTINGS (ENGINE_MODE, CLAUDE_MODEL, BATCH_PDF, MAX_TOKEN, RAW_JSON, AUTOCHECK_CLIENT, API_ENDPOINT, PDF_SIZE_MAX_MB, PAGE_COUNT_MAX)
+            VALUES ({engineMode}, {claudeModel}, {body.MaxPdfsPerBatch}, {body.MaxTokensPerUser}, {body.EnableRawDrawer}, {body.AutoFlagClientConfirm}, {endpoint}, {body.PdfSizeMaxMb}, {body.PageCountMax})
             """);
             }
 
