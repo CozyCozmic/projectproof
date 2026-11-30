@@ -1752,7 +1752,7 @@
                     <button type="button" class="toolbar-btn danger" (click)="deleteChangelogEntry(entry.id)">Delete</button>
                   </div>
                 </div>
-                <pre class="changelog-notes-pre">{{ entry.summaryNotes }}</pre>
+                <div class="md-rendered-notes" [innerHTML]="renderChangelogMarkdown(entry.summaryNotes)"></div>
               </div>
             } @empty {
               <p class="empty-state-text">No release notes published yet.</p>
@@ -1865,7 +1865,7 @@
                 <span class="panel-sub">{{ entry.createdAtUtc | date:'MMM d, y' }}</span>
               </div>
               <h4 class="changelog-entry-title">{{ entry.title }}</h4>
-              <pre class="changelog-notes-pre">{{ entry.summaryNotes }}</pre>
+              <div class="md-rendered-notes" [innerHTML]="renderChangelogMarkdown(entry.summaryNotes)"></div>
             </div>
           } @empty {
             <p class="empty-state-text">No release notes published yet.</p>

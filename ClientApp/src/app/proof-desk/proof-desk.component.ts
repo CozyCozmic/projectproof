@@ -595,12 +595,112 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   openChangelogModal = () => this.state.openChangelogModal();
   closeChangelogModal = () => this.state.closeChangelogModal();
   loadGitCommitsForDraft = () => this.state.loadGitCommitsForDraft();
-  appendGitCommitToDraft = (c: any) => this.state.appendGitCommitToDraft(c);
+  changelogPreviewMode = false;
+
+  private escapeHtmlText(raw: string): string {
+    return String(raw ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private formatInlineMd(line: string): string {
+    const bt = String.fromCharCode(96);
+    const codeRe = new RegExp(bt + '([^' + bt + ']+)' + bt, 'g');
+    let out = this.escapeHtmlText(line);
+    out = out.replace(codeRe, '<code>$1</code>');
+    out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    return out;
+  }
+
+  renderChangelogMarkdown(mdText: string | null | undefined): string {
+    const raw = String(mdText ?? '').replace(/\r\n/g, '\n').trim();
+    if (!raw) return '<p class="md-paragraph">No notes provided.</p>';
+    const lines = raw.split('\n');
+    const parts: string[] = [];
+    let inList = false;
+
+    const closeList = () => {
+      if (inList) {
+        parts.push('</ul>');
+        inList = false;
+      }
+    };
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        closeList();
+        continue;
+      }
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        closeList();
+        parts.push('<div class="md-heading">' + this.formatInlineMd(hMatch[2]) + '</div>');
+        continue;
+      }
+      const bMatch = trimmed.match(/^[-*+]\s+(.+)$/);
+      if (bMatch) {
+        if (!inList) {
+          parts.push('<ul class="md-bullet-list">');
+          inList = true;
+        }
+        parts.push('<li>' + this.formatInlineMd(bMatch[1]) + '</li>');
+        continue;
+      }
+      closeList();
+      parts.push('<p class="md-paragraph">' + this.formatInlineMd(trimmed) + '</p>');
+    }
+
+    closeList();
+    return parts.join('');
+  }
+
+  insertMarkdownSnippet(snippet: string): void {
+    const cur = String(this.state.changelogNotesInput() ?? '');
+    const sep = cur.trim().length > 0 && !cur.endsWith('\n') ? '\n' : '';
+    this.state.changelogNotesInput.set(cur + sep + snippet);
+  }
+
+  appendRichGitCommit(c: any): void {
+    if (!c) return;
+    const bt = String.fromCharCode(96);
+    const sep = ' \u00b7 ';
+    const hash = String(c.hash ?? '').trim();
+    const subject = String(c.subject ?? '').trim();
+    const author = String(c.author ?? '').trim();
+    const date = String(c.date ?? '').trim();
+    const stat = String(c.shortStat ?? '').trim();
+    const bodyLines = String(c.body ?? '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l: string) => l.replace(/^[-*+]\s*/, '').trim())
+      .filter((l: string) => l.length > 0);
+
+    const metaBits = [hash ? bt + hash + bt : '', author, date].filter(Boolean).join(sep);
+    const linesOut: string[] = [];
+    if (subject) {
+      linesOut.push('- ' + subject + (metaBits ? ' (' + metaBits + ')' : ''));
+    }
+    for (const b of bodyLines) {
+      linesOut.push('  - ' + b);
+    }
+    if (stat) {
+      linesOut.push('  - Diff stats: ' + stat);
+    }
+
+    this.insertMarkdownSnippet(linesOut.join('\n'));
+  }
+
+  appendGitCommitToDraft = (c: any) => this.appendRichGitCommit(c);
   startEditChangelog = (e: any) => this.state.startEditChangelog(e);
   resetChangelogForm = () => this.state.resetChangelogForm();
   saveChangelogEntry = () => this.state.saveChangelogEntry();
   deleteChangelogEntry = (id: number) => this.state.deleteChangelogEntry(id);
 
+  // History Filters, Selection & Exports
   // Delegated Clipboard & File Exports
   copySnippet(text: string, cellKey: string): void {
     if (!text) return;
