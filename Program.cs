@@ -61,6 +61,8 @@ app.MapProofEndpoints();
 app.MapQueueEndpoints();
 //register all dev and user settings endpoints
 app.MapSettingsEndpoints();
+//register main /user/ endpoints.
+app.MapUserEndpoints();
 //register all /api/changelog endpoints
 app.MapChangelogEndpoints();
 
