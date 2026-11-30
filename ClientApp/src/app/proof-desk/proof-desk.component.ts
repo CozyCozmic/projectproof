@@ -64,6 +64,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   // EXPOSED STATE SIGNALS FOR TEMPLATE BINDING
   // ==========================================================================
   activeView = this.state.activeView;
+  sidebarCollapsed = this.state.sidebarCollapsed;
+  sidebarPeekOpen = signal(false);
   dashboardTab = this.state.dashboardTab;
   selectedMode = this.state.selectedMode;
   activeFilter = this.state.activeFilter;
@@ -545,6 +547,22 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.closeAllDropdowns();
     this.state.clearAllQueueJobs();
   };
+
+  
+  @HostListener('document:mousemove', ['$event'])
+  onPointerMove(ev: MouseEvent): void {
+    if (!this.sidebarCollapsed()) {
+      if (this.sidebarPeekOpen()) this.sidebarPeekOpen.set(false);
+      return;
+    }
+    if (ev.clientX <= 16) {
+      if (!this.sidebarPeekOpen()) this.sidebarPeekOpen.set(true);
+    } else if (ev.clientX > 236 && this.sidebarPeekOpen()) {
+      this.sidebarPeekOpen.set(false);
+    }
+  }
+
+  toggleSidebar = () => { this.sidebarPeekOpen.set(false); this.state.toggleSidebar(); }
 
   setView = (view: 'workspace' | 'queue' | 'dashboard') => {
     this.closeAllDropdowns();

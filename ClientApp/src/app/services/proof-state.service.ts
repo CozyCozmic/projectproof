@@ -45,6 +45,7 @@ export class ProofStateService {
   // 1. NAVIGATION & VIEW STATE
   // ==========================================================================
   activeView = signal<'workspace' | 'queue' | 'dashboard'>('workspace');
+  sidebarCollapsed = signal<boolean>(false);
   dashboardTab = signal<DashboardTab>('analytics');
   selectedMode = signal<ProofMode>('standard');
   activeFilter = signal<IssueFilter>('all');
@@ -289,12 +290,43 @@ export class ProofStateService {
   }
 
   private normalizeProofRows(rows: any[]): ProofSummary[] {
-    return (Array.isArray(rows) ? rows : []).map((r) => ({
-      ...r,
-      id: String(r?.id ?? r?.runId ?? r?.RunId ?? ''),
-      createdByUser: this.resolveCreatorName(r),
-      createdAtUtc: this.ensureUtcIso(r?.createdAtUtc ?? r?.CreatedAtUtc ?? ''),
-    }));
+    const existingById = new Map(this.proofHistory().map((item) => [String(item.id), item]));
+    const queueByProofId = new Map(
+      this.queueJobs()
+        .filter((j) => j.proofId)
+        .map((j) => [String(j.proofId), j])
+    );
+
+    return (Array.isArray(rows) ? rows : []).map((r) => {
+      const id = String(r?.id ?? r?.runId ?? r?.RunId ?? '');
+      const prev = existingById.get(id);
+      const qJob = queueByProofId.get(id);
+      const rawJobNumber =
+        r?.jobNumber ??
+        r?.JobNumber ??
+        r?.job_number ??
+        prev?.jobNumber ??
+        qJob?.jobNumber ??
+        '';
+      const rawFileSizeMb =
+        r?.fileSizeMb ??
+        r?.FileSizeMb ??
+        r?.file_size_mb ??
+        prev?.fileSizeMb ??
+        qJob?.fileSizeMb ??
+        null;
+
+      return {
+        ...r,
+        id,
+        jobNumber: String(rawJobNumber ?? '').trim(),
+        fileSizeMb: rawFileSizeMb !== null && rawFileSizeMb !== undefined && String(rawFileSizeMb).trim() !== ''
+          ? String(rawFileSizeMb).trim()
+          : null,
+        createdByUser: this.resolveCreatorName(r),
+        createdAtUtc: this.ensureUtcIso(r?.createdAtUtc ?? r?.CreatedAtUtc ?? ''),
+      };
+    });
   }
 
   private matchesCurrentUser(creator: string | undefined): boolean {
@@ -994,6 +1026,10 @@ export class ProofStateService {
   // ==========================================================================
   // 9. NAVIGATION & FILTER ACTIONS
   // ==========================================================================
+  toggleSidebar(): void {
+    this.sidebarCollapsed.update((v) => !v);
+  }
+
   setView(view: 'workspace' | 'queue' | 'dashboard'): void {
     if (view === 'dashboard' && !this.canViewDashboard()) {
       this.activeView.set('workspace');

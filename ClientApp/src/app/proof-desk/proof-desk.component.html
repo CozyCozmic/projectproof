@@ -8,126 +8,159 @@
               - User Settings & Global Release Notes Modals
 =========================================================================== -->
 <div class="proof-desk-container">
-  <!-- Top App Navigation / Banner -->
-  <header class="app-header">
-    <div class="header-left">
-      <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
-      <p class="app-subtitle">
-        Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
-      </p>
-    </div>
-
-    <div class="header-actions">
-      <!-- 1. Searchable Type-Ahead Active User Combobox -->
-      <div class="custom-combobox header-user-box">
-        <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
-          <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input
-            type="text"
-            class="combobox-input"
-            aria-label="Search or select active user"
-            [placeholder]="
-              activeUsers().length === 0
-                ? 'No users (Add in Dashboard)'
-                : currentUser()
-                  ? currentUser()!.name + ' (' + currentUser()!.role + ')'
-                  : 'Type name to select user...'
-            "
-            [ngModel]="userSearchQuery()"
-            (ngModelChange)="onHeaderUserSearch($event)"
-            (focus)="openDropdown('header-user')"
-            (keydown)="onHeaderUserKeydown($event)"
-          />
+  @if (sidebarCollapsed()) {
+    <div class="sidebar-hover-trigger" aria-hidden="true"></div>
+  }
+  <div class="app-shell-body" [class.sidebar-collapsed]="sidebarCollapsed()" [class.sidebar-peek-open]="sidebarCollapsed() && sidebarPeekOpen()">
+    <nav class="app-left-sidebar" [class.collapsed]="sidebarCollapsed()" aria-label="Main Navigation">
+      <div class="left-sidebar-top">
+        <div class="left-sidebar-header">
+          <span class="left-sidebar-title">Menu</span>
           <button
             type="button"
-            class="combobox-caret-btn"
-            tabindex="-1"
-            aria-label="Toggle user list"
-            (click)="toggleDropdown('header-user')"
+            class="sidebar-collapse-btn"
+            (click)="toggleSidebar(); $any($event.currentTarget).blur()"
+            [title]="sidebarCollapsed() ? 'Pin sidebar open' : 'Collapse sidebar'"
+            [attr.aria-label]="sidebarCollapsed() ? 'Pin sidebar open' : 'Collapse sidebar'"
           >
-            &#9662;
+            {{ sidebarCollapsed() ? '&raquo;' : '&laquo;' }}
           </button>
         </div>
 
-        @if (openDropdownId() === 'header-user') {
-          <div class="combobox-menu" role="listbox">
-            @for (u of filteredActiveUsers(); track u.id) {
+        <div class="left-sidebar-nav-list">
+          <button
+            type="button"
+            class="sidebar-nav-btn"
+            [class.active-nav]="activeView() === 'workspace'"
+            (click)="setView('workspace')"
+          >
+            <span>ProofDesk</span>
+          </button>
+
+          <button
+            type="button"
+            class="sidebar-nav-btn"
+            [class.active-nav]="activeView() === 'queue'"
+            (click)="setView('queue')"
+          >
+            <span>Proof Queue</span>
+            @if (activeQueueCount() > 0) {
+              <span class="queue-live-badge">{{ activeQueueCount() }}</span>
+            }
+          </button>
+
+          @if (canViewDashboard()) {
+            <button
+              type="button"
+              class="sidebar-nav-btn"
+              [class.active-nav]="activeView() === 'dashboard'"
+              (click)="setView('dashboard')"
+            >
+              <span>Dashboard</span>
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="left-sidebar-bottom">
+        <button
+          type="button"
+          class="sidebar-nav-btn"
+          (click)="openChangelogModal()"
+          title="View release notes & updates"
+        >
+          <span>What's New</span>
+          @if (hasUnreadChangelog()) {
+            <span class="unread-changelog-dot" title="New update available"></span>
+          }
+        </button>
+
+        <button
+          type="button"
+          class="sidebar-nav-btn"
+          (click)="openUserSettingsModal()"
+          title="Personal notification, sound & display settings"
+        >
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="app-main-content">
+      <!-- Top App Navigation / Banner -->
+      <header class="app-header">
+        <div class="header-left">
+          <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
+          <p class="app-subtitle">
+            Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
+          </p>
+        </div>
+
+        <div class="header-actions">
+          <!-- 1. Searchable Type-Ahead Active User Combobox -->
+          <div class="custom-combobox header-user-box">
+            <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
+              <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                class="combobox-input"
+                aria-label="Search or select active user"
+                [placeholder]="
+                  activeUsers().length === 0
+                    ? 'No users (Add in Dashboard)'
+                    : currentUser()
+                      ? currentUser()!.name + ' (' + currentUser()!.role + ')'
+                      : 'Type name to select user...'
+                "
+                [ngModel]="userSearchQuery()"
+                (ngModelChange)="onHeaderUserSearch($event)"
+                (focus)="openDropdown('header-user')"
+                (keydown)="onHeaderUserKeydown($event)"
+              />
               <button
                 type="button"
-                class="combobox-option"
-                [class.selected]="currentUser()?.id === u.id"
-                [class.highlighted]="highlightedUserIdx() === $index"
-                (mouseenter)="highlightedUserIdx.set($index)"
-                (click)="pickHeaderUser(u)"
+                class="combobox-caret-btn"
+                tabindex="-1"
+                aria-label="Toggle user list"
+                (click)="toggleDropdown('header-user')"
               >
-                <span class="option-primary-label">{{ u.name }}</span>
-                <span class="role-chip">{{ u.role }}</span>
+                &#9662;
               </button>
-            } @empty {
-              <div class="combobox-empty">
-                @if (activeUsers().length === 0) {
-                  No active users — add one in Dashboard
-                } @else {
-                  No team member matches "{{ userSearchQuery() }}"
+            </div>
+
+            @if (openDropdownId() === 'header-user') {
+              <div class="combobox-menu" role="listbox">
+                @for (u of filteredActiveUsers(); track u.id) {
+                  <button
+                    type="button"
+                    class="combobox-option"
+                    [class.selected]="currentUser()?.id === u.id"
+                    [class.highlighted]="highlightedUserIdx() === $index"
+                    (mouseenter)="highlightedUserIdx.set($index)"
+                    (click)="pickHeaderUser(u)"
+                  >
+                    <span class="option-primary-label">{{ u.name }}</span>
+                    <span class="role-chip">{{ u.role }}</span>
+                  </button>
+                } @empty {
+                  <div class="combobox-empty">
+                    @if (activeUsers().length === 0) {
+                      No active users — add one in Dashboard
+                    } @else {
+                      No team member matches "{{ userSearchQuery() }}"
+                    }
+                  </div>
                 }
               </div>
             }
           </div>
-        }
-      </div>
 
-      <!-- 2. Per-User Preferences Modal Trigger -->
-      <button
-        type="button"
-        class="nav-pill-btn"
-        (click)="openUserSettingsModal()"
-        title="Personal notification, sound & display settings"
-      >
-        Settings
-      </button>
 
-      <!-- 3. Global "What's New" Release Notes Button (All Users) -->
-      <button
-        type="button"
-        class="nav-pill-btn"
-        (click)="openChangelogModal()"
-        title="View release notes & updates"
-      >
-        What's New
-        @if (hasUnreadChangelog()) {
-          <span class="unread-changelog-dot" title="New update available"></span>
-        }
-      </button>
-
-      <!-- 4. Proof Queue Toggle Pill -->
-      <button
-        type="button"
-        class="nav-pill-btn"
-        [class.active-pill]="activeView() === 'queue'"
-        (click)="setView(activeView() === 'queue' ? 'workspace' : 'queue')"
-      >
-        Proof Queue
-        @if (activeQueueCount() > 0) {
-          <span class="queue-live-badge">{{ activeQueueCount() }}</span>
-        }
-      </button>
-
-      <!-- 5. Admin Dashboard Toggle Pill -->
-      @if (activeView() === 'dashboard') {
-        <button type="button" class="nav-pill-btn" (click)="setView('workspace')">
-          &larr; Back to proofs
-        </button>
-      } @else if (canViewDashboard()) {
-        <button type="button" class="nav-pill-btn" (click)="setView('dashboard')">
-          Dashboard
-        </button>
-      }
-    </div>
-  </header>
-
+        </div>
+      </header>
   <!-- ======================================================================
        VIEW 1: MAIN PROOFING WORKSPACE
   ======================================================================= -->
@@ -251,10 +284,8 @@
               >
                 <div class="history-item-title">{{ item.projectName || 'Untitled Proof' }}</div>
                 <div class="history-item-sub">
-                  {{ item.clientName }} &middot; Job #{{ item.jobNumber }}
-                  @if (item.fileSizeMb && item.fileSizeMb !== '—') {
-                    <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
-                  }
+                  <span class="history-job-line">{{ item.clientName || 'Unknown Client' }} &middot; Job #{{ item.jobNumber || 'N/A' }}</span>
+                  <span class="file-size-badge">{{ (item.fileSizeMb && item.fileSizeMb !== '�' && item.fileSizeMb !== '—') ? item.fileSizeMb + ' MB' : '0.00 MB' }}</span>
                 </div>
                 <div class="history-item-meta">
                   <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
@@ -1805,6 +1836,8 @@
     </section>
   }
 
+    </div>
+  </div>
   <!-- ======================================================================
        USER SETTINGS MODAL (PER-USER PREFERENCES IN USER_SETTINGS)
   ======================================================================= -->
@@ -1899,9 +1932,9 @@
       width: 42px;
       height: 42px;
       border-radius: 10px;
-      border: 1px solid rgba(88, 166, 255, 0.55);
+      border: 1px solid #30363d;
       background: #161b22;
-      color: #58a6ff;
+      color: #c9d1d9;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1910,18 +1943,24 @@
       line-height: 1;
       cursor: pointer;
       z-index: 950;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 12px rgba(88, 166, 255, 0.25);
-      transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+      box-shadow: none;
+      filter: none;
+      transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
     }
     .back-to-top-btn:hover {
-      transform: translateY(-2px);
-      background: rgba(88, 166, 255, 0.18);
-      color: #79c0ff;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 16px rgba(88, 166, 255, 0.55);
+      transform: scale(1.12);
+      background: #161b22;
+      border-color: #30363d;
+      color: #f0f6fc;
+      box-shadow: none;
+      filter: none;
     }
     .back-to-top-btn:active {
-      transform: translateY(0);
-      background: rgba(88, 166, 255, 0.32);
+      transform: scale(1.04);
+      background: #161b22;
+      border-color: #30363d;
+      box-shadow: none;
+      filter: none;
     }
   </style>
 </div>
