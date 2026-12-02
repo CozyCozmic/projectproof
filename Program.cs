@@ -32,6 +32,7 @@ builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
 builder.Services.AddSingleton<UploadedProofStorage>();
 builder.Services.AddScoped<ProofProcessor>();
 builder.Services.AddHostedService<QueueBackgroundWorker>();
+builder.Services.AddHostedService<TemporaryStorageCleaner>();
 builder.Services.AddCors();
 builder.Services.AddSignalR();
 builder.Services.AddAntiforgery();
@@ -40,6 +41,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
 //finally silencing the info logs for dbcommand select polls to the database from the background worker
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Warning", LogLevel.Warning);
 
 var app = builder.Build();
 

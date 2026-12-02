@@ -84,9 +84,13 @@ public class QueueBackgroundWorker : BackgroundService
 
         _logger.LogInformation("Starting job {QueueId} for file {File}", queueEntry.QueueId, queueEntry.OriginalFilename);
 
+        string pdfPath = "";
         try
         {
-            string pdfPath = storage.get_full_path(queueEntry.Filepath);
+            if (queueEntry.Filepath != null)
+            {
+                pdfPath = storage.get_full_path(queueEntry.Filepath);
+            }
 
             if (!File.Exists(pdfPath))
             {
@@ -197,6 +201,13 @@ public class QueueBackgroundWorker : BackgroundService
             {
                 _logger.LogError(statusEx, "Could not update failed status for queued job {QueueId}", queueEntry.QueueId);
             }
+        }
+        finally 
+        {
+            Console.Write(pdfPath);
+            //delete temporary pdf from storage if a proof run is completed
+            if (
+                File.Exists(pdfPath)) { File.Delete(pdfPath); }
         }
 
         return true;
