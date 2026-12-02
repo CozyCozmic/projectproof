@@ -7,7 +7,7 @@
 
 export type ProofMode = 'standard' | 'prepress' | 'compare' | 'initial';
 export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done' | 'hallucinated';
-export type DashboardRange = 'week' | '7d' | 'month' | '30d' | 'all';
+export type DashboardRange = 'week' | '7d' | 'month' | '30d' | 'all' | 'custom';
 export type DashboardTab = 'analytics' | 'users' | 'dev' | 'changelog';
 export type UserRole = 'Admin' | 'Executive' | 'Proofreader' | 'Designer' | 'Viewer';
 export type QueueJobStatus = 'queued' | 'splitting' | 'analyzing' | 'completed' | 'failed';
@@ -65,9 +65,11 @@ export interface ProofSummary {
   status: 'Done' | 'In Progress';
   fixedCount?: number;
   hallucinatedCount?: number;
+  clientEscalationCount?: number;
   totalCount?: number;
-  inputTokens?: number;
-  outputTokens?: number;
+  issueCategories?: Record<string, number>;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
   fileSizeMb?: string | null;
 }
 
@@ -91,6 +93,8 @@ export interface QueueJobItem {
   progressPct: number;
   submittedBy: string;
   createdAtUtc: string;
+  startedAtUtc?: string | null;
+  retryAtUtc?: string | null;
   proofId?: string;
   jobNumber?: string;
   clientName?: string;
@@ -103,9 +107,9 @@ export interface PatchItemRequest {
   section: 'mustFix' | 'consistency';
   index: number;
   itemId?: number;
-  check1: boolean;
-  check2: boolean;
-  check3: boolean;
+  check1?: boolean;
+  check2?: boolean;
+  check3?: boolean;
   updatedByUser?: string;
   updatedByRole?: UserRole;
 }
@@ -123,9 +127,9 @@ export interface RemoteItemPatchEvent {
   section: 'mustFix' | 'consistency';
   index: number;
   itemId?: number;
-  check1: boolean;
-  check2: boolean;
-  check3: boolean;
+  check1?: boolean | null;
+  check2?: boolean | null;
+  check3?: boolean | null;
 }
 
 export interface AppSettingsPayload {

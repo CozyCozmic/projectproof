@@ -1,6 +1,8 @@
+// PURPOSE: Relays live proof, checkbox, and queue updates from the SignalR hub.
 import { Injectable, OnDestroy } from '@angular/core';
 import * as signalR from '@microsoft/signalr';
 import { BehaviorSubject, Subject } from 'rxjs';
+import { RemoteItemPatchEvent } from '../models/api-contracts';
 
 export interface ItemPatchedEvent {
   proofId: string;
@@ -10,6 +12,7 @@ export interface ItemPatchedEvent {
   check1: boolean;
   check2: boolean;
   check3: boolean;
+  changes?: Pick<RemoteItemPatchEvent, 'check1' | 'check2' | 'check3'>;
   updatedByUser?: string;
 }
 

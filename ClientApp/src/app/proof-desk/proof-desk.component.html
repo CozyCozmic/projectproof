@@ -171,6 +171,12 @@
 
         </div>
       </header>
+      @if (actionError(); as error) {
+        <div class="queue-error-banner action-error" role="alert">
+          <span>{{ error }}</span>
+          <button type="button" class="toolbar-btn" (click)="actionError.set('')">Dismiss</button>
+        </div>
+      }
   <!-- ======================================================================
        VIEW 1: MAIN PROOFING WORKSPACE
   ======================================================================= -->
@@ -423,7 +429,7 @@
                 </button>
                 <button
                   type="button"
-                  class="summary-pill success"
+                  class="summary-pill info"
                   [class.active]="activeFilter() === 'done'"
                   (click)="toggleFilter('done')"
                 >
@@ -475,7 +481,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-done"
                                   [checked]="item.check1"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check1')"
                                   aria-label="Done"
                                 />
@@ -485,7 +491,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-hallucinated"
                                   [checked]="item.check2"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check2')"
                                   aria-label="Hallucinated"
                                 />
@@ -495,7 +501,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-client"
                                   [checked]="item.check3"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check3')"
                                   aria-label="Send to client"
                                 />
@@ -578,7 +584,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-done"
                                   [checked]="item.check1"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check1')"
                                   aria-label="Done"
                                 />
@@ -588,7 +594,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-hallucinated"
                                   [checked]="item.check2"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check2')"
                                   aria-label="Hallucinated"
                                 />
@@ -598,7 +604,7 @@
                                   type="checkbox"
                                   class="team-checkbox check-client"
                                   [checked]="item.check3"
-                                  [disabled]="!canEditCheckboxes()"
+                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check3')"
                                   aria-label="Send to client"
                                 />
@@ -884,10 +890,12 @@
                 </div>
 
                 <div class="queue-card-actions">
-                  @if (job.status === 'failed') {
-                    <button type="button" class="toolbar-btn danger" (click)="retryQueueJob(job.id)">
-                      Retry
-                    </button>
+                   @if (isQueueJobRetryable(job)) {
+                     <button type="button" class="toolbar-btn danger"
+                       [disabled]="!canRunProofs() || retryingQueueIds().has(job.id)"
+                       (click)="retryQueueJob(job.id)">
+                       {{ retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
+                     </button>
                   } @else {
                     <span class="status-badge progress">{{ job.stageLabel }}</span>
                   }
@@ -955,14 +963,14 @@
 
       <div class="queue-section-block">
         <div class="queue-section-header">
-          <h3>History ({{ visibleHistoryJobs.length }})</h3>
+          <h3 #queueHistoryHeading tabindex="-1">History ({{ visibleHistoryJobs.length }})</h3>
           <div class="history-controls-row">
             <button type="button" class="toolbar-btn" (click)="selectAllVisibleHistory()">Select All</button>
             <button type="button" class="toolbar-btn" (click)="selectMyHistoryJobs()">My Jobs</button>
             @if (selectedProofIds().length > 0) {
               <button type="button" class="toolbar-btn" (click)="clearHistorySelection()">Clear ({{ selectedProofIds().length }})</button>
             }
-            <select class="dev-text-input" aria-label="Filter history by user" [(ngModel)]="historyFilterUser">
+            <select class="dev-text-input" aria-label="Filter history by user" [ngModel]="historyFilterUser()" (ngModelChange)="historyFilterUser.set($event)">
               <option value="">All Users</option>
               @for (u of distinctHistoryUsers; track u) {
                 <option [value]="u">{{ u }}</option>
@@ -1247,15 +1255,15 @@
           </div>
 
           <div class="date-controls">
-            <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event)" /></label>
-            <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event)" /></label>
+            <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event); setDashboardRange('custom')" /></label>
+            <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event); setDashboardRange('custom')" /></label>
             <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
           </div>
         </div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
-            <span class="kpi-label">PROOFS UPLOADED</span>
+            <span class="kpi-label">PROOFS RUN</span>
             <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
             <span class="kpi-sub">avg {{ dashboardStats().avgIssues }} issues per proof</span>
           </div>
@@ -1284,30 +1292,137 @@
         </div>
 
         <div class="dashboard-panel">
-          <div class="panel-header">
-            <h3>Proofs uploaded</h3>
-            <span class="panel-sub">Per day</span>
+          <div class="panel-header daily-proof-header">
+            <div>
+              <h3>Proof runs by day</h3>
+              <span class="panel-sub">{{ timezoneId() }} · Date processing finished</span>
+            </div>
+            <div class="panel-sub processing-summary">
+              <span>Avg. processing
+                <strong>{{ dashboardStats().averageProcessingSeconds === null ? '—' : (dashboardStats().averageProcessingSeconds | number:'1.0-1') + 's / proof' }}</strong>
+              </span>
+              <span [title]="activePricingRates().label">Est. cost
+                <strong>{{ dashboardStats().averageCostUsd === null ? '—' : (dashboardStats().averageCostUsd | currency:'USD':'symbol':'1.2-4') + ' / proof' }}</strong>
+              </span>
+            </div>
           </div>
-          <div class="bar-chart-container">
-            @for (item of dashboardFilteredProofs().slice(0, 14); track item.id) {
+          <div class="bar-chart-container" role="region" aria-label="Daily proof counts" tabindex="0">
+            @for (bar of dashboardDailyProofs(); track bar.day) {
               <div class="bar-col">
+                <strong class="bar-count">{{ bar.count }}</strong>
                 <div
                   class="bar-fill"
-                  [style.height.px]="Math.max(18, ((item.totalCount || 4) * 8))"
-                  [title]="item.projectName"
+                  [style.height.px]="Math.max(2, 96 * bar.count / dashboardMaxDailyProofs())"
+                  aria-hidden="true"
                 ></div>
-                <span class="bar-label">{{ item.createdAtUtc | date:'MMM d' }}</span>
+                <time class="bar-label" [attr.datetime]="bar.day" [title]="bar.day">{{ (bar.day + 'T00:00:00Z') | date:'MMM d':'UTC' }}</time>
               </div>
             } @empty {
-              <p class="empty-state-text">Run proofs to populate daily activity bars.</p>
+              <p class="empty-state-text">No proof runs in this date range.</p>
             }
           </div>
+        </div>
+
+        <div class="dashboard-insights-grid">
+          <section class="dashboard-panel" aria-labelledby="attention-heading">
+            <div class="panel-header">
+              <div>
+                <h3 id="attention-heading">Needs Attention</h3>
+                <span class="panel-sub">Unresolved work across all dates</span>
+              </div>
+            </div>
+            @let attention = dashboardAttention();
+            <div class="attention-group">
+              <h4>Open proofs ({{ attention.openProofs.length }})</h4>
+              <ul class="attention-list">
+                @for (proof of attention.openProofs; track proof.id) {
+                  <li>
+                    <button type="button" class="attention-proof" (click)="openHistoryInWorkspace(proof)">
+                      <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
+                      <span>{{ proof.fixedCount ?? 0 }}/{{ proof.totalCount }} done · {{ getAttentionAge(proof.createdAtUtc) }}</span>
+                    </button>
+                  </li>
+                } @empty {
+                  <li class="panel-sub">No open proofs.</li>
+                }
+              </ul>
+            </div>
+            <div class="attention-group">
+              <h4>Client escalations pending ({{ attention.escalatedProofs.length }})</h4>
+              <ul class="attention-list">
+                @for (proof of attention.escalatedProofs; track proof.id) {
+                  <li>
+                    <button type="button" class="attention-proof" (click)="openHistoryInWorkspace(proof)">
+                      <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
+                      <span>{{ proof.clientEscalationCount }} marked Send to Client · {{ getAttentionAge(proof.createdAtUtc) }}</span>
+                    </button>
+                  </li>
+                } @empty {
+                  <li class="panel-sub">No pending client escalations.</li>
+                }
+              </ul>
+            </div>
+            <div class="attention-group">
+              <h4>Failed or stuck jobs ({{ attention.queueJobs.length }})</h4>
+              <ul class="attention-list">
+                @for (job of attention.queueJobs; track job.id) {
+                  <li class="attention-job">
+                    <div>
+                      <strong>{{ job.fileName }}</strong>
+                      <div class="panel-sub">
+                        @if (job.status === 'failed') {
+                          {{ job.errorMessage || job.stageLabel }}
+                        } @else if (isQueueJobRetryable(job)) {
+                          Processing deadline expired
+                        } @else {
+                          {{ job.stageLabel }} · Possible stall ({{ getJobStalledMinutes(job) }} min elapsed)
+                        }
+                      </div>
+                    </div>
+                    @if (isQueueJobRetryable(job)) {
+                      <button type="button" class="toolbar-btn danger" [attr.aria-label]="'Retry ' + job.fileName"
+                        [disabled]="!canRunProofs() || retryingQueueIds().has(job.id)"
+                        (click)="retryQueueJob(job.id, false)">
+                        {{ retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
+                      </button>
+                    }
+                  </li>
+                } @empty {
+                  <li class="panel-sub">No failed or stuck jobs.</li>
+                }
+              </ul>
+            </div>
+          </section>
+
+          <section class="dashboard-panel" aria-labelledby="breakdown-heading">
+            <div class="panel-header">
+              <div>
+                <h3 id="breakdown-heading">Correction &amp; Model Breakdown</h3>
+                <span class="panel-sub">Top issue categories · Selected dates</span>
+              </div>
+            </div>
+            @let categories = dashboardIssueCategories();
+            <ul class="issue-breakdown">
+              @for (category of categories; track category.label) {
+                <li>
+                  <div class="issue-breakdown-label"><span>{{ category.label }}</span><strong>{{ category.count }}</strong></div>
+                  <div class="mini-progress-track" aria-hidden="true">
+                    <div class="mini-progress-fill" [style.width.%]="100 * category.count / categories[0].count"></div>
+                  </div>
+                </li>
+              } @empty {
+                <li class="panel-sub">No classified corrections in this date range.</li>
+              }
+            </ul>
+            <p class="panel-sub">Categories are estimated from saved corrections. Items flagged as hallucinated are excluded.</p>
+            <p class="panel-sub">Cost estimates use the selected {{ activePricingRates().label.split(' (')[0] }} rates.</p>
+          </section>
         </div>
 
         <div class="dashboard-panel">
           <div class="panel-header">
             <h3>User Activity &amp; Token Telemetry</h3>
-            <span class="panel-sub">Proofs run, tokens consumed, estimated spend, and items checked per user</span>
+            <span class="panel-sub">Usage for the selected dates. Items ticked are credited to the proof’s uploader. Select a user to view their proofs.</span>
           </div>
           <table class="person-table">
             <thead>
@@ -1324,7 +1439,14 @@
             <tbody>
               @for (row of personLeaderboard(); track row.person) {
                 <tr>
-                  <td><strong>{{ row.person }}</strong></td>
+                  <td>
+                    <button
+                      type="button"
+                      class="person-proofs-link"
+                      [attr.aria-label]="'View proofs for ' + row.person"
+                      (click)="openUserProofs(row.person)"
+                    >{{ row.person }}</button>
+                  </td>
                   <td><span class="role-chip">{{ row.role }}</span></td>
                   <td class="person-bar-cell">
                     <span>{{ row.proofs }}</span>

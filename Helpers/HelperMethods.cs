@@ -1,4 +1,8 @@
+// PURPOSE: Formats stored proof data for API responses and classifies saved corrections.
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using projectproof.Models;
 
 namespace projectproof.Helpers;
@@ -13,7 +17,7 @@ public static class HelperMethods
     public static string? FormatBytesToMb(long? bytes) =>
         bytes.HasValue && bytes.Value > 0 ? (bytes.Value / 1024.0 / 1024.0).ToString("0.00") : null;
 
-    public static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
+    private static (string CheckedSummary, List<string> MustFixWhys, List<string> ConsistencyWhys) ReadProofNotes(ProofRun run)
     {
         string checkedSummary = "";
         List<string> mustFixWhys = [];
@@ -36,6 +40,73 @@ public static class HelperMethods
             }
             catch { }
         }
+
+        return (checkedSummary, mustFixWhys, consistencyWhys);
+    }
+
+    public static object MapProofSummary(ProofRun run)
+    {
+        var items = run.ProofItems.Where(i => i.Section is "mustFix" or "consistency").ToList();
+        var fixedCount = items.Count(i => i.IsDone);
+        var notes = ReadProofNotes(run);
+        var issueCategories = items
+            .Where(i => !i.IsHallucinated)
+            .GroupBy(i => ClassifyCorrection(i, (i.Section == "mustFix" ? notes.MustFixWhys : notes.ConsistencyWhys)
+                .ElementAtOrDefault(i.ItemIndex) ?? ""))
+            .ToDictionary(group => group.Key, group => group.Count());
+
+        return new
+        {
+            id = run.RunId.ToString(),
+            jobNumber = run.JobNum?.ToString() ?? "N/A",
+            clientName = run.ClientName ?? "Unknown Client",
+            projectName = run.ProjectName ?? "Untitled Proof",
+            proofNumber = run.ProofNum?.ToString() ?? "1",
+            fileSizeMb = FormatBytesToMb(run.FileSizeBytes),
+            createdAtUtc = AsUtc(run.CreatedAtUtc),
+            createdByUser = run.SubmittingUser?.DisplayName ?? "Unassigned",
+            timeElapsedMs = (long)(run.TimeElapsed ?? 0),
+            status = items.Count > 0 && fixedCount == items.Count ? "Done" : "In Progress",
+            fixedCount,
+            hallucinatedCount = items.Count(i => i.IsHallucinated),
+            clientEscalationCount = items.Count(i => i.IsSentToClient),
+            totalCount = items.Count,
+            issueCategories,
+            inputTokens = run.InputTokens,
+            outputTokens = run.OutputTokens
+        };
+    }
+
+    private static string ClassifyCorrection(ProofItem item, string why)
+    {
+        var problem = item.Problem ?? "";
+        var correction = item.Correction ?? "";
+        const RegexOptions ignoreCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+        if (Regex.IsMatch(why, @"\b(?:missing|unspecified|omitted|no)\b[^.!?]{0,45}\b(?:price|pricing|cost)\b|\bprice\b[^.!?]{0,30}\b(?:missing|omitted|unspecified|not (?:shown|provided|listed))\b", ignoreCase))
+            return "Missing prices";
+        if (Regex.IsMatch(why, @"\bplaceholder\b|\bquestion mark\b", ignoreCase)
+            || Regex.IsMatch(problem, @"(?:^|\s)\?+(?:\s|$)") && !correction.Contains('?'))
+            return "Placeholders";
+        if (Regex.IsMatch(why, @"\b(?:accent(?:s|ed)?|diacritics?)\b", ignoreCase)
+            || problem.Normalize() != correction.Normalize() && StripAccents(problem) == StripAccents(correction))
+            return "Accents";
+        if (Regex.IsMatch(why, @"\b(?:line breaks?|line wraps?|broken lines?)\b", ignoreCase)
+            || problem.Count(c => c == '\n') != correction.Count(c => c == '\n'))
+            return "Line breaks";
+        if (Regex.IsMatch(why, @"\b(?:spaces?|spacing|whitespace|indentation)\b", ignoreCase)
+            || problem != correction && Regex.Replace(problem, @"\s+", "") == Regex.Replace(correction, @"\s+", ""))
+            return "Stray whitespace";
+        return "Other";
+    }
+
+    private static string StripAccents(string text) =>
+        string.Concat(text.Normalize(NormalizationForm.FormD)
+            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark));
+
+    public static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
+    {
+        var (checkedSummary, mustFixWhys, consistencyWhys) = ReadProofNotes(run);
 
         var mustFix = items.Where(i => i.Section == "mustFix").Select((i, idx) => new
         {

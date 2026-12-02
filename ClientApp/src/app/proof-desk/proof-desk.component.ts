@@ -8,12 +8,12 @@ import { formatGitCommitMarkdown, renderChangelogMarkdown } from './proof-desk-c
 - ============================================================================
  */
 
-import { Component, computed, ElementRef, HostListener, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { afterNextRender, Component, computed, effect, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
 import { ExportService } from '../services/export.service';
-import { AppUser, ChangelogCategory, ClaudeModelPricingTier, UserRole } from '../models/api-contracts';
+import { AppUser, ChangelogCategory, ClaudeModelPricingTier, QueueJobItem, UserRole } from '../models/api-contracts';
 import {
   ActiveShortcut,
   formatShortcutKeyLabel,
@@ -45,6 +45,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   readonly state = inject(ProofStateService);
   private exporter = inject(ExportService);
   private elRef = inject(ElementRef);
+  private injector = inject(Injector);
+  private queueHistoryHeading = viewChild<ElementRef<HTMLHeadingElement>>('queueHistoryHeading');
   readonly Math = Math;
   readonly availableRoles: UserRole[] = ['Admin', 'Executive', 'Proofreader', 'Designer', 'Viewer'];
   readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
@@ -126,7 +128,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   filteredQueueFilterOptions = computed(() => {
     const q = this.queueUserSearchQuery().trim().toLowerCase();
-    const allOption = { value: 'all', label: 'All Users', roleTag: 'All', removed: false };
+    const allOption = { value: '', label: 'All Users', roleTag: 'All', removed: false };
     const options = this.state.queueUserFilterOptions().map((opt) => {
       const matchedUser = this.users().find((u) => u.name === opt.value);
       return {
@@ -145,7 +147,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   selectedQueueFilterDisplay = computed(() => {
     const val = this.queueFilterUser();
-    if (val === 'all') return 'All Users';
+    if (!val) return 'All Users';
     const match = this.state.queueUserFilterOptions().find((o) => o.value === val);
     return match ? match.label : val;
   });
@@ -216,7 +218,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   pickTimezone(tz: string): void {
-    this.timezoneId.set(tz);
+    this.state.setDashboardTimezone(tz);
     this.timezoneSearchQuery.set('');
     this.closeAllDropdowns();
   }
@@ -292,6 +294,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   loadingStageIndex = this.state.loadingStageIndex;
   statusMessage = this.state.statusMessage;
   limitWarning = this.state.limitWarning;
+  actionError = this.state.actionError;
 
   queueJobs = this.state.queueJobs;
   queueFilterStatus = this.state.queueFilterStatus;
@@ -328,6 +331,21 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   dashboardFilteredProofs = this.state.dashboardFilteredProofs;
   dashboardStats = this.state.dashboardStats;
   personLeaderboard = this.state.personLeaderboard;
+  dashboardDailyProofs = this.state.dashboardDailyProofs;
+  dashboardMaxDailyProofs = computed(() => this.dashboardDailyProofs().reduce((max, bar) => Math.max(max, bar.count), 1));
+  dashboardIssueCategories = this.state.dashboardIssueCategories;
+  dashboardAttention = this.state.dashboardAttention;
+  retryingQueueIds = this.state.retryingQueueIds;
+
+  constructor() {
+    effect((onCleanup) => {
+      if (this.activeView() === 'workspace') return;
+      const updateClock = () => this.state.queueNow.set(Date.now());
+      updateClock();
+      const clock = setInterval(updateClock, 15_000);
+      onCleanup(() => clearInterval(clock));
+    });
+  }
 
   pipelinePhase = this.state.pipelinePhase;
   enableRawDrawer = this.state.enableRawDrawer;
@@ -398,8 +416,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   refreshAnalyticsNow(): void {
-    this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
     this.state.loadHistory();
+    this.state.fetchBackendQueue();
   }
 
   // ==========================================================================
@@ -630,7 +648,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   onSubmitProof = () => this.state.enqueueSelectedFiles();
   fetchBackendQueue = () => this.state.fetchBackendQueue();
-  retryQueueJob = (id: string) => this.state.retryQueueJob(id);
+  retryQueueJob = (id: string, watchCompletion = true) => this.state.retryQueueJob(id, watchCompletion);
+  isQueueJobRetryable = (job: QueueJobItem) => this.state.isQueueJobRetryable(job);
+  getAttentionAge = (createdAtUtc: string) => this.state.getAttentionAge(createdAtUtc);
+  isItemSaving = (section: string, index: number) => this.state.isItemSaving(section, index);
   openCompletedQueueProof = (job: any) => this.state.openCompletedQueueProof(job);
   selectHistoryItem = (item: any) => { this.activeCorrectionIndex.set(-1); this.activeCheckboxCol.set(0); this.state.selectHistoryItem(item); };
   toggleCheckbox = (sec: 'mustFix' | 'consistency', idx: number, box: 'check1' | 'check2' | 'check3') =>
@@ -756,12 +777,29 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     });
   }
 
-  historyFilterUser = '';
+  historyFilterUser = this.state.queueHistoryFilterUser;
   historyFilterMode = '';
   historyFilterClient = '';
 
+  /** Opens the selected user's queue and full history without carrying over unrelated filters. */
+  openUserProofs(user: string): void {
+    this.queueFilterUser.set(user);
+    this.queueFilterStatus.set('all');
+    this.searchQuery.set('');
+    this.historyFilterUser.set(user);
+    this.historyFilterMode = '';
+    this.historyFilterClient = '';
+    this.historyPageSize.set(0);
+    this.clearHistorySelection();
+    this.setView('queue');
+    this.state.loadHistory();
+    afterNextRender(() => this.queueHistoryHeading()?.nativeElement.focus(), { injector: this.injector });
+  }
+
   get distinctHistoryUsers(): string[] {
-    const vals = (this.state.proofHistory() ?? []).map((x: any) => String(x?.createdByUser ?? '').trim()).filter(Boolean);
+    const vals = this.state.proofHistory().map((item) => item.createdByUser).filter((user): user is string => !!user);
+    const selected = this.historyFilterUser();
+    if (selected) vals.push(selected);
     return Array.from(new Set(vals)).sort();
   }
 
@@ -776,14 +814,14 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   get visibleHistoryJobs(): any[] {
-    const base = this.state.filteredHistoryEntries() ?? [];
-    return base.filter((item: any) => {
-      if (this.historyFilterUser && String(item?.createdByUser ?? '') !== this.historyFilterUser) return false;
+    const jobs = this.filteredHistoryEntries().filter((item: any) => {
       const modeVal = String(item?.mode ?? item?.proofMode ?? '');
       if (this.historyFilterMode && modeVal !== this.historyFilterMode) return false;
       if (this.historyFilterClient && String(item?.clientName ?? '') !== this.historyFilterClient) return false;
       return true;
     });
+    const size = this.historyPageSize();
+    return size > 0 ? jobs.slice(0, size) : jobs;
   }
 
   selectAllVisibleHistory(): void {

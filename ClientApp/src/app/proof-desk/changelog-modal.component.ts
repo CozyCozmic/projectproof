@@ -67,8 +67,20 @@ import { renderChangelogMarkdown } from './proof-desk-changelog.helpers';
     .changelog-entry-title { margin: 0 0 0.5rem; font-size: 0.98rem; color: #f0f6fc; }
     .empty-state-text { color: #8b949e; font-size: 0.85rem; text-align: center; padding: 1.5rem 0; }
     .modal-footer { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.1rem; padding-top: 0.85rem; border-top: 1px solid #21262d; }
-    .toolbar-btn.primary { background: #238636; border: 1px solid rgba(240, 246, 252, 0.1); color: #fff; font-weight: 600; padding: 0.45rem 0.95rem; border-radius: 8px; cursor: pointer; }
-    .toolbar-btn.primary:hover { background: #2ea043; }
+    .toolbar-btn.primary {
+      background: rgba(31, 111, 235, 0.16);
+      border: 1px solid rgba(88, 166, 255, 0.45);
+      color: #58a6ff;
+      font-weight: 600;
+      padding: 0.45rem 0.95rem;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .toolbar-btn.primary:hover {
+      background: rgba(31, 111, 235, 0.28);
+      border-color: #58a6ff;
+      color: #79c0ff;
+    }
     :host ::ng-deep .md-heading { font-weight: 700; color: #f0f6fc; margin: 0.65rem 0 0.3rem; font-size: 0.88rem; }
     :host ::ng-deep .md-bullet-list { margin: 0.25rem 0 0.5rem 1.2rem; padding: 0; color: #c9d1d9; font-size: 0.83rem; line-height: 1.5; }
     :host ::ng-deep .md-bullet-list li { margin-bottom: 0.22rem; }

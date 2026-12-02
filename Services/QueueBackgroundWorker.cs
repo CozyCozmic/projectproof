@@ -1,3 +1,4 @@
+// PURPOSE: Claims proof jobs, runs ProofProcessor, and cleans up uploads after saving results.
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +12,8 @@ namespace projectproof.Services;
 
 public class QueueBackgroundWorker : BackgroundService
 {
+    internal static readonly TimeSpan JobTimeout = TimeSpan.FromMinutes(15);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHubContext<ProofSyncHub> _hubContext;
     private readonly ILogger<QueueBackgroundWorker> _logger;
@@ -63,6 +66,7 @@ public class QueueBackgroundWorker : BackgroundService
         var processor = scope.ServiceProvider.GetRequiredService<ProofProcessor>();
 
         var queueEntry = await db.ProofQueues
+            .AsNoTracking()
             .Where(q => q.RunStatus == "Waiting")
             .OrderBy(q => q.QueuedAtUtc)
             .ThenBy(q => q.QueueId)
@@ -70,47 +74,54 @@ public class QueueBackgroundWorker : BackgroundService
 
         if (queueEntry == null) return false;
 
-        queueEntry.RunStatus = "Running";
-        queueEntry.StartedAtUtc = DateTime.UtcNow;
-        await db.SaveChangesAsync(cancellationToken);
+        // MySQL stores StartedAtUtc to the second. Match that precision when identifying this attempt.
+        var startedAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcDateTime;
+        var job = db.ProofQueues.Where(q => q.QueueId == queueEntry.QueueId);
+        var claimed = await job.Where(q => q.RunStatus == "Waiting")
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(q => q.RunStatus, "Running")
+                .SetProperty(q => q.StartedAtUtc, startedAt), cancellationToken);
+        if (claimed == 0) return true;
 
-        await _hubContext.Clients.All.SendAsync("QueueUpdated", new
-        {
-            queueId = queueEntry.QueueId,
-            id = $"db-q-{queueEntry.QueueId}",
-            status = "analyzing",
-            stageLabel = "Running"
-        }, cancellationToken);
+        var attempt = job.Where(q => q.RunStatus == "Running" && q.StartedAtUtc == startedAt);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(JobTimeout);
 
-        _logger.LogInformation("Starting job {QueueId} for file {File}", queueEntry.QueueId, queueEntry.OriginalFilename);
-
-        string pdfPath = "";
         try
         {
-            if (queueEntry.Filepath != null)
+            var fileName = queueEntry.OriginalFilename ?? $"Queue Job #{queueEntry.QueueId}";
+            await _hubContext.Clients.All.SendAsync("QueueUpdated", new
             {
-                pdfPath = storage.get_full_path(queueEntry.Filepath);
-            }
+                queueId = queueEntry.QueueId,
+                id = $"db-q-{queueEntry.QueueId}",
+                status = "analyzing",
+                stageLabel = "Running"
+            }, deadline.Token);
+            _logger.LogInformation("Starting job {QueueId} for file {File}", queueEntry.QueueId, fileName);
+
+            if (string.IsNullOrWhiteSpace(queueEntry.Filepath))
+                throw new FileNotFoundException("The queue job has no PDF path.");
+            string pdfPath = storage.get_full_path(queueEntry.Filepath);
 
             if (!File.Exists(pdfPath))
             {
                 throw new FileNotFoundException("Queued PDF could not be found on disk.", pdfPath);
             }
 
-            byte[] pdfBytes = await File.ReadAllBytesAsync(pdfPath, cancellationToken);
+            byte[] pdfBytes = await File.ReadAllBytesAsync(pdfPath, deadline.Token);
             long resolvedBytes = queueEntry.FileSizeBytes is > 0
                 ? queueEntry.FileSizeBytes.Value
                 : pdfBytes.LongLength;
 
             var result = await processor.ProcessAsync(
                 pdfBytes,
-                queueEntry.OriginalFilename,
+                fileName,
                 queueEntry.ProcessingPhase,
-                cancellationToken);
+                deadline.Token);
 
             var proofData = result.result;
             string clientName = string.IsNullOrWhiteSpace(proofData.client) ? "Unknown Client" : proofData.client;
-            string projectName = string.IsNullOrWhiteSpace(proofData.project) ? queueEntry.OriginalFilename : proofData.project;
+            string projectName = string.IsNullOrWhiteSpace(proofData.project) ? fileName : proofData.project;
 
             string verifiedTermsJson = JsonSerializer.Serialize(new
             {
@@ -144,12 +155,30 @@ public class QueueBackgroundWorker : BackgroundService
             AddTextItems(proofRun, "clientReview", proofData.clientReview);
             AddTextItems(proofRun, "coverPage", proofData.coverPage);
 
-            db.ProofRuns.Add(proofRun);
+            // The attempt must still own the job before it can insert a proof. A retry and
+            // completion compete for the same queue row, and the proof and status commit together.
+            await using (var transaction = await db.Database.BeginTransactionAsync(deadline.Token))
+            {
+                var completedAt = DateTime.UtcNow;
+                var changed = await attempt.ExecuteUpdateAsync(update => update
+                    .SetProperty(q => q.RunStatus, "Completed")
+                    .SetProperty(q => q.EndedAtUtc, completedAt), deadline.Token);
+                if (changed == 0) return true;
+                db.ProofRuns.Add(proofRun);
+                await db.SaveChangesAsync(deadline.Token);
+                await transaction.CommitAsync(deadline.Token);
+            }
 
-            queueEntry.RunStatus = "Completed";
-            queueEntry.EndedAtUtc = DateTime.UtcNow;
+            // Failed or superseded attempts must leave the upload available for retry.
+            try
+            {
+                File.Delete(pdfPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not delete the temporary PDF for completed queue job {QueueId}", queueEntry.QueueId);
+            }
 
-            await db.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Successfully saved ProofRun {RunId} for queued job {QueueId}", proofRun.RunId, queueEntry.QueueId);
 
             await _hubContext.Clients.All.SendAsync("QueueUpdated", new
@@ -176,25 +205,23 @@ public class QueueBackgroundWorker : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to process queued job {QueueId}", queueEntry.QueueId);
+            var status = deadline.IsCancellationRequested ? "TimedOut" : "Failed";
+            _logger.LogError(ex, "Queue job {QueueId} ended with status {Status}", queueEntry.QueueId, status);
 
             try
             {
-                db.ChangeTracker.Clear();
-                var failedEntry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == queueEntry.QueueId);
-                if (failedEntry != null)
-                {
-                    failedEntry.RunStatus = "Failed";
-                    failedEntry.EndedAtUtc = DateTime.UtcNow;
-                    await db.SaveChangesAsync(cancellationToken);
-                }
+                var endedAt = DateTime.UtcNow;
+                var changed = await attempt.ExecuteUpdateAsync(update => update
+                    .SetProperty(q => q.RunStatus, status)
+                    .SetProperty(q => q.EndedAtUtc, endedAt), cancellationToken);
+                if (changed == 0) return true;
 
                 await _hubContext.Clients.All.SendAsync("QueueUpdated", new
                 {
                     queueId = queueEntry.QueueId,
                     id = $"db-q-{queueEntry.QueueId}",
                     status = "failed",
-                    stageLabel = "Failed"
+                    stageLabel = status
                 }, cancellationToken);
             }
             catch (Exception statusEx)
@@ -202,14 +229,6 @@ public class QueueBackgroundWorker : BackgroundService
                 _logger.LogError(statusEx, "Could not update failed status for queued job {QueueId}", queueEntry.QueueId);
             }
         }
-        finally 
-        {
-            Console.Write(pdfPath);
-            //delete temporary pdf from storage if a proof run is completed
-            if (
-                File.Exists(pdfPath)) { File.Delete(pdfPath); }
-        }
-
         return true;
     }
 

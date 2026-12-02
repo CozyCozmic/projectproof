@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { ProofApiService } from './proof-api.service';
 import { ProofSyncService } from './proof-sync.service';
@@ -88,10 +88,14 @@ export class ProofStateService {
   loadingStageIndex = signal<number>(0);
   statusMessage = signal<string>('Ready');
   limitWarning = signal<string | null>(null);
+  actionError = signal('');
 
   queueJobs = signal<QueueJobItem[]>([]);
   queueFilterStatus = signal<'all' | 'active' | 'completed' | 'failed'>('all');
-  queueFilterUser = signal<string>('all');
+  queueFilterUser = signal('');
+  queueHistoryFilterUser = signal('');
+  queueNow = signal(Date.now());
+  retryingQueueIds = signal<ReadonlySet<string>>(new Set());
 
   editingQueueJob = signal<QueueJobItem | null>(null);
   reassignTargetUserId = signal<string>('');
@@ -114,6 +118,8 @@ export class ProofStateService {
 
   searchQuery = signal<string>('');
   proofHistory = signal<ProofSummary[]>([]);
+  private historyLoad = new Subscription();
+  private pendingItemSaves = signal<ReadonlyMap<string, string>>(new Map());
 
   // ==========================================================================
   // 5. DASHBOARD DATE FILTERS, PRICING TIER & DEVELOPER SETTINGS
@@ -133,6 +139,14 @@ export class ProofStateService {
   timezoneId = signal<string>(
     Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'
   );
+  private dashboardDateFormatter = computed(() => {
+    const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
+    try {
+      return new Intl.DateTimeFormat('en-CA', { ...options, timeZone: this.timezoneId() });
+    } catch {
+      return new Intl.DateTimeFormat('en-CA', options);
+    }
+  });
   defaultProofMode = signal<ProofMode>('standard');
 
   analyticsAutoRefreshMinutes = signal<number>(5);
@@ -269,7 +283,7 @@ export class ProofStateService {
         return false;
       if (statusFilter === 'completed' && job.status !== 'completed') return false;
       if (statusFilter === 'failed' && job.status !== 'failed') return false;
-      if (userFilter !== 'all' && job.submittedBy !== userFilter) return false;
+      if (userFilter && job.submittedBy !== userFilter) return false;
       if (!q) return true;
       return (
         job.fileName.toLowerCase().includes(q) ||
@@ -291,6 +305,7 @@ export class ProofStateService {
 
   private normalizeProofRows(rows: any[]): ProofSummary[] {
     const existingById = new Map(this.proofHistory().map((item) => [String(item.id), item]));
+    const pendingProofIds = new Set(this.pendingItemSaves().values());
     const queueByProofId = new Map(
       this.queueJobs()
         .filter((j) => j.proofId)
@@ -315,6 +330,7 @@ export class ProofStateService {
         prev?.fileSizeMb ??
         qJob?.fileSizeMb ??
         null;
+      const pending = prev && pendingProofIds.has(id);
 
       return {
         ...r,
@@ -325,6 +341,12 @@ export class ProofStateService {
           : null,
         createdByUser: this.resolveCreatorName(r),
         createdAtUtc: this.ensureUtcIso(r?.createdAtUtc ?? r?.CreatedAtUtc ?? ''),
+        ...(pending ? {
+          fixedCount: prev.fixedCount,
+          hallucinatedCount: prev.hallucinatedCount,
+          clientEscalationCount: prev.clientEscalationCount,
+          status: prev.status,
+        } : {}),
       };
     });
   }
@@ -336,11 +358,11 @@ export class ProofStateService {
     return val === u.name || val === u.id || val === u.email;
   }
 
-  filteredHistory = computed(() => {
+  private searchHistory(restrictToSelf: boolean, userFilter = ''): ProofSummary[] {
     const q = this.searchQuery().trim().toLowerCase();
-    const restrictToSelf = this.hideOtherUsersProofs() || this.historyScope() === 'user';
-    const list = this.proofHistory().filter((p) => {
+    return this.proofHistory().filter((p) => {
       if (restrictToSelf && !this.matchesCurrentUser(p.createdByUser)) return false;
+      if (userFilter && p.createdByUser !== userFilter) return false;
       if (!q) return true;
       return (
         p.jobNumber?.toLowerCase().includes(q) ||
@@ -349,21 +371,29 @@ export class ProofStateService {
         p.createdByUser?.toLowerCase().includes(q)
       );
     });
+  }
+
+  filteredHistory = computed(() => {
+    const list = this.searchHistory(this.hideOtherUsersProofs() || this.historyScope() === 'user');
     const size = this.historyPageSize();
     return size > 0 ? list.slice(0, size) : list;
   });
 
-  filteredHistoryEntries = computed(() => this.filteredHistory());
+  filteredHistoryEntries = computed(() => {
+    const userFilter = this.queueHistoryFilterUser();
+    // An explicit queue user takes precedence over the default My Proofs scope.
+    const restrictToSelf = !userFilter && (this.hideOtherUsersProofs() || this.historyScope() === 'user');
+    return this.searchHistory(restrictToSelf, userFilter);
+  });
 
   activeQueueJobs = computed(() => {
-    const u = this.currentUser();
-    const restrictToSelf = this.hideOtherUsersProofs();
     const userFilter = this.queueFilterUser();
+    const restrictToSelf = !userFilter && this.hideOtherUsersProofs();
     const q = this.searchQuery().trim().toLowerCase();
     return this.queueJobs().filter((job) => {
       if (String(job.status).toLowerCase() === 'completed') return false;
-      if (restrictToSelf && u && job.submittedBy !== u.name && job.submittedBy !== u.id) return false;
-      if (userFilter && userFilter !== 'all' && job.submittedBy !== userFilter) return false;
+      if (restrictToSelf && !this.matchesCurrentUser(job.submittedBy)) return false;
+      if (userFilter && job.submittedBy !== userFilter) return false;
       if (!q) return true;
       return (
         job.fileName.toLowerCase().includes(q) ||
@@ -408,20 +438,53 @@ export class ProofStateService {
     );
   });
 
+  private dashboardCalendarDay(date: Date): string {
+    if (!Number.isFinite(date.getTime())) return '';
+    const parts = this.dashboardDateFormatter().formatToParts(date);
+    const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value;
+    return `${getPart('year')}-${getPart('month')}-${getPart('day')}`;
+  }
+
   dashboardFilteredProofs = computed(() => {
-    const list = this.proofHistory();
-    const range = this.dashboardRange();
-    if (range === 'all') return list;
-
-    const from = this.dateFrom() ? new Date(`${this.dateFrom()}T00:00:00`) : null;
-    const to = this.dateTo() ? new Date(`${this.dateTo()}T23:59:59`) : null;
-
-    return list.filter((item) => {
-      const created = new Date(item.createdAtUtc);
-      if (from && created < from) return false;
-      if (to && created > to) return false;
-      return true;
+    const from = this.dateFrom();
+    const to = this.dateTo();
+    const proofs = this.proofHistory();
+    if (!from && !to) return proofs;
+    return proofs.filter((proof) => {
+      const day = this.dashboardCalendarDay(new Date(proof.createdAtUtc));
+      return day && (!from || day >= from) && (!to || day <= to);
     });
+  });
+
+  dashboardDailyProofs = computed(() => {
+    const counts = new Map<string, number>();
+    for (const proof of this.dashboardFilteredProofs()) {
+      const day = this.dashboardCalendarDay(new Date(proof.createdAtUtc));
+      if (day) counts.set(day, (counts.get(day) ?? 0) + 1);
+    }
+    return [...counts].sort(([left], [right]) => left.localeCompare(right))
+      .map(([day, count]) => ({ day, count }));
+  });
+
+  dashboardIssueCategories = computed(() => {
+    const counts = new Map<string, number>();
+    for (const proof of this.dashboardFilteredProofs()) {
+      for (const [label, count] of Object.entries(proof.issueCategories ?? {})) {
+        counts.set(label, (counts.get(label) ?? 0) + count);
+      }
+    }
+    return [...counts].map(([label, count]) => ({ label, count }))
+      .sort((left, right) => right.count - left.count || left.label.localeCompare(right.label));
+  });
+
+  dashboardAttention = computed(() => {
+    const proofs = [...this.proofHistory()].sort((a, b) => a.createdAtUtc.localeCompare(b.createdAtUtc));
+    return {
+      openProofs: proofs.filter((proof) => (proof.totalCount ?? 0) > (proof.fixedCount ?? 0)),
+      escalatedProofs: proofs.filter((proof) => (proof.clientEscalationCount ?? 0) > 0),
+      queueJobs: this.queueJobs().filter((job) => job.id.startsWith('db-q-') &&
+        (this.isQueueJobRetryable(job) || this.getJobStalledMinutes(job) !== null)),
+    };
   });
 
   dashboardStats = computed(() => {
@@ -432,15 +495,12 @@ export class ProofStateService {
     const totalFixed = list.reduce((sum, p) => sum + (p.fixedCount ?? 0), 0);
     const hallucinatedCount = list.reduce((sum, p) => sum + (p.hallucinatedCount ?? 0), 0);
 
-    const histIn = list.reduce((sum, p) => sum + (p.inputTokens ?? 0), 0);
-    const histOut = list.reduce((sum, p) => sum + (p.outputTokens ?? 0), 0);
-    const userIn = this.users().reduce((sum, u) => sum + u.inputTokens, 0);
-    const userOut = this.users().reduce((sum, u) => sum + u.outputTokens, 0);
-
-    const effectiveIn = Math.max(histIn, userIn);
-    const effectiveOut = Math.max(histOut, userOut);
-    const totalTokens = effectiveIn + effectiveOut;
-    const estimatedCostUsd = this.estimateTokensCostUsd(effectiveIn, effectiveOut);
+    const inputTokens = list.reduce((sum, p) => sum + (p.inputTokens ?? 0), 0);
+    const outputTokens = list.reduce((sum, p) => sum + (p.outputTokens ?? 0), 0);
+    const totalTokens = inputTokens + outputTokens;
+    const estimatedCostUsd = this.estimateTokensCostUsd(inputTokens, outputTokens);
+    const timedProofs = list.filter((proof) => proof.timeElapsedMs > 0);
+    const costedProofs = list.filter((proof) => proof.inputTokens != null && proof.outputTokens != null);
 
     const tickedPct = totalIssues > 0 ? Math.round((totalFixed / totalIssues) * 100) : 0;
     const hallucinatedPct =
@@ -457,6 +517,12 @@ export class ProofStateService {
       hallucinatedPct,
       totalTokens,
       estimatedCostUsd,
+      averageProcessingSeconds: timedProofs.length
+        ? timedProofs.reduce((sum, proof) => sum + proof.timeElapsedMs, 0) / timedProofs.length / 1000
+        : null,
+      averageCostUsd: costedProofs.length
+        ? costedProofs.reduce((sum, proof) => sum + this.estimateTokensCostUsd(proof.inputTokens ?? 0, proof.outputTokens ?? 0), 0) / costedProofs.length
+        : null,
     };
   });
 
@@ -519,21 +585,18 @@ export class ProofStateService {
 
     for (const u of registeredUsers) {
       const hist = historyByPerson.get(u.name);
-      const effIn = Math.max(hist?.inputTokens ?? 0, u.inputTokens);
-      const effOut = Math.max(hist?.outputTokens ?? 0, u.outputTokens);
+      const inputTokens = hist?.inputTokens ?? 0;
+      const outputTokens = hist?.outputTokens ?? 0;
       grouped.set(u.name, {
         person: u.name,
         role: u.role,
-        proofs: Math.max(hist?.proofs ?? 0, u.proofsRun),
+        proofs: hist?.proofs ?? 0,
         issues: hist?.issues ?? 0,
-        fixed: Math.max(hist?.fixed ?? 0, u.itemsChecked),
-        inputTokens: effIn,
-        outputTokens: effOut,
-        tokens: effIn + effOut,
-        lastUpload:
-          hist && new Date(hist.lastUpload) > new Date(u.lastActiveUtc || u.createdAtUtc)
-            ? hist.lastUpload
-            : u.lastActiveUtc || u.createdAtUtc,
+        fixed: hist?.fixed ?? 0,
+        inputTokens,
+        outputTokens,
+        tokens: inputTokens + outputTokens,
+        lastUpload: hist?.lastUpload ?? u.lastActiveUtc ?? '',
       });
     }
 
@@ -586,6 +649,7 @@ export class ProofStateService {
     this.stopLoadingStages();
     this.stopQueuePolling();
     this.stopAnalyticsAutoRefresh();
+    this.historyLoad.unsubscribe();
     this.syncSubs.unsubscribe();
     this.syncSubs = new Subscription();
     void this.sync.disconnect();
@@ -604,11 +668,10 @@ export class ProofStateService {
           section: evt.section === 'consistency' ? 'consistency' : 'mustFix',
           index: evt.index,
           itemId: evt.itemId,
-          check1: evt.check1,
-          check2: evt.check2,
-          check3: evt.check3,
-          updatedByUser: evt.updatedByUser,
-        } as RemoteItemPatchEvent);
+          check1: evt.changes ? evt.changes.check1 : evt.check1,
+          check2: evt.changes ? evt.changes.check2 : evt.check2,
+          check3: evt.changes ? evt.changes.check3 : evt.check3,
+        });
       })
     );
 
@@ -682,7 +745,6 @@ export class ProofStateService {
     this.syncSubs.add(
       this.sync.analyticsUpdated$.subscribe(() => {
         if (!this.analyticsLiveSync()) return;
-        this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
         this.loadHistory();
       })
     );
@@ -750,7 +812,7 @@ export class ProofStateService {
         this.soundEnabled.set(settings.soundEnabled ?? true);
         if (settings.theme) this.theme.set(settings.theme);
         this.hideOtherUsersProofs.set(settings.hideOtherUsersProofs ?? false);
-        if (settings.timezoneId) this.timezoneId.set(settings.timezoneId);
+        if (settings.timezoneId) this.setDashboardTimezone(settings.timezoneId);
         if (settings.defaultProofMode) this.defaultProofMode.set(settings.defaultProofMode);
       },
       error: (err) => {
@@ -899,11 +961,26 @@ export class ProofStateService {
     const thresholdMin = this.stalledThresholdMinutes();
     if (thresholdMin <= 0) return null;
 
-    const createdMs = new Date(this.ensureUtcIso(job.createdAtUtc)).getTime();
-    if (Number.isNaN(createdMs)) return null;
+    const start = Date.parse(job.startedAtUtc ?? job.createdAtUtc);
+    if (!Number.isFinite(start)) return null;
 
-    const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
+    const elapsedMin = Math.floor((this.queueNow() - start) / 60_000);
     return elapsedMin >= thresholdMin ? elapsedMin : null;
+  }
+
+  isQueueJobRetryable(job: QueueJobItem): boolean {
+    return job.status === 'failed' ||
+      (job.status === 'analyzing' && !!job.retryAtUtc && Date.parse(job.retryAtUtc) <= this.queueNow());
+  }
+
+  getAttentionAge(createdAtUtc: string): string {
+    const created = Date.parse(createdAtUtc);
+    if (!Number.isFinite(created)) return 'Unknown age';
+    const minutes = Math.max(0, Math.floor((this.queueNow() - created) / 60_000));
+    if (minutes < 1) return 'Just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+    return `${Math.floor(minutes / 1440)}d ago`;
   }
 
   getJobElapsedLabel(job: QueueJobItem): string {
@@ -1036,7 +1113,10 @@ export class ProofStateService {
       return;
     }
     this.activeView.set(view);
-    if (view === 'queue') {
+    if (view === 'dashboard') {
+      this.loadHistory();
+    }
+    if (view === 'queue' || view === 'dashboard') {
       this.fetchBackendQueue();
     }
   }
@@ -1062,28 +1142,30 @@ export class ProofStateService {
     return date.toLocaleDateString('en-CA');
   }
 
+  setDashboardTimezone(timezone: string): void {
+    if (this.timezoneId() === timezone) return;
+    this.timezoneId.set(timezone);
+    this.setDashboardRange(this.dashboardRange());
+  }
+
   setDashboardRange(range: DashboardRange): void {
     this.dashboardRange.set(range);
-    const now = new Date();
-    const toStr = this.toLocalDateString(now);
-    const start = new Date(now);
-
-    if (range === 'week') {
-      start.setDate(now.getDate() - now.getDay());
-    } else if (range === '7d') {
-      start.setDate(now.getDate() - 7);
-    } else if (range === 'month') {
-      start.setDate(1);
-    } else if (range === '30d') {
-      start.setDate(now.getDate() - 30);
-    } else {
+    if (range === 'custom') return;
+    if (range === 'all') {
       this.dateFrom.set('');
       this.dateTo.set('');
       return;
     }
 
-    this.dateFrom.set(this.toLocalDateString(start));
-    this.dateTo.set(toStr);
+    const today = this.dashboardCalendarDay(new Date());
+    const start = new Date(`${today}T00:00:00Z`);
+    const day = start.getUTCDate();
+    if (range === 'week') start.setUTCDate(day - start.getUTCDay());
+    if (range === '7d') start.setUTCDate(day - 6);
+    if (range === 'month') start.setUTCDate(1);
+    if (range === '30d') start.setUTCDate(day - 29);
+    this.dateFrom.set(start.toISOString().slice(0, 10));
+    this.dateTo.set(today);
   }
 
   // ==========================================================================
@@ -1179,7 +1261,6 @@ export class ProofStateService {
     const minutes = Math.max(1, Number(this.analyticsAutoRefreshMinutes()) || 5);
     this.analyticsRefreshTimer = setInterval(() => {
       if (!this.analyticsLiveSync()) return;
-      this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
       this.loadHistory();
     }, minutes * 60 * 1000);
   }
@@ -1209,7 +1290,6 @@ export class ProofStateService {
         this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
         this.isLoading.set(false);
         this.stopLoadingStages();
-        this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
         this.loadHistory();
         this.loadUsersFromBackend();
       },
@@ -1223,6 +1303,7 @@ export class ProofStateService {
   }
 
   fetchBackendQueue(): void {
+    this.queueNow.set(Date.now());
     this.api.getQueue(this.apiEndpoint()).subscribe({
       next: (serverItems) => {
         const incoming = (Array.isArray(serverItems) ? serverItems : []).map((item, idx) => ({
@@ -1389,20 +1470,38 @@ export class ProofStateService {
     });
   }
 
-  retryQueueJob(jobId: string): void {
-    if (jobId.startsWith('db-q-')) {
-      const numericId = Number(jobId.replace('db-q-', ''));
-      this.api.retryQueueJob(this.apiEndpoint(), numericId).subscribe({
-        next: () => {
+  /** Retries an eligible server job; queue users can still opt into opening the completed proof. */
+  retryQueueJob(jobId: string, watchCompletion = true): void {
+    const job = this.queueJobs().find((item) => item.id === jobId);
+    if (!job || !jobId.startsWith('db-q-') || !this.canRunProofs() ||
+        !this.isQueueJobRetryable(job) || this.retryingQueueIds().has(jobId)) return;
+
+    const numericId = Number(jobId.slice('db-q-'.length));
+    this.actionError.set('');
+    this.retryingQueueIds.update((ids) => new Set(ids).add(jobId));
+    this.api.retryQueueJob(this.apiEndpoint(), numericId).subscribe({
+      next: () => {
+        this.queueJobs.update((jobs) => jobs.map((item) => item === job
+          ? { ...item, status: 'queued', stageLabel: 'Waiting', errorMessage: null, startedAtUtc: null, retryAtUtc: null,
+              createdAtUtc: new Date().toISOString() }
+          : item));
+        if (watchCompletion) {
           this.pendingWatchQueueIds.add(jobId);
           this.isLoading.set(true);
           this.statusMessage.set('Re-queued job — waiting for background worker...');
           this.startQueuePolling();
-          this.fetchBackendQueue();
-        },
-        error: (err) => console.error('Failed to retry queue job in MySQL:', err),
-      });
-    }
+        }
+        this.fetchBackendQueue();
+      },
+      error: (err) => {
+        this.actionError.set(err.status === 409 ? 'This job is no longer eligible for retry.' : 'Could not retry this queue job.');
+        this.fetchBackendQueue();
+      },
+    }).add(() => {
+      const ids = new Set(this.retryingQueueIds());
+      ids.delete(jobId);
+      this.retryingQueueIds.set(ids);
+    });
   }
 
   openCompletedQueueProof(job: QueueJobItem): void {
@@ -1426,25 +1525,34 @@ export class ProofStateService {
   // ==========================================================================
   // 11. PROOF HISTORY & ITEM CHECKBOXES (100% MYSQL PERSISTENCE)
   // ==========================================================================
+  /** Keeps a previous scope's response from replacing a newer history load. */
+  private beginHistoryLoad(): Subscription {
+    this.historyLoad.unsubscribe();
+    this.historyLoad = new Subscription();
+    return this.historyLoad;
+  }
+
   loadHistory(): void {
-    this.api.getProofs(this.apiEndpoint()).subscribe({
+    const request = this.beginHistoryLoad();
+    request.add(this.api.getProofs(this.apiEndpoint()).subscribe({
       next: (rows) => {
         const list = this.normalizeProofRows(rows);
         this.proofHistory.set(list);
         this.syncHistoryIntoQueueLibrary(list);
+        this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
       },
       error: (err) => {
         console.error('Failed to load proof history from MySQL:', err);
-        this.proofHistory.set([]);
       },
-    });
+    }));
   }
 
   loadTeamHistory(): void {
     this.historyScope.set('team');
     const group = this.currentUser()?.groupType;
     const req$ = group ? this.api.getProofsByGroup(this.apiEndpoint(), group) : this.api.getProofs(this.apiEndpoint());
-    req$.subscribe({
+    const request = this.beginHistoryLoad();
+    request.add(req$.subscribe({
       next: (rows) => {
         const list = this.normalizeProofRows(rows);
         if (list.length === 0 && group) {
@@ -1454,27 +1562,28 @@ export class ProofStateService {
         this.proofHistory.set(list);
       },
       error: () => this.loadHistory(),
-    });
+    }));
   }
 
   loadUserHistory(): void {
     this.historyScope.set('user');
     const userId = this.currentUser()?.id;
     if (!userId) return;
-    this.api.getProofsByUser(this.apiEndpoint(), userId).subscribe({
+    const request = this.beginHistoryLoad();
+    request.add(this.api.getProofsByUser(this.apiEndpoint(), userId).subscribe({
       next: (rows) => {
         const normalized = this.normalizeProofRows(rows);
         if (normalized.length > 0) {
           this.proofHistory.set(normalized);
           return;
         }
-        this.api.getProofs(this.apiEndpoint()).subscribe({
+        request.add(this.api.getProofs(this.apiEndpoint()).subscribe({
           next: (allRows) => this.proofHistory.set(this.normalizeProofRows(allRows)),
           error: () => this.proofHistory.set([]),
-        });
+        }));
       },
       error: () => this.loadHistory(),
-    });
+    }));
   }
 
   toggleProofSelection(id: string): void {
@@ -1600,14 +1709,15 @@ export class ProofStateService {
   ): void {
     if (!this.canEditCheckboxes()) return;
     const current = this.proofResult();
-    if (!current) return;
+    const original = current?.[section][index];
+    if (!current || !original || this.isItemSaving(section, index)) return;
 
     const updatedList = [...current[section]];
-    const nextVal = !updatedList[index][box];
+    const nextVal = !original[box];
     const target: ReviewItem = {
-      ...updatedList[index],
+      ...original,
       [box]: nextVal,
-      confirm: box === 'check3' ? nextVal : updatedList[index].confirm,
+      confirm: box === 'check3' ? nextVal : original.confirm,
     };
     updatedList[index] = target;
 
@@ -1616,6 +1726,9 @@ export class ProofStateService {
 
     const proofId = this.activeProofId();
     if (proofId) {
+      const key = this.itemSaveKey(proofId, section, index);
+      this.pendingItemSaves.update((saves) => new Map(saves).set(key, proofId));
+      this.actionError.set('');
       this.syncSummaryCounts(proofId, updatedResult);
 
       this.api
@@ -1623,17 +1736,47 @@ export class ProofStateService {
           section,
           index,
           itemId: target.id,
-          check1: target.check1,
-          check2: target.check2,
-          check3: target.check3,
+          [box]: nextVal,
           updatedByUser: this.currentUser()?.name,
           updatedByRole: this.currentUser()?.role,
         })
         .subscribe({
-          next: () => this.loadUsersFromBackend(),
-          error: (err) => console.error('Failed to save checkbox state to MySQL:', err),
+          error: (err) => {
+            if (this.activeProofId() === proofId) {
+              this.applyRemoteItemPatch({ proofId, section, index, itemId: target.id, [box]: original[box] });
+            } else {
+              this.rollbackSummaryTick(proofId, box, nextVal);
+            }
+            this.actionError.set('Could not save the checkbox change. Please try again.');
+            console.error('Failed to save checkbox state to MySQL:', err);
+          },
+        }).add(() => {
+          const saves = new Map(this.pendingItemSaves());
+          saves.delete(key);
+          this.pendingItemSaves.set(saves);
+          if (saves.size === 0) this.loadHistory();
         });
     }
+  }
+
+  private itemSaveKey(proofId: string, section: string, index: number): string {
+    return `${proofId}:${section}:${index}`;
+  }
+
+  isItemSaving(section: string, index: number): boolean {
+    const proofId = this.activeProofId();
+    return !!proofId && this.pendingItemSaves().has(this.itemSaveKey(proofId, section, index));
+  }
+
+  private rollbackSummaryTick(proofId: string, box: 'check1' | 'check2' | 'check3', optimisticValue: boolean): void {
+    const countKey = { check1: 'fixedCount', check2: 'hallucinatedCount', check3: 'clientEscalationCount' } as const;
+    const field = countKey[box];
+    this.proofHistory.update((proofs) => proofs.map((proof) => {
+      if (proof.id !== proofId) return proof;
+      const count = Math.max(0, (proof[field] ?? 0) + (optimisticValue ? -1 : 1));
+      const status = box === 'check1' ? (count > 0 && count === proof.totalCount ? 'Done' : 'In Progress') : proof.status;
+      return { ...proof, [field]: count, status };
+    }));
   }
 
   applyRemoteItemPatch(event: RemoteItemPatchEvent): void {
@@ -1645,7 +1788,13 @@ export class ProofStateService {
       const matchById = event.itemId !== undefined && item.id === event.itemId;
       const matchByIndex = event.itemId === undefined && idx === event.index;
       return matchById || matchByIndex
-        ? { ...item, check1: event.check1, check2: event.check2, check3: event.check3 }
+        ? {
+            ...item,
+            check1: event.check1 ?? item.check1,
+            check2: event.check2 ?? item.check2,
+            check3: event.check3 ?? item.check3,
+            confirm: event.check3 ?? item.confirm,
+          }
         : item;
     });
 
@@ -1655,13 +1804,9 @@ export class ProofStateService {
   }
 
   private syncSummaryCounts(proofId: string, updatedResult: ProofFormat): void {
-    const total = updatedResult.mustFix.length + updatedResult.consistency.length;
-    const fixed =
-      updatedResult.mustFix.filter((i) => i.check1).length +
-      updatedResult.consistency.filter((i) => i.check1).length;
-    const hallucinated =
-      updatedResult.mustFix.filter((i) => i.check2).length +
-      updatedResult.consistency.filter((i) => i.check2).length;
+    const items = [...updatedResult.mustFix, ...updatedResult.consistency];
+    const total = items.length;
+    const fixed = items.filter((item) => item.check1).length;
 
     this.proofHistory.update((list) =>
       list.map((p) =>
@@ -1669,7 +1814,8 @@ export class ProofStateService {
           ? {
               ...p,
               fixedCount: fixed,
-              hallucinatedCount: hallucinated,
+              hallucinatedCount: items.filter((item) => item.check2).length,
+              clientEscalationCount: items.filter((item) => item.check3).length,
               totalCount: total,
               status: total > 0 && fixed === total ? 'Done' : 'In Progress',
             }
@@ -1855,13 +2001,12 @@ export class ProofStateService {
     this.changelogEntries().length > 0 ? Math.max(...this.changelogEntries().map((c) => c.id)) : 0
   );
 
-  hasUnreadChangelog = computed(() => {
-    const latestId = this.latestChangelogId();
-    if (latestId === 0) return false;
-    const seenKey = `pd_seen_changelog_${this.selectedUserId() || 'guest'}`;
-    const lastSeen = Number(localStorage.getItem(seenKey) || 0);
-    return latestId > lastSeen;
-  });
+  private changelogSeenKey = computed(() => `pd_seen_changelog_${this.selectedUserId() || 'guest'}`);
+  private lastSeenChangelogId = linkedSignal(
+    () => Number(localStorage.getItem(this.changelogSeenKey())) || 0
+  );
+
+  hasUnreadChangelog = computed(() => this.latestChangelogId() > this.lastSeenChangelogId());
 
   loadChangelog(): void {
     this.api.getChangelog(this.apiEndpoint()).subscribe({
@@ -1882,7 +2027,6 @@ export class ProofStateService {
 
   openChangelogModal(): void {
     this.isChangelogModalOpen.set(true);
-    this.markChangelogSeen();
   }
 
   closeChangelogModal(): void {
@@ -1892,10 +2036,12 @@ export class ProofStateService {
 
   private markChangelogSeen(): void {
     const latestId = this.latestChangelogId();
-    if (latestId > 0) {
-      const seenKey = `pd_seen_changelog_${this.selectedUserId() || 'guest'}`;
-      localStorage.setItem(seenKey, String(latestId));
-    }
+    if (latestId === 0) return;
+
+    const seenKey = this.changelogSeenKey();
+    const seenId = Math.max(latestId, Number(localStorage.getItem(seenKey)) || 0);
+    localStorage.setItem(seenKey, String(seenId));
+    this.lastSeenChangelogId.set(seenId);
   }
 
   loadGitCommitsForDraft(): void {

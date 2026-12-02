@@ -1,4 +1,5 @@
-﻿using Anthropic;
+﻿// PURPOSE: Builds Claude proof requests from PDFs and returns corrections and usage telemetry.
+using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using projectproof.Models;
@@ -37,6 +38,7 @@ namespace projectproof.Services
             CancellationToken cancellationToken = default)
         {
 
+            cancellationToken.ThrowIfCancellationRequested();
             var stopwatch = Stopwatch.StartNew();
 
             const string rules = """
@@ -183,6 +185,7 @@ namespace projectproof.Services
                 var extractedText = string.Join("\n\n", document.GetPages().Select(page => $"Page {page.Number}\n{page.Text}"));
 
                 //render pdf
+                cancellationToken.ThrowIfCancellationRequested();
                 var renderedPages = _reader.Render(
                     pdfBytes,
                     dpi: 150
@@ -196,6 +199,7 @@ namespace projectproof.Services
 
                 foreach (var page in renderedPages)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     //attach pg num to request
                     contentBlocks.Add(
                         new ContentBlockParam(
@@ -246,7 +250,7 @@ namespace projectproof.Services
                     Format = new JsonOutputFormat { Schema = schema }
                 }
             };
-                var response = await _client.Messages.Create(parameters);
+                var response = await _client.Messages.Create(parameters, cancellationToken: cancellationToken);
                 _log.LogInformation("stop reason: {Stop}", response.StopReason);
 
                 string json = "";

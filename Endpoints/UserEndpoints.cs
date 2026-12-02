@@ -1,3 +1,4 @@
+// PURPOSE: Serves user administration and user-scoped saved proof summaries.
 using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
 using projectproof.Models;
@@ -32,7 +33,8 @@ public static class UserEndpoints
                     proofsRun = u.ProofRuns.Count,
                     inputTokens = u.ProofRuns.Sum(r => r.InputTokens ?? 0),
                     outputTokens = u.ProofRuns.Sum(r => r.OutputTokens ?? 0),
-                    itemsChecked = u.ProofRuns.SelectMany(r => r.ProofItems).Count(i => i.IsDone)
+                    itemsChecked = u.ProofRuns.SelectMany(r => r.ProofItems)
+                        .Count(i => i.IsDone && (i.Section is "mustFix" or "consistency"))
                 };
             });
 
@@ -129,8 +131,13 @@ public static class UserEndpoints
         //restore missing endpoint to view proofruns created by a specific user
         app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>
         {
-            var run = await db.ProofRuns.Where(p => p.SubmittingUserId == id).ToListAsync();
-            return run == null ? Results.NotFound() : Results.Ok(run);
+            var runs = await db.ProofRuns.AsNoTracking()
+                .Where(p => p.SubmittingUserId == id)
+                .Include(p => p.SubmittingUser)
+                .Include(p => p.ProofItems)
+                .OrderByDescending(p => p.CreatedAtUtc)
+                .ToListAsync();
+            return Results.Ok(runs.Select(HelperMethods.MapProofSummary));
         });
 
     }

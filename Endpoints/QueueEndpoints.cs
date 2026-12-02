@@ -1,3 +1,4 @@
+// PURPOSE: Serves the proof queue, uploads, and guarded retry actions.
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -17,10 +18,16 @@ public static class QueueEndpoints
 
         app.MapGet("/api/queue", async (AppDbContext db, UploadedProofStorage storage) =>
         {
+            var recentQueueIds = await db.ProofQueues
+                .OrderByDescending(q => q.QueuedAtUtc)
+                .ThenByDescending(q => q.QueueId)
+                .Take(50)
+                .Select(q => q.QueueId)
+                .ToListAsync();
             var queues = await db.ProofQueues
+                .Where(q => q.RunStatus != "Completed" || recentQueueIds.Contains(q.QueueId))
                 .Include(q => q.User)
                 .OrderByDescending(q => q.QueuedAtUtc)
-                .Take(50)
                 .ToListAsync();
 
             var runs = await db.ProofRuns
@@ -67,9 +74,12 @@ public static class QueueEndpoints
                     catch { }
                 }
 
-                string? errorMsg = status == "failed"
-                    ? $"Worker failed processing '{q.OriginalFilename}' (Phase {q.ProcessingPhase}). Click Retry to re-queue."
-                    : null;
+                string? errorMsg = q.RunStatus switch
+                {
+                    "TimedOut" => "The worker exceeded its processing time limit. Click Retry to re-queue.",
+                    "Failed" => $"Worker failed processing '{q.OriginalFilename}' (Phase {q.ProcessingPhase}). Click Retry to re-queue.",
+                    _ => null
+                };
 
                 return new
                 {
@@ -82,6 +92,10 @@ public static class QueueEndpoints
                     progressPct = status == "completed" ? 100 : status == "analyzing" ? 65 : 15,
                     submittedBy = q.User?.DisplayName ?? "Team",
                     createdAtUtc = HelperMethods.AsUtc(q.QueuedAtUtc),
+                    startedAtUtc = q.StartedAtUtc is DateTime startedAt ? HelperMethods.AsUtc(startedAt) : (DateTime?)null,
+                    retryAtUtc = q.RunStatus == "Running"
+                        ? HelperMethods.AsUtc(q.StartedAtUtc ?? q.QueuedAtUtc) + QueueBackgroundWorker.JobTimeout
+                        : (DateTime?)null,
                     proofId = matchedRun?.RunId.ToString(),
                     jobNumber = matchedRun?.JobNum?.ToString(),
                     clientName = matchedRun?.ClientName,
@@ -148,24 +162,39 @@ public static class QueueEndpoints
             });
         }).DisableAntiforgery();
 
-        app.MapPost("/api/queue/{id:int}/retry", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
+        app.MapPost("/api/queue/{id:int}/retry", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext, ILoggerFactory loggerFactory) =>
         {
-            var entry = await db.ProofQueues.FirstOrDefaultAsync(q => q.QueueId == id);
-            if (entry is null) return Results.NotFound();
+            var queuedAt = DateTime.UtcNow;
+            var cutoff = queuedAt - QueueBackgroundWorker.JobTimeout;
+            var changed = await db.ProofQueues
+                .Where(q => q.QueueId == id &&
+                    (q.RunStatus == "Failed" || q.RunStatus == "TimedOut" ||
+                     (q.RunStatus == "Running" && (q.StartedAtUtc ?? q.QueuedAtUtc) <= cutoff)))
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(q => q.RunStatus, "Waiting")
+                    .SetProperty(q => q.QueuedAtUtc, queuedAt)
+                    .SetProperty(q => q.StartedAtUtc, (DateTime?)null)
+                    .SetProperty(q => q.EndedAtUtc, (DateTime?)null));
+            if (changed == 0)
+                return await db.ProofQueues.AnyAsync(q => q.QueueId == id)
+                    ? Results.Conflict("This job is no longer eligible for retry.")
+                    : Results.NotFound();
 
-            entry.RunStatus = "Waiting";
-            entry.StartedAtUtc = null;
-            entry.EndedAtUtc = null;
-
-            await db.SaveChangesAsync();
-
-            await hubContext.Clients.All.SendAsync("QueueUpdated", new
+            try
             {
-                queueId = entry.QueueId,
-                id = $"db-q-{entry.QueueId}",
-                status = "queued",
-                stageLabel = "Waiting"
-            });
+                await hubContext.Clients.All.SendAsync("QueueUpdated", new
+                {
+                    queueId = id,
+                    id = $"db-q-{id}",
+                    status = "queued",
+                    stageLabel = "Waiting"
+                });
+            }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger(nameof(QueueEndpoints))
+                    .LogWarning(ex, "Could not broadcast retry of queue job {QueueId}", id);
+            }
 
             return Results.Ok();
         }).DisableAntiforgery();

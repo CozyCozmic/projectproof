@@ -1,3 +1,4 @@
+// PURPOSE: Defines request and settings payloads for the API.
 namespace projectproof.Models
 {
 
@@ -5,9 +6,9 @@ namespace projectproof.Models
         string Section,
         int Index,
         int? ItemId,
-        bool Check1,
-        bool Check2,
-        bool Check3,
+        bool? Check1,
+        bool? Check2,
+        bool? Check3,
         string? UpdatedByUser,
         string? UpdatedByRole
     );

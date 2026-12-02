@@ -1,3 +1,4 @@
+// PURPOSE: Serves saved proof summaries, detail, and correction edits.
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -91,36 +92,7 @@ public static class ProofEndpoints
 
             var runs = await query.OrderByDescending(p => p.CreatedAtUtc).ToListAsync();
 
-            var summaries = runs.Select(r =>
-            {
-                var actionable = r.ProofItems
-                    .Where(i => i.Section == "mustFix" || i.Section == "consistency")
-                    .ToList();
-                int total = actionable.Count;
-                int fixedCount = actionable.Count(i => i.IsDone);
-                int hallucinatedCount = actionable.Count(i => i.IsHallucinated);
-
-                return new
-                {
-                    id = r.RunId.ToString(),
-                    jobNumber = r.JobNum?.ToString() ?? "N/A",
-                    clientName = r.ClientName ?? "Unknown Client",
-                    projectName = r.ProjectName ?? "Untitled Proof",
-                    proofNumber = r.ProofNum?.ToString() ?? "1",
-                    fileSizeMb = HelperMethods.FormatBytesToMb(r.FileSizeBytes),
-                    createdAtUtc = HelperMethods.AsUtc(r.CreatedAtUtc),
-                    createdByUser = r.SubmittingUser?.DisplayName ?? "Unassigned",
-                    timeElapsedMs = (long)(r.TimeElapsed ?? 0),
-                    status = total > 0 && fixedCount == total ? "Done" : "In Progress",
-                    fixedCount,
-                    hallucinatedCount,
-                    totalCount = total,
-                    inputTokens = r.InputTokens ?? 0,
-                    outputTokens = r.OutputTokens ?? 0
-                };
-            });
-
-            return Results.Ok(summaries);
+            return Results.Ok(runs.Select(HelperMethods.MapProofSummary));
         });
 
         //view specific run in detail
@@ -152,23 +124,12 @@ public static class ProofEndpoints
             var runs = await db.ProofRuns
                         .AsNoTracking()
                         .Where(p => p.SubmittingUser.GroupType == group)
-                        .Select(p => new
-                        {
-                            id = p.RunId.ToString(),
-                            jobNumber = p.JobNum,
-                            clientName = p.ClientName,
-                            projectName = p.ProjectName,
-                            proofNumber = p.ProofNum,
-                            fileSizeMb = HelperMethods.FormatBytesToMb(p.FileSizeBytes),
-                            createdAtUtc = HelperMethods.AsUtc(p.CreatedAtUtc),
-                            createdByUser = p.SubmittingUser,
-                            timeElapsedMs = (long)(p.TimeElapsed),
-                            inputTokens = p.InputTokens,
-                            outputTokens = p.OutputTokens
-                        })
+                        .Include(p => p.SubmittingUser)
+                        .Include(p => p.ProofItems)
+                        .OrderByDescending(p => p.CreatedAtUtc)
                         .ToListAsync();
 
-            return Results.Ok(runs);
+            return Results.Ok(runs.Select(HelperMethods.MapProofSummary));
         });
 
         //update items of a run (checkbox)
@@ -176,43 +137,73 @@ public static class ProofEndpoints
             int id,
             PatchProofItemDto body,
             AppDbContext db,
-            IHubContext<ProofSyncHub> hubContext
+            IHubContext<ProofSyncHub> hubContext,
+            ILoggerFactory loggerFactory
         ) =>
         {
+            if (body.Section is not ("mustFix" or "consistency") || body.Index < 0)
+                return Results.BadRequest("Invalid correction section or index.");
+
             ProofItem? item = null;
             if (body.ItemId.HasValue)
             {
-                item = await db.ProofItems.FirstOrDefaultAsync(i => i.ProofRunId == id && i.ItemId == body.ItemId.Value);
+                item = await db.ProofItems.FirstOrDefaultAsync(i =>
+                    i.ProofRunId == id && i.Section == body.Section && i.ItemId == body.ItemId.Value);
             }
             item ??= await db.ProofItems.FirstOrDefaultAsync(i =>
                 i.ProofRunId == id && i.Section == body.Section && i.ItemIndex == body.Index);
 
             if (item is null) return Results.NotFound();
 
-            item.IsDone = body.Check1;
-            item.IsHallucinated = body.Check2;
-            item.IsSentToClient = body.Check3;
+            if (!body.Check1.HasValue && !body.Check2.HasValue && !body.Check3.HasValue)
+                return Results.BadRequest("No checkbox changes were supplied.");
+
+            // Only write the supplied boxes so concurrent editors do not overwrite each other's changes.
+            if (body.Check1 is bool done)
+            {
+                item.IsDone = done;
+                db.Entry(item).Property(i => i.IsDone).IsModified = true;
+            }
+            if (body.Check2 is bool hallucinated)
+            {
+                item.IsHallucinated = hallucinated;
+                db.Entry(item).Property(i => i.IsHallucinated).IsModified = true;
+            }
+            if (body.Check3 is bool sendToClient)
+            {
+                item.IsSentToClient = sendToClient;
+                db.Entry(item).Property(i => i.IsSentToClient).IsModified = true;
+            }
 
             await db.SaveChangesAsync();
 
-            // Push live checkbox update to all connected clients watching this Job #
-            await hubContext.Clients.All.SendAsync("ItemPatched", new
+            try
             {
-                proofId = id.ToString(),
-                section = body.Section,
-                index = body.Index,
-                itemId = item.ItemId,
-                check1 = item.IsDone,
-                check2 = item.IsHallucinated,
-                check3 = item.IsSentToClient,
-                updatedByUser = body.UpdatedByUser ?? "Team"
-            });
+                await hubContext.Clients.All.SendAsync("ItemPatched", new
+                {
+                    proofId = id.ToString(),
+                    section = body.Section,
+                    index = body.Index,
+                    itemId = item.ItemId,
+                    check1 = item.IsDone,
+                    check2 = item.IsHallucinated,
+                    check3 = item.IsSentToClient,
+                    changes = new { check1 = body.Check1, check2 = body.Check2, check3 = body.Check3 },
+                    updatedByUser = body.UpdatedByUser ?? "Team"
+                });
 
-            await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+                await hubContext.Clients.All.SendAsync("AnalyticsUpdated", new
+                {
+                    reason = "ItemPatched",
+                    proofId = id.ToString()
+                });
+            }
+            catch (Exception ex)
             {
-                reason = "ItemPatched",
-                proofId = id.ToString()
-            });
+                // The edit is already saved. A broadcast failure must not trigger a client rollback.
+                loggerFactory.CreateLogger(nameof(ProofEndpoints))
+                    .LogWarning(ex, "Could not broadcast the saved checkbox edit for proof {ProofId}", id);
+            }
 
             return Results.Ok();
         }).DisableAntiforgery();
