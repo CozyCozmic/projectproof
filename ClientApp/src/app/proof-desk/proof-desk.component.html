@@ -66,6 +66,16 @@
         <button
           type="button"
           class="sidebar-nav-btn"
+          (click)="openShortcutsModal()"
+          title="View workspace keyboard shortcuts (?)"
+        >
+          <span>Shortcuts</span>
+          <span class="role-chip">?</span>
+        </button>
+
+        <button
+          type="button"
+          class="sidebar-nav-btn"
           (click)="openChangelogModal()"
           title="View release notes & updates"
         >
@@ -285,7 +295,7 @@
                 <div class="history-item-title">{{ item.projectName || 'Untitled Proof' }}</div>
                 <div class="history-item-sub">
                   <span class="history-job-line">{{ item.clientName || 'Unknown Client' }} &middot; Job #{{ item.jobNumber || 'N/A' }}</span>
-                  <span class="file-size-badge">{{ (item.fileSizeMb && item.fileSizeMb !== '�' && item.fileSizeMb !== '—') ? item.fileSizeMb + ' MB' : '0.00 MB' }}</span>
+                  <span class="file-size-badge">{{ (item.fileSizeMb && item.fileSizeMb !== '�' && item.fileSizeMb !== '—') ? item.fileSizeMb + ' MB' : '0.00 MB' }}</span>
                 </div>
                 <div class="history-item-meta">
                   <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
@@ -1907,6 +1917,52 @@
         <div class="modal-footer">
           <button type="button" class="toolbar-btn" (click)="closeUserSettingsModal()">Cancel</button>
           <button type="button" class="toolbar-btn primary" (click)="saveUserSettings()">Save Settings</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (shortcutsModalOpen()) {
+    <div class="modal-backdrop" (click)="closeShortcutsModal()">
+      <div class="admin-modal-card changelog-modal-card" (click)="$event.stopPropagation()">
+        <div class="panel-header">
+          <div>
+            <p class="sheet-eyebrow">WORKSPACE REFERENCE</p>
+            <h3>Keyboard Shortcuts</h3>
+            <span class="panel-sub">Default keybinds active now &middot; Ready for future DB custom overrides</span>
+          </div>
+          <button type="button" class="dismiss-warn-btn" (click)="closeShortcutsModal()">&times;</button>
+        </div>
+
+        <div class="changelog-modal-scroll">
+          @for (group of shortcutsByCategory(); track group.category) {
+            <div class="notes-section" style="margin-bottom: 0.5rem;">
+              <div class="table-section-header" style="margin-bottom: 0.5rem;">
+                <span class="accent-bar info"></span>
+                <h3>{{ group.category }}</h3>
+              </div>
+
+              <div class="user-settings-list">
+                @for (sc of group.items; track sc.id) {
+                  <div class="user-setting-row">
+                    <div>
+                      <strong>{{ sc.label }}</strong>
+                      <p class="panel-sub">{{ sc.description }}</p>
+                    </div>
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem; flex-shrink: 0;">
+                      @for (k of sc.keys; track k) {
+                        <span class="role-chip">{{ formatKeyLabel(k) }}</span>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="toolbar-btn primary" (click)="closeShortcutsModal()">Done</button>
         </div>
       </div>
     </div>

@@ -14,6 +14,14 @@ import { FormsModule } from '@angular/forms';
 import { ProofStateService } from '../services/proof-state.service';
 import { ExportService } from '../services/export.service';
 import { AppUser, ChangelogCategory, ClaudeModelPricingTier, UserRole } from '../models/api-contracts';
+import {
+  ActiveShortcut,
+  formatShortcutKeyLabel,
+  isTypingInInput,
+  resolveActiveShortcuts,
+  ShortcutActionId,
+  ShortcutCategory,
+} from './shortcuts.config';
 
 @Component({
   selector: 'app-proof-desk',
@@ -42,6 +50,23 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
 
   private analyticsRefreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Keyboard shortcut menu & active correction row index
+  shortcutsModalOpen = signal<boolean>(false);
+  customShortcutOverrides = signal<Partial<Record<ShortcutActionId, string[]>> | null>(null);
+  activeShortcuts = computed<ActiveShortcut[]>(() =>
+    resolveActiveShortcuts(this.customShortcutOverrides())
+  );
+  shortcutsByCategory = computed<{ category: ShortcutCategory; items: ActiveShortcut[] }[]>(() => {
+    const order: ShortcutCategory[] = ['Navigation', 'Queue & Search', 'Corrections Sheet'];
+    return order.map((category) => ({
+      category,
+      items: this.activeShortcuts().filter((s) => s.category === category),
+    }));
+  });
+  activeCorrectionIndex = signal<number>(-1);
+  activeCheckboxCol = signal<number>(0);
+  formatKeyLabel = formatShortcutKeyLabel;
 
   // Ephemeral UI feedback signals
   copySuccess = signal<boolean>(false);
@@ -607,7 +632,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   fetchBackendQueue = () => this.state.fetchBackendQueue();
   retryQueueJob = (id: string) => this.state.retryQueueJob(id);
   openCompletedQueueProof = (job: any) => this.state.openCompletedQueueProof(job);
-  selectHistoryItem = (item: any) => this.state.selectHistoryItem(item);
+  selectHistoryItem = (item: any) => { this.activeCorrectionIndex.set(-1); this.activeCheckboxCol.set(0); this.state.selectHistoryItem(item); };
   toggleCheckbox = (sec: 'mustFix' | 'consistency', idx: number, box: 'check1' | 'check2' | 'check3') =>
     this.state.toggleCheckbox(sec, idx, box);
   deleteCurrentProof = () => this.state.deleteCurrentProof();
@@ -852,6 +877,219 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     const res = this.proofResult();
     if (!res) return;
     this.exporter.downloadProofCsv(res);
+  }
+
+  /**
+   * Opens the workspace keyboard shortcuts modal and closes any open dropdowns.
+   */
+  openShortcutsModal(): void {
+    this.closeAllDropdowns();
+    this.shortcutsModalOpen.set(true);
+  }
+
+  /**
+   * Closes the workspace keyboard shortcuts modal.
+   */
+  closeShortcutsModal(): void {
+    this.shortcutsModalOpen.set(false);
+  }
+
+  /**
+   * Returns true if any modal or dropdown overlay is currently open.
+   */
+  hasAnyOpenOverlay(): boolean {
+    return Boolean(
+      this.openDropdownId() ||
+      this.shortcutsModalOpen() ||
+      this.userSettingsModalOpen() ||
+      this.isChangelogModalOpen() ||
+      this.editingQueueJob()
+    );
+  }
+
+  /**
+   * Closes the highest-priority open modal or dropdown overlay.
+   */
+  closeTopmostOverlay(): void {
+    if (this.openDropdownId()) {
+      this.closeAllDropdowns();
+      return;
+    }
+    if (this.shortcutsModalOpen()) {
+      this.closeShortcutsModal();
+      return;
+    }
+    if (this.userSettingsModalOpen()) {
+      this.closeUserSettingsModal();
+      return;
+    }
+    if (this.editingQueueJob()) {
+      this.closeJobSettingsModal();
+      return;
+    }
+    if (this.isChangelogModalOpen()) {
+      this.closeChangelogModal();
+    }
+  }
+
+  /**
+   * Focuses the sidebar queue search input when on the workspace view.
+   */
+  focusQueueSearchInput(): void {
+    if (this.activeView() !== 'workspace') {
+      this.setView('workspace');
+    }
+    setTimeout(() => {
+      const el = this.elRef.nativeElement.querySelector('#search') as HTMLInputElement | null;
+      el?.focus();
+      el?.select();
+    });
+  }
+
+  /**
+   * Syncs .shortcut-active-row and .shortcut-active-cell highlight classes onto the DOM table.
+   */
+  private syncShortcutHighlight(rows: HTMLElement[], rowIdx: number, colIdx: number): void {
+    rows.forEach((row, rIdx) => {
+      const isRowActive = rIdx === rowIdx;
+      row.classList.toggle('shortcut-active-row', isRowActive);
+      const checkCells = Array.from(row.querySelectorAll('td.col-check')) as HTMLElement[];
+      checkCells.forEach((cell, cIdx) => {
+        cell.classList.toggle('shortcut-active-cell', isRowActive && cIdx === colIdx);
+      });
+    });
+  }
+
+  /**
+   * Steps selection up (-1) or down (+1) across visible correction rows in the active proof.
+   */
+  stepCorrectionRow(delta: 1 | -1): void {
+    const res = this.proofResult();
+    if (!res || this.activeView() !== 'workspace') return;
+    const rows = Array.from(
+      this.elRef.nativeElement.querySelectorAll('.corrections-table tbody tr')
+    ) as HTMLElement[];
+    if (rows.length === 0) return;
+
+    const current = this.activeCorrectionIndex();
+    const nextIdx =
+      current < 0
+        ? delta > 0
+          ? 0
+          : rows.length - 1
+        : Math.max(0, Math.min(rows.length - 1, current + delta));
+
+    const colIdx = Math.max(0, Math.min(2, this.activeCheckboxCol()));
+    this.activeCorrectionIndex.set(nextIdx);
+    this.activeCheckboxCol.set(colIdx);
+    this.syncShortcutHighlight(rows, nextIdx, colIdx);
+    rows[nextIdx]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  /**
+   * Moves horizontal checkbox selection left (-1) or right (+1) across Done, Halluc., and Client.
+   */
+  stepCheckboxColumn(delta: 1 | -1): void {
+    const res = this.proofResult();
+    if (!res || this.activeView() !== 'workspace') return;
+    const rows = Array.from(
+      this.elRef.nativeElement.querySelectorAll('.corrections-table tbody tr')
+    ) as HTMLElement[];
+    if (rows.length === 0) return;
+
+    const rowIdx = this.activeCorrectionIndex() < 0 ? 0 : Math.min(rows.length - 1, this.activeCorrectionIndex());
+    const nextCol = Math.max(0, Math.min(2, this.activeCheckboxCol() + delta));
+    this.activeCorrectionIndex.set(rowIdx);
+    this.activeCheckboxCol.set(nextCol);
+    this.syncShortcutHighlight(rows, rowIdx, nextCol);
+  }
+
+  /**
+   * Clicks the checkbox input inside the currently highlighted row and column.
+   */
+  toggleHighlightedCheckbox(): void {
+    const rowIdx = this.activeCorrectionIndex();
+    if (rowIdx < 0 || this.activeView() !== 'workspace') return;
+    const rows = Array.from(
+      this.elRef.nativeElement.querySelectorAll('.corrections-table tbody tr')
+    ) as HTMLElement[];
+    const targetRow = rows[rowIdx];
+    if (!targetRow) return;
+
+    const checkCells = Array.from(targetRow.querySelectorAll('td.col-check')) as HTMLElement[];
+    const targetInput = checkCells[this.activeCheckboxCol()]?.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+    if (targetInput && !targetInput.disabled) {
+      targetInput.click();
+    }
+  }
+
+  /**
+   * Global document keydown listener routing configured shortcuts while protecting text inputs.
+   */
+  @HostListener('document:keydown', ['$event'])
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    const closeKeys = this.activeShortcuts().find((s) => s.id === 'closeActiveModal')?.keys ?? ['Escape'];
+    if (closeKeys.includes(event.key) && this.hasAnyOpenOverlay()) {
+      event.preventDefault();
+      this.closeTopmostOverlay();
+      return;
+    }
+
+    if (isTypingInInput(event.target)) return;
+
+    const openMenuKeys = this.activeShortcuts().find((s) => s.id === 'openShortcutsModal')?.keys ?? ['?'];
+    if (openMenuKeys.includes(event.key)) {
+      event.preventDefault();
+      if (this.shortcutsModalOpen()) {
+        this.closeShortcutsModal();
+      } else {
+        this.openShortcutsModal();
+      }
+      return;
+    }
+
+    const searchKeys = this.activeShortcuts().find((s) => s.id === 'focusQueueSearch')?.keys ?? ['/'];
+    if (searchKeys.includes(event.key)) {
+      event.preventDefault();
+      this.focusQueueSearchInput();
+      return;
+    }
+
+    const nextKeys = this.activeShortcuts().find((s) => s.id === 'nextCorrection')?.keys ?? ['j', 'ArrowDown'];
+    if (nextKeys.includes(event.key)) {
+      event.preventDefault();
+      this.stepCorrectionRow(1);
+      return;
+    }
+
+    const prevKeys = this.activeShortcuts().find((s) => s.id === 'prevCorrection')?.keys ?? ['k', 'ArrowUp'];
+    if (prevKeys.includes(event.key)) {
+      event.preventDefault();
+      this.stepCorrectionRow(-1);
+      return;
+    }
+
+    const prevColKeys = this.activeShortcuts().find((s) => s.id === 'prevCheckboxCol')?.keys ?? ['h', 'ArrowLeft'];
+    if (prevColKeys.includes(event.key)) {
+      event.preventDefault();
+      this.stepCheckboxColumn(-1);
+      return;
+    }
+
+    const nextColKeys = this.activeShortcuts().find((s) => s.id === 'nextCheckboxCol')?.keys ?? ['l', 'ArrowRight'];
+    if (nextColKeys.includes(event.key)) {
+      event.preventDefault();
+      this.stepCheckboxColumn(1);
+      return;
+    }
+
+    const toggleKeys = this.activeShortcuts().find((s) => s.id === 'toggleSelectedCheckbox')?.keys ?? [' ', 'Enter'];
+    if (toggleKeys.includes(event.key) && this.activeCorrectionIndex() >= 0 && !this.hasAnyOpenOverlay()) {
+      event.preventDefault();
+      this.toggleHighlightedCheckbox();
+    }
   }
 
   downloadDashboardCsv(): void {
