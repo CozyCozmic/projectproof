@@ -640,7 +640,18 @@
   color: #d29922;
 }
 
-.status-badge.suspended {
+.status-badge.completion-mid {
+  background: rgba(219, 109, 40, 0.16);
+  color: #ffa657;
+}
+
+.status-badge.completion-high {
+  background: rgba(227, 179, 65, 0.16);
+  color: #e3b341;
+}
+
+.status-badge.suspended,
+.status-badge.completion-low {
   background: rgba(248, 81, 73, 0.16);
   color: #f85149;
 }
@@ -1899,16 +1910,11 @@ pre {
 }
 
 .switch-control input:checked + .switch-slider {
-  background-color: #238636;
-  border-color: #2ea043;
-}
-
-.user-settings-list .switch-control input:checked + .switch-slider {
   background-color: #1f6feb;
   border-color: #388bfd;
 }
 
-.user-settings-list .switch-control:hover input:checked + .switch-slider {
+.switch-control:hover input:checked + .switch-slider {
   background-color: #388bfd;
 }
 

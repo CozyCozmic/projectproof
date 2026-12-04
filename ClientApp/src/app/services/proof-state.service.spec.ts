@@ -1,10 +1,10 @@
 // PURPOSE: Exercises queue progress, persisted checkboxes, dashboard counts, and changelog state.
 import { TestBed } from '@angular/core/testing';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChangelogItem, ProofFormat, ProofSummary, QueueJobItem } from '../models/api-contracts';
+import { ChangelogItem, ProofDetailResponse, ProofFormat, ProofSession, ProofSummary, QueueJobItem } from '../models/api-contracts';
 import { ProofApiService } from './proof-api.service';
-import { ProofStateService } from './proof-state.service';
+import { completionBadge, ProofStateService } from './proof-state.service';
 import { ProofSyncService } from './proof-sync.service';
 
 describe('ProofStateService changelog', () => {
@@ -157,9 +157,11 @@ describe('ProofStateService workspace queue', () => {
         { provide: ProofApiService, useValue: {
           getQueue, getProofById, enqueueProof: () => upload,
           getProofs: () => of([]), getSettings: () => of(null), getUsers: () => of([]), getChangelog: () => of([]),
+          getSession: () => of(null),
         } },
         { provide: ProofSyncService, useValue: {
           connect: vi.fn(), disconnect: vi.fn(), queueUpdated$: realtimeQueue,
+          connected$: new BehaviorSubject(false),
           itemPatched$: new Subject(), proofCompleted$: new Subject(),
           proofDeleted$: new Subject(), analyticsUpdated$: new Subject(),
         } },
@@ -285,5 +287,113 @@ describe('ProofStateService checklist reset', () => {
     expect(state.fixedIssuesCount()).toBe(0);
     expect(state.proofResult()?.consistency[0].check3).toBe(true);
     expect(state.isResettingCheckboxes()).toBe(false);
+  });
+});
+
+describe('ProofStateService history and sheet removal', () => {
+  const proof: ProofSummary = {
+    id: '10', jobNumber: '101', clientName: 'Client', projectName: 'Menu',
+    createdAtUtc: '2026-12-02T12:00:00Z', timeElapsedMs: 100, status: 'In Progress',
+    fixedCount: 2, totalCount: 3,
+  };
+  const second = { ...proof, id: '11', projectName: 'Second menu', fixedCount: 1 };
+  const details: ProofDetailResponse = {
+    id: proof.id, createdAtUtc: proof.createdAtUtc, timeElapsedMs: 100, inputTokens: 0, outputTokens: 0,
+    result: {
+      job: '101', client: 'Client', project: 'Menu', proof: '1',
+      mustFix: [], consistency: [], clientReview: [], coverPage: [], checked: '',
+    },
+  };
+
+  it('uses consistent color bands and ranks the full filtered history before its display limit', () => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ProofApiService, useValue: {} },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    const done = { ...proof, id: '12', createdAtUtc: '2026-12-01T12:00:00Z', fixedCount: 3 };
+    state.proofHistory.set([proof, second, done]);
+    state.historyPageSize.set(1);
+
+    state.historySort.set('completion-desc');
+    expect(state.filteredHistory().map(({ id }) => id)).toEqual(['12']);
+    expect(state.filteredHistoryEntries().map(({ id }) => id)).toEqual(['12', '10', '11']);
+    state.historySort.set('completion-asc');
+    expect(state.filteredHistory().map(({ id }) => id)).toEqual(['11']);
+    expect(state.filteredHistoryEntries().map(({ id }) => id)).toEqual(['11', '10', '12']);
+
+    const counts = [0, 33, 34, 66, 67, 99, 100];
+    expect(counts.map((fixedCount) => completionBadge({ ...proof, fixedCount, totalCount: 100 })))
+      .toEqual(['completion-low', 'completion-low', 'completion-mid', 'completion-mid', 'completion-high', 'completion-high', 'done']);
+    expect(completionBadge({ ...proof, fixedCount: 0, totalCount: 0 })).toBe('completion-low');
+    expect(completionBadge({ ...proof, fixedCount: 999, totalCount: 1000 })).toBe('completion-high');
+  });
+
+  it('requires verified admin access and clears only the deleted or manually dismissed sheet', () => {
+    const proofDeleted$ = new Subject<string>();
+    const session$ = new BehaviorSubject<ProofSession>({
+      microsoftSignInAvailable: true, signedIn: true, isAdmin: false, requestToken: 'token',
+    });
+    const pending = new Subject<ProofDetailResponse>();
+    const deletion = new Subject<void>();
+    let saved = [proof, second];
+    const getProofById = vi.fn((_: string, id: string) => of({ ...details, id }));
+    const deleteProof = vi.fn(() => deletion);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ProofApiService, useValue: {
+          getProofById, deleteProof, getSession: () => session$, getProofs: () => of(saved),
+          getSettings: () => of(null), getUsers: () => of([]), getQueue: () => of([]), getChangelog: () => of([]),
+        } },
+        { provide: ProofSyncService, useValue: {
+          connect: vi.fn(), disconnect: vi.fn(), connected$: new BehaviorSubject(false), proofDeleted$,
+          queueUpdated$: new Subject(), itemPatched$: new Subject(), proofCompleted$: new Subject(), analyticsUpdated$: new Subject(),
+        } },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    state.init();
+    try {
+      state.selectHistoryItem(proof);
+      state.selectedProofIds.set([proof.id]);
+      state.deleteSelectedProofs();
+      expect(deleteProof).not.toHaveBeenCalled();
+      expect(state.activeProofId()).toBe(proof.id);
+
+      session$.next({ ...session$.value, isAdmin: true });
+      state.deleteSelectedProofs();
+      expect(deleteProof).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), proof.id, 'token');
+      expect(state.proofResult()).not.toBeNull();
+      saved = [second];
+      deletion.next();
+      deletion.complete();
+      expect(state.proofResult()).toBeNull();
+      expect(state.rawJsonDump()).toBeNull();
+      expect(state.activeProofTimestamp()).toBe('');
+      expect(state.selectedProofIds()).toEqual([]);
+
+      state.selectHistoryItem(second);
+      proofDeleted$.next(proof.id);
+      expect(state.activeProofId()).toBe(second.id);
+      getProofById.mockReturnValueOnce(pending);
+      state.selectHistoryItem(second);
+      state.showRawOutput.set(true);
+      state.clearSheet();
+      pending.next({ ...details, id: second.id });
+      expect(state.proofResult()).toBeNull();
+      expect(state.showRawOutput()).toBe(false);
+      expect(state.isLoading()).toBe(false);
+      expect(state.proofHistory().map(({ id }) => id)).toEqual([second.id]);
+
+      state.selectHistoryItem(second);
+      saved = [];
+      proofDeleted$.next(second.id);
+      expect(state.proofResult()).toBeNull();
+      expect(state.proofHistory()).toEqual([]);
+    } finally {
+      state.destroy();
+    }
   });
 });

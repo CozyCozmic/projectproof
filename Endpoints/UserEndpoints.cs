@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
 using projectproof.Models;
 using projectproof.Helpers;
+using projectproof.Services;
 namespace projectproof.Endpoints;
 
 public static class UserEndpoints
@@ -87,7 +88,7 @@ public static class UserEndpoints
                 outputTokens = 0,
                 itemsChecked = 0
             });
-        }).DisableAntiforgery();
+        }).RequireProofAdmin();
 
         app.MapPut("/api/users/{id:int}", async (int id, UpdateUserDto body, AppDbContext db) =>
         {
@@ -105,7 +106,7 @@ public static class UserEndpoints
 
             await db.SaveChangesAsync();
             return Results.Ok();
-        }).DisableAntiforgery();
+        }).RequireProofAdmin();
 
         app.MapDelete("/api/users/{id:int}", async (int id, AppDbContext db) =>
         {
@@ -126,7 +127,7 @@ public static class UserEndpoints
             db.AppUsers.Remove(existing);
             await db.SaveChangesAsync();
             return Results.NoContent();
-        }).DisableAntiforgery();
+        }).RequireProofAdmin();
 
         //restore missing endpoint to view proofruns created by a specific user
         app.MapGet("/api/proofruns/user_{id:int}", async (int id, AppDbContext db) =>

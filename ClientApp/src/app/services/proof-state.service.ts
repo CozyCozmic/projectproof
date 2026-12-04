@@ -11,7 +11,7 @@
  */
 
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
-import { firstValueFrom, lastValueFrom, map, Subscription } from 'rxjs';
+import { finalize, firstValueFrom, lastValueFrom, map, Subscription } from 'rxjs';
 import { ProofApiService } from './proof-api.service';
 import { ProofSyncService } from './proof-sync.service';
 import {
@@ -25,6 +25,7 @@ import {
   IssueFilter,
   ProofFormat,
   ProofMode,
+  ProofSession,
   ProofSummary,
   QueueJobItem,
   RemoteItemPatchEvent,
@@ -32,6 +33,24 @@ import {
   UserRole,
   UserSettingsPayload,
 } from '../models/api-contracts';
+
+export type HistorySort = 'newest' | 'completion-asc' | 'completion-desc';
+
+const DEFAULT_LOCAL_API = 'http://localhost:5102';
+const defaultApiEndpoint = () => window.location.port === '4200' ? DEFAULT_LOCAL_API : window.location.origin;
+
+function completionRatio(proof: ProofSummary): number {
+  const total = proof.totalCount ?? 0;
+  return total > 0 ? Math.min(1, Math.max(0, (proof.fixedCount ?? 0) / total)) : 0;
+}
+
+export function completionBadge(proof: ProofSummary): 'done' | 'completion-low' | 'completion-mid' | 'completion-high' {
+  const ratio = completionRatio(proof);
+  if (ratio === 1) return 'done';
+  if (ratio >= 0.67) return 'completion-high';
+  if (ratio >= 0.34) return 'completion-mid';
+  return 'completion-low';
+}
 
 @Injectable({ providedIn: 'root' })
 export class ProofStateService {
@@ -73,18 +92,28 @@ export class ProofStateService {
 
   isAdmin = computed(() => this.effectiveRole() === 'Admin');
   isExecutive = computed(() => this.effectiveRole() === 'Executive');
-  canViewDashboard = computed(() => ['Admin', 'Executive'].includes(this.effectiveRole()));
+  canViewDashboard = computed(() => this.canDeleteProofs() || ['Admin', 'Executive'].includes(this.effectiveRole()));
   canRunProofs = computed(() => ['Admin', 'Executive', 'Proofreader'].includes(this.effectiveRole()));
   canEditCheckboxes = computed(() => ['Admin', 'Executive', 'Proofreader', 'Designer'].includes(this.effectiveRole()));
-  canDeleteProofs = computed(() => ['Admin', 'Executive', 'Proofreader'].includes(this.effectiveRole()));
+  private sessionResponse = signal<{ endpoint: string; session: ProofSession } | null>(null);
+  private sessionLoad = new Subscription();
+  readonly session = computed(() => {
+    const response = this.sessionResponse();
+    return response?.endpoint === this.apiEndpoint() ? response.session : null;
+  });
+  readonly canDeleteProofs = computed(() => this.session()?.isAdmin === true);
+  private adminToken(): string | null {
+    return this.canDeleteProofs() ? this.session()?.requestToken ?? null : null;
+  }
 
   // ==========================================================================
   // 3. UPLOAD QUEUE, GUARDRAIL WARNINGS & LIVE STEPPER
   // ==========================================================================
   selectedFiles = signal<File[]>([]);
   isDragging = signal<boolean>(false);
-  private proofLoading = signal<{ message: string; ready: boolean } | null>(null);
+  private proofLoading = signal<{ id: string; message: string; ready: boolean } | null>(null);
   private proofLoad = new Subscription();
+  private dismissedUploadBatch = signal(0);
   private pendingWatchQueueIds = signal<ReadonlySet<string>>(new Set());
   private workspaceJob = computed(() => {
     const jobs = this.queueJobs();
@@ -92,7 +121,10 @@ export class ProofStateService {
       const job = jobs.find((item) => item.id === id);
       if (job) return job;
     }
-    return jobs.find((item) => item.id.startsWith('upload-q-') && item.status === 'queued');
+    return jobs.find((item) => {
+      const batch = /^upload-q-(\d+)-/.exec(item.id);
+      return batch && Number(batch[1]) > this.dismissedUploadBatch() && item.status === 'queued';
+    });
   });
   readonly isLoading = computed(() => !!(this.workspaceJob() || this.proofLoading()));
   readonly loadingStageIndex = computed(() => {
@@ -134,7 +166,9 @@ export class ProofStateService {
 
   searchQuery = signal<string>('');
   proofHistory = signal<ProofSummary[]>([]);
+  historySort = signal<HistorySort>('newest');
   private historyLoad = new Subscription();
+  private deletingProofIds = new Set<string>();
   private pendingItemSaves = signal<ReadonlyMap<string, string>>(new Map());
   private resettingProofIds = signal<ReadonlySet<string>>(new Set());
   readonly hideResolved = signal(false);
@@ -189,7 +223,7 @@ export class ProofStateService {
     localStorage.getItem('pd_auto_flag_client') !== 'false'
   );
   apiEndpoint = signal<string>(
-    localStorage.getItem('pd_api_endpoint') || 'http://localhost:5102'
+    localStorage.getItem('pd_api_endpoint') || defaultApiEndpoint()
   );
   pdfSizeMaxMb = signal<number>(Math.max(0, Number(localStorage.getItem('pd_pdf_size_max_mb')) || 0));
   pageCountMax = signal<number>(Math.max(0, Number(localStorage.getItem('pd_page_count_max')) || 0));
@@ -386,7 +420,7 @@ export class ProofStateService {
 
   private searchHistory(restrictToSelf: boolean, userFilter = ''): ProofSummary[] {
     const q = this.searchQuery().trim().toLowerCase();
-    return this.proofHistory().filter((p) => {
+    const matches = this.proofHistory().filter((p) => {
       if (restrictToSelf && !this.matchesCurrentUser(p.createdByUser)) return false;
       if (userFilter && p.createdByUser !== userFilter) return false;
       if (!q) return true;
@@ -396,6 +430,13 @@ export class ProofStateService {
         p.projectName?.toLowerCase().includes(q) ||
         p.createdByUser?.toLowerCase().includes(q)
       );
+    });
+    const sort = this.historySort();
+    return matches.sort((a, b) => {
+      const newestFirst = b.createdAtUtc.localeCompare(a.createdAtUtc);
+      if (sort === 'newest') return newestFirst;
+      const difference = completionRatio(a) - completionRatio(b);
+      return (sort === 'completion-asc' ? difference : -difference) || newestFirst;
     });
   }
 
@@ -653,6 +694,7 @@ export class ProofStateService {
       Notification.requestPermission().catch(() => {});
     }
     this.loadSettingsFromBackend();
+    this.loadSession();
     this.loadUserSettings();
     this.loadUsersFromBackend();
     this.setDashboardRange('30d');
@@ -663,6 +705,8 @@ export class ProofStateService {
   }
 
   destroy(): void {
+    this.sessionLoad.unsubscribe();
+    this.sessionResponse.set(null);
     this.proofLoad.unsubscribe();
     this.proofLoading.set(null);
     this.appliedQueueRequest = this.queueRequest;
@@ -676,7 +720,6 @@ export class ProofStateService {
   private bindRealtimeSync(): void {
     this.syncSubs.unsubscribe();
     this.syncSubs = new Subscription();
-    void this.sync.connect(this.apiEndpoint());
 
     this.syncSubs.add(
       this.sync.itemPatched$.subscribe((evt) => {
@@ -738,15 +781,10 @@ export class ProofStateService {
       })
     );
 
-    this.syncSubs.add(
-      this.sync.proofDeleted$.subscribe((deletedProofId) => {
-        if (this.activeProofId() === deletedProofId) {
-          this.activeProofId.set(null);
-          this.activeProofTimestamp.set('');
-        }
-        this.loadHistory();
-      })
-    );
+    this.syncSubs.add(this.sync.proofDeleted$.subscribe((id) => this.removeDeletedProof(id)));
+    this.syncSubs.add(this.sync.connected$.subscribe((connected) => {
+      if (connected) this.checkOpenProofStillExists();
+    }));
 
     this.syncSubs.add(
       this.sync.analyticsUpdated$.subscribe(() => {
@@ -754,6 +792,31 @@ export class ProofStateService {
         this.loadHistory();
       })
     );
+    void this.sync.connect(this.apiEndpoint());
+  }
+
+  private loadSession(): void {
+    this.sessionLoad.unsubscribe();
+    this.sessionResponse.set(null);
+    const endpoint = this.apiEndpoint();
+    this.sessionLoad = this.api.getSession(endpoint).subscribe({
+      next: (session) => this.sessionResponse.set({ endpoint, session }),
+      error: () => this.sessionResponse.set(null),
+    });
+  }
+
+  signOut(): void {
+    const requestToken = this.session()?.requestToken;
+    if (!requestToken) return;
+    this.api.signOut(this.apiEndpoint(), requestToken).subscribe({
+      next: () => this.loadSession(),
+      error: (err) => this.reportAdminError('Could not sign out.', err),
+    });
+  }
+
+  private reportAdminError(message: string, error: { status?: number }): void {
+    if (error.status === 401 || error.status === 403) this.loadSession();
+    this.actionError.set(message);
   }
 
   /** Synthesizes a clean D5 -> A5 two-tone completion chime via Web Audio API. */
@@ -898,14 +961,15 @@ export class ProofStateService {
   }
 
   addUser(): void {
-    if (!this.canViewDashboard()) return;
+    const token = this.adminToken();
+    if (!token) return;
     const name = this.newUserName().trim();
     if (!name) return;
 
     const isFirstUser = this.users().length === 0;
     const assignedRole: UserRole = isFirstUser ? 'Admin' : this.newUserRole();
 
-    this.api.createUser(this.apiEndpoint(), { name, role: assignedRole }).subscribe({
+    this.api.createUser(this.apiEndpoint(), { name, role: assignedRole }, token).subscribe({
       next: (created) => {
         this.users.update((prev) => [...prev, created]);
         this.newUserName.set('');
@@ -914,12 +978,12 @@ export class ProofStateService {
           this.selectUser(created.id);
         }
       },
-      error: (err) => console.error('Failed to create user in MySQL:', err),
+      error: (err) => this.reportAdminError('Could not create the user.', err),
     });
   }
 
   toggleUserAccess(userId: string): void {
-    if (!this.canViewDashboard()) return;
+    if (!this.canDeleteProofs()) return;
     const updated = this.users().map((u) =>
       u.id === userId ? { ...u, active: !u.active } : u
     );
@@ -932,8 +996,9 @@ export class ProofStateService {
   }
 
   updateUserRole(userId: string, role: UserRole): void {
-    if (!this.canViewDashboard()) return;
-    this.api.updateUser(this.apiEndpoint(), userId, { role }).subscribe({
+    const token = this.adminToken();
+    if (!token) return;
+    this.api.updateUser(this.apiEndpoint(), userId, { role }, token).subscribe({
       next: () => {
         this.users.update((prev) =>
           prev.map((u) => (u.id === userId ? { ...u, role } : u))
@@ -942,13 +1007,14 @@ export class ProofStateService {
           this.activeView.set('workspace');
         }
       },
-      error: (err) => console.error('Failed to update user role in MySQL:', err),
+      error: (err) => this.reportAdminError('Could not update the user role.', err),
     });
   }
 
   deleteUser(userId: string): void {
-    if (!this.canViewDashboard()) return;
-    this.api.deleteUser(this.apiEndpoint(), userId).subscribe({
+    const token = this.adminToken();
+    if (!token) return;
+    this.api.deleteUser(this.apiEndpoint(), userId, token).subscribe({
       next: () => {
         const updated = this.users().filter((u) => u.id !== userId);
         this.users.set(updated);
@@ -958,7 +1024,7 @@ export class ProofStateService {
         }
         this.loadHistory();
       },
-      error: (err) => console.error('Failed to delete user from MySQL:', err),
+      error: (err) => this.reportAdminError('Could not delete the user.', err),
     });
   }
 
@@ -1001,7 +1067,7 @@ export class ProofStateService {
   }
 
   openJobSettingsModal(job: QueueJobItem): void {
-    if (!this.isAdmin()) return;
+    if (!this.canDeleteProofs()) return;
     this.editingQueueJob.set(job);
     const matchingActive = this.activeUsers().find((u) => u.name === job.submittedBy);
     this.reassignTargetUserId.set(
@@ -1014,7 +1080,8 @@ export class ProofStateService {
   }
 
   confirmJobOwnerReassignment(): void {
-    if (!this.isAdmin()) return;
+    const token = this.adminToken();
+    if (!token) return;
     const job = this.editingQueueJob();
     const targetUser = this.activeUsers().find((u) => u.id === this.reassignTargetUserId());
     if (!job || !targetUser) return;
@@ -1027,7 +1094,7 @@ export class ProofStateService {
           newOwnerUserId: targetUser.id,
           newOwnerName: targetUser.name,
           reassignedByAdmin: this.currentUser()?.name || 'Admin',
-        })
+        }, token)
         .subscribe({
           next: () => {
             this.queueJobs.update((list) =>
@@ -1039,7 +1106,7 @@ export class ProofStateService {
             );
             this.loadHistory();
           },
-          error: (err) => console.error('Failed to reassign proof owner:', err),
+          error: (err) => this.reportAdminError('Could not reassign the proof.', err),
         });
     }
 
@@ -1047,52 +1114,37 @@ export class ProofStateService {
   }
 
   deleteEditingQueueJob(): void {
-    if (!this.isAdmin()) return;
+    const token = this.adminToken();
     const job = this.editingQueueJob();
-    if (!job) return;
-
-    const removeFromUi = () => {
-      this.removeQueueJob(job.id);
-      if (job.proofId) {
-        this.proofHistory.update((list) => list.filter((p) => p.id !== job.proofId));
-        if (this.activeProofId() === job.proofId) {
-          this.activeProofId.set(null);
-          this.proofResult.set(null);
-        }
-      }
-      this.closeJobSettingsModal();
-    };
+    if (!token || !job) return;
 
     if (job.id.startsWith('db-q-')) {
       const numericId = Number(job.id.replace('db-q-', ''));
-      this.api.deleteQueueJob(this.apiEndpoint(), numericId).subscribe({
-        next: () => removeFromUi(),
-        error: () => removeFromUi(),
+      this.api.deleteQueueJob(this.apiEndpoint(), numericId, token).subscribe({
+        next: () => {
+          this.appliedQueueRequest = this.queueRequest;
+          this.removeQueueJob(job.id);
+          if (this.editingQueueJob() === job) this.closeJobSettingsModal();
+        },
+        error: (err) => this.reportAdminError('Could not delete the queue job.', err),
       });
       return;
     }
 
-    if (job.proofId) {
-      this.api.deleteProof(this.apiEndpoint(), job.proofId).subscribe({
-        next: () => removeFromUi(),
-        error: () => removeFromUi(),
-      });
-      return;
-    }
-
-    removeFromUi();
+    if (job.proofId) this.deleteSavedProof(job.proofId, token);
   }
 
   clearAllQueueJobs(): void {
-    if (!this.isAdmin()) return;
+    const token = this.adminToken();
+    if (!token) return;
 
-    this.api.clearQueue(this.apiEndpoint()).subscribe({
+    this.api.clearQueue(this.apiEndpoint(), token).subscribe({
       next: () => {
         this.appliedQueueRequest = this.queueRequest;
         this.removeClearedQueueJobs();
         this.fetchBackendQueue();
       },
-      error: () => this.actionError.set('Could not clear the queue.'),
+      error: (err) => this.reportAdminError('Could not clear the queue.', err),
     });
   }
 
@@ -1108,6 +1160,7 @@ export class ProofStateService {
       this.activeView.set('workspace');
       return;
     }
+    if (view === 'workspace' && this.activeView() !== view) this.checkOpenProofStillExists();
     this.activeView.set(view);
     if (view === 'dashboard') {
       this.loadHistory();
@@ -1360,7 +1413,9 @@ export class ProofStateService {
                 fileSizeMb: created.fileSizeMb ?? item.fileSizeMb,
               } : item);
             });
-            this.pendingWatchQueueIds.update((ids) => new Set(ids).add(backendId));
+            if (batch > this.dismissedUploadBatch()) {
+              this.pendingWatchQueueIds.update((ids) => new Set(ids).add(backendId));
+            }
             this.startQueuePolling();
             this.fetchBackendQueue();
           },
@@ -1495,22 +1550,73 @@ export class ProofStateService {
   }
 
   deleteSelectedProofs(): void {
-    if (!this.canDeleteProofs()) return;
-    const ids = this.selectedProofIds().map((id) => String(id));
-    if (!ids.length) return;
-    const idSet = new Set(ids);
+    const token = this.adminToken();
+    if (!token) return;
+    this.actionError.set('');
+    for (const id of this.selectedProofIds()) this.deleteSavedProof(id, token);
+  }
 
-    this.proofHistory.update((list) => list.filter((p) => !idSet.has(String(p.id))));
-    this.queueJobs.update((list) =>
-      list.filter((j) => !idSet.has(String(j.proofId)) && !idSet.has(j.id.replace(/^hist-/, '')))
-    );
-    this.selectedProofIds.set([]);
-
-    ids.forEach((id) => {
-      this.api.deleteProof(this.apiEndpoint(), id).subscribe({
-        error: () => this.loadHistory(),
+  private deleteSavedProof(id: string, token: string): void {
+    if (this.deletingProofIds.has(id)) return;
+    const endpoint = this.apiEndpoint();
+    this.deletingProofIds.add(id);
+    this.api.deleteProof(endpoint, id, token)
+      .pipe(finalize(() => this.deletingProofIds.delete(id)))
+      .subscribe({
+        next: () => {
+          if (this.apiEndpoint() === endpoint) this.removeDeletedProof(id);
+        },
+        error: (err) => {
+          if (this.apiEndpoint() !== endpoint) return;
+          if (err.status === 404) this.removeDeletedProof(id);
+          else this.reportAdminError('Could not delete a saved proof. Failed deletions remain in History.', err);
+        },
       });
+  }
+
+  private removeDeletedProof(id: string): void {
+    const pendingId = this.proofLoading()?.id;
+    if (pendingId === id) this.cancelProofLoad();
+    if (this.activeProofId() === id) this.resetSheet();
+    if (this.editingQueueJob()?.proofId === id) this.closeJobSettingsModal();
+    this.selectedProofIds.update((ids) => ids.filter((selected) => selected !== id));
+    this.proofHistory.update((rows) => rows.filter((row) => row.id !== id));
+    this.appliedQueueRequest = this.queueRequest;
+    this.queueJobs.update((jobs) => jobs.filter((job) => job.proofId !== id));
+    this.loadHistory();
+  }
+
+  private checkOpenProofStillExists(): void {
+    const id = this.activeProofId();
+    if (!id) return;
+    const endpoint = this.apiEndpoint();
+    this.api.getProofById(endpoint, id).subscribe({
+      error: (err) => {
+        if (err.status === 404 && this.apiEndpoint() === endpoint) this.removeDeletedProof(id);
+      },
     });
+  }
+
+  openHistorySettings(proof: ProofSummary): void {
+    this.openJobSettingsModal(this.historyQueueJob(proof));
+  }
+
+  private historyQueueJob(proof: ProofSummary): QueueJobItem {
+    return {
+      id: `hist-${proof.id}`,
+      fileName: `${proof.projectName || 'Menu Proof'} (Job #${proof.jobNumber})`,
+      fileSizeMb: proof.fileSizeMb,
+      mode: 'standard',
+      status: 'completed',
+      stageLabel: proof.status === 'Done' ? 'All fixes done' : `${proof.fixedCount ?? 0}/${proof.totalCount ?? 0} fixed`,
+      progressPct: 100,
+      submittedBy: proof.createdByUser || 'Unassigned',
+      createdAtUtc: this.ensureUtcIso(proof.createdAtUtc),
+      proofId: proof.id,
+      jobNumber: proof.jobNumber,
+      clientName: proof.clientName,
+      projectName: proof.projectName,
+    };
   }
 
   private syncHistoryIntoQueueLibrary(rows: ProofSummary[]): void {
@@ -1526,24 +1632,7 @@ export class ProofStateService {
       for (const r of rows) {
         const histId = `hist-${r.id}`;
         if (!byId.has(histId) && !existingProofIds.has(r.id)) {
-          byId.set(histId, {
-            id: histId,
-            fileName: `${r.projectName || 'Menu Proof'} (Job #${r.jobNumber})`,
-            fileSizeMb: '—',
-            mode: 'standard',
-            status: 'completed',
-            stageLabel:
-              r.status === 'Done'
-                ? 'All fixes done'
-                : `${r.fixedCount ?? 0}/${r.totalCount ?? 0} fixed`,
-            progressPct: 100,
-            submittedBy: r.createdByUser || 'Unassigned',
-            createdAtUtc: this.ensureUtcIso(r.createdAtUtc),
-            proofId: r.id,
-            jobNumber: r.jobNumber,
-            clientName: r.clientName,
-            projectName: r.projectName,
-          });
+          byId.set(histId, this.historyQueueJob(r));
         }
       }
 
@@ -1553,6 +1642,29 @@ export class ProofStateService {
 
   selectHistoryItem(item: ProofSummary): void {
     this.loadWorkspaceProof(item.id, `Loading saved proof — ${item.projectName || `Job #${item.jobNumber}`}…`, item.createdAtUtc);
+  }
+
+  /** Dismisses the workspace sheet and stops following queued jobs in the workspace. */
+  clearSheet(): void {
+    this.dismissedUploadBatch.set(this.uploadBatch);
+    this.pendingWatchQueueIds.set(new Set());
+    this.cancelProofLoad();
+    this.resetSheet();
+  }
+
+  private cancelProofLoad(): void {
+    this.proofLoad.unsubscribe();
+    this.proofLoading.set(null);
+  }
+
+  private resetSheet(): void {
+    this.activeProofId.set(null);
+    this.activeProofTimestamp.set('');
+    this.proofResult.set(null);
+    this.rawJsonDump.set(null);
+    this.showRawOutput.set(false);
+    this.activeFilter.set('all');
+    this.hideResolved.set(false);
   }
 
   /** Reads a specific saved proof without changing the current workspace selection. */
@@ -1574,7 +1686,7 @@ export class ProofStateService {
     }
     this.proofLoad.unsubscribe();
     this.activeFilter.set('all');
-    this.proofLoading.set({ message, ready });
+    this.proofLoading.set({ id: proofId, message, ready });
     this.proofLoad = this.readSavedProof(proofId, fallbackTimestamp).subscribe({
       next: (data) => {
         this.activeProofId.set(proofId);
@@ -1584,6 +1696,11 @@ export class ProofStateService {
         this.proofLoading.set(null);
       },
       error: (err) => {
+        if (err.status === 404) {
+          this.removeDeletedProof(proofId);
+          this.actionError.set('This saved proof is no longer in History.');
+          return;
+        }
         console.error('Error loading saved proof from MySQL:', err);
         this.proofLoading.set(null);
         this.actionError.set('Could not load the saved proof. Try opening it from Proof History.');
@@ -1719,6 +1836,9 @@ export class ProofStateService {
         })
         .subscribe({
           error: (err) => {
+            if (err.status === 404) {
+              this.checkOpenProofStillExists();
+            }
             if (this.activeProofId() === proofId) {
               this.applyRemoteItemPatch({ proofId, section, index, itemId: target.id, [box]: original[box] });
             } else {
@@ -1803,23 +1923,11 @@ export class ProofStateService {
   }
 
   deleteCurrentProof(): void {
-    if (!this.canDeleteProofs()) return;
+    const token = this.adminToken();
     const id = this.activeProofId();
-    if (!id) {
-      this.proofResult.set(null);
-      return;
-    }
-
-    this.api.deleteProof(this.apiEndpoint(), id).subscribe({
-      next: () => {
-        this.proofHistory.update((list) => list.filter((p) => p.id !== id));
-        this.queueJobs.update((list) => list.filter((j) => j.proofId !== id));
-        this.proofResult.set(null);
-        this.activeProofId.set(null);
-        this.loadUsersFromBackend();
-      },
-      error: (err) => console.error('Failed to delete proof from MySQL:', err),
-    });
+    if (!token || !id) return;
+    this.actionError.set('');
+    this.deleteSavedProof(id, token);
   }
 
   // ==========================================================================
@@ -1835,8 +1943,10 @@ export class ProofStateService {
         this.maxTokensPerUser.set(s.maxTokensPerUser ?? 250000);
         this.enableRawDrawer.set(Boolean(s.enableRawDrawer));
         this.autoFlagClientConfirm.set(Boolean(s.autoFlagClientConfirm));
-        if (s.apiEndpoint) {
+        if (s.apiEndpoint && s.apiEndpoint !== DEFAULT_LOCAL_API && !localStorage.getItem('pd_api_endpoint')
+          && s.apiEndpoint !== this.apiEndpoint()) {
           this.apiEndpoint.set(s.apiEndpoint);
+          this.loadSession();
         }
       },
       error: (err) => console.error('Failed to load APP_SETTINGS from MySQL:', err),
@@ -1931,8 +2041,9 @@ export class ProofStateService {
 
   updateApiEndpoint(url: string): void {
     if (!this.isAdmin()) return;
-    const trimmed = url.trim() || 'http://localhost:5102';
+    const trimmed = url.trim() || defaultApiEndpoint();
     this.apiEndpoint.set(trimmed);
+    this.loadSession();
     localStorage.setItem('pd_api_endpoint', trimmed);
     this.persistSettingsToBackend();
   }
@@ -1950,7 +2061,8 @@ export class ProofStateService {
     this.pipelinePhase.set(1);
     this.enableRawDrawer.set(true);
     this.autoFlagClientConfirm.set(true);
-    this.apiEndpoint.set('http://localhost:5102');
+    this.apiEndpoint.set(defaultApiEndpoint());
+    this.loadSession();
     this.maxPdfsPerBatch.set(5);
     this.maxTokensPerUser.set(250000);
     this.pdfSizeMaxMb.set(0);

@@ -12,7 +12,7 @@ import { afterNextRender, Component, computed, effect, ElementRef, HostListener,
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { ProofStateService } from '../services/proof-state.service';
+import { completionBadge, HistorySort, ProofStateService } from '../services/proof-state.service';
 import { ExportService, SheetCopyFormat } from '../services/export.service';
 import { AppUser, ChangelogCategory, ClaudeModelPricingTier, ProofSummary, QueueJobItem, ReviewItem, UserRole } from '../models/api-contracts';
 import {
@@ -24,7 +24,7 @@ import {
   ShortcutCategory,
 } from './shortcuts.config';
 
-type HistoryFilterMenu = 'history-user' | 'history-type' | 'history-client' | 'history-size';
+type HistoryFilterMenu = 'history-user' | 'history-type' | 'history-client' | 'history-size' | 'history-sort';
 type SearchableMenu = 'history-export' | 'sheet-export' | 'copy-sheet' | HistoryFilterMenu;
 type QueueHistoryEntry = ProofSummary & {
   fileName?: string;
@@ -42,6 +42,12 @@ interface MenuOption {
   selected?: boolean;
   run: () => void;
 }
+
+const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
+  newest: 'Newest first',
+  'completion-asc': 'Completion: low to high',
+  'completion-desc': 'Completion: high to low',
+};
 
 @Component({
   selector: 'app-proof-desk',
@@ -319,6 +325,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   canRunProofs = this.state.canRunProofs;
   canEditCheckboxes = this.state.canEditCheckboxes;
   canDeleteProofs = this.state.canDeleteProofs;
+  session = this.state.session;
+  microsoftSignInUrl = computed(() => `${this.apiEndpoint().replace(/\/+$/, '')}/api/session/sign-in`);
+  signOut = () => this.state.signOut();
 
   selectedFiles = this.state.selectedFiles;
   isDragging = this.state.isDragging;
@@ -348,6 +357,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   hideOtherUsersProofs = this.state.hideOtherUsersProofs;
   historyScope = this.state.historyScope;
   historyPageSize = this.state.historyPageSize;
+  historySort = this.state.historySort;
+  historySortLabel = computed(() => HISTORY_SORT_LABELS[this.historySort()]);
+  completionBadge = completionBadge;
   selectedProofIds = this.state.selectedProofIds;
   activeQueueJobs = this.state.activeQueueJobs;
   filteredHistoryEntries = this.state.filteredHistoryEntries;
@@ -377,6 +389,17 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
       updateClock();
       const clock = setInterval(updateClock, 15_000);
       onCleanup(() => clearInterval(clock));
+    });
+    effect(() => {
+      if (this.proofResult()) return;
+      this.copyAttempt++;
+      this.copiedCellKey.set(null);
+      this.clientEmailCopied.set(false);
+      this.jsxExportFeedback.set(null);
+      this.activeCorrectionRow = null;
+      this.activeCheckboxCol.set(0);
+      const menu = this.openDropdownId();
+      if (menu === 'sheet-export' || menu === 'copy-sheet') this.closeAllDropdowns();
     });
   }
 
@@ -544,6 +567,11 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
         return [10, 20, 50, 0].map((size) => ({
           id: String(size), label: size ? String(size) : 'All', selected: this.historyPageSize() === size,
           run: () => this.historyPageSize.set(size),
+        }));
+      case 'history-sort':
+        return (Object.keys(HISTORY_SORT_LABELS) as HistorySort[]).map((sort) => ({
+          id: sort, label: HISTORY_SORT_LABELS[sort], selected: this.historySort() === sort,
+          run: () => this.historySort.set(sort),
         }));
     }
   }
@@ -887,6 +915,13 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   toggleCheckbox = (sec: 'mustFix' | 'consistency', idx: number, box: 'check1' | 'check2' | 'check3') =>
     this.state.toggleCheckbox(sec, idx, box);
   deleteCurrentProof = () => this.state.deleteCurrentProof();
+  clearSheet(): void {
+    this.dismissTooltip();
+    this.state.clearSheet();
+    afterNextRender(() => this.elRef.nativeElement.querySelector('.instructions h2')?.focus(), {
+      injector: this.injector,
+    });
+  }
   loadTeamHistory = () => this.state.loadTeamHistory();
   loadUserHistory = () => this.state.loadUserHistory();
   toggleProofSelection = (id: string) => this.state.toggleProofSelection(id);
@@ -1111,9 +1146,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     return secs > 0 ? mins + 'm ' + secs + 's' : mins + 'm';
   }
 
-  openHistorySettings = (item: any, event?: Event): void => {
+  openHistorySettings = (item: ProofSummary, event?: Event): void => {
     event?.stopPropagation();
-    this.openJobSettingsModal(item);
+    this.closeAllDropdowns();
+    this.state.openHistorySettings(item);
   };
 
   get historyExportRows(): QueueHistoryEntry[] {

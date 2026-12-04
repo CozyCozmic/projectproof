@@ -176,3 +176,9 @@ export interface UserSettingsPayload {
   timezoneId: string;
   defaultProofMode: ProofMode;
 }
+export interface ProofSession {
+  microsoftSignInAvailable: boolean;
+  signedIn: boolean;
+  isAdmin: boolean;
+  requestToken: string | null;
+}

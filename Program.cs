@@ -1,3 +1,4 @@
+// PURPOSE: Configures the ProofDesk web host, API modules, and background services.
 using Anthropic;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,7 @@ builder.Services.AddHostedService<QueueBackgroundWorker>();
 builder.Services.AddHostedService<TemporaryStorageCleaner>();
 builder.Services.AddCors();
 builder.Services.AddSignalR();
-builder.Services.AddAntiforgery();
+var microsoftSignIn = builder.AddProofAdminAccess();
 builder.Services.AddSingleton<PDFPageReader>();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
@@ -48,12 +49,21 @@ var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors(policy =>
-    policy
-        .SetIsOriginAllowed(_ => true)
-        .AllowAnyHeader()
-        .AllowAnyMethod()
-        .AllowCredentials());
+{
+    if (microsoftSignIn)
+    {
+        var origins = app.Configuration.GetSection("Authentication:AllowedOrigins").Get<string[]>() ?? [];
+        policy.WithOrigins(origins);
+    }
+    else
+    {
+        policy.SetIsOriginAllowed(_ => true);
+    }
 
+    policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+});
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 app.MapHub<ProofSyncHub>("/hubs/proofsync");
 
@@ -65,6 +75,7 @@ app.MapQueueEndpoints();
 app.MapSettingsEndpoints();
 //register main /user/ endpoints.
 app.MapUserEndpoints();
+app.MapProofAdminAccess(microsoftSignIn);
 //register all /api/changelog endpoints
 app.MapChangelogEndpoints();
 

@@ -107,6 +107,11 @@
         </div>
 
         <div class="header-actions">
+          @if (session()?.signedIn) {
+            <button type="button" class="toolbar-btn" (click)="signOut()">Sign out</button>
+          } @else if (session()?.microsoftSignInAvailable) {
+            <a class="toolbar-btn" [href]="microsoftSignInUrl()">Sign in with Microsoft</a>
+          }
           <!-- 1. Searchable Type-Ahead Active User Combobox -->
           <div class="custom-combobox header-user-box">
             <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
@@ -289,6 +294,7 @@
               (ngModelChange)="searchQuery.set($event)"
             />
           </div>
+          <ng-container *ngTemplateOutlet="historySortMenu" />
 
           <div class="history-list">
             @for (item of filteredHistory(); track item.id) {
@@ -305,11 +311,7 @@
                 </div>
                 <div class="history-item-meta">
                   <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
-                  @if (item.status === 'Done') {
-                    <span class="status-badge done">DONE</span>
-                  } @else {
-                    <span class="status-badge progress">{{ item.fixedCount ?? 0 }}/{{ item.totalCount ?? 0 }} fixed</span>
-                  }
+                  <ng-container *ngTemplateOutlet="historyCompletionBadge; context: { $implicit: item }" />
                 </div>
               </button>
             } @empty {
@@ -324,7 +326,7 @@
         @if (!proofResult() && !isLoading()) {
           <section class="instructions">
             <p class="section-badge">How it works</p>
-            <h2>Menu proofing, the way a menu editor reads</h2>
+            <h2 tabindex="-1">Menu proofing, the way a menu editor reads</h2>
             <div class="divider"></div>
 
             <ol class="instructions-list">
@@ -384,6 +386,9 @@
                 <ng-container *ngTemplateOutlet="searchableMenu; context: {
                   id: 'sheet-export', label: 'Export', description: 'Export this corrections sheet as a PDF, InDesign script, or CSV.'
                 }" />
+                <button type="button" class="toolbar-btn" data-tooltip="Close this sheet and return to How it works. The proof stays in History." (click)="clearSheet()">
+                  Clear Sheet
+                </button>
                 <button type="button" class="toolbar-btn" data-tooltip="Copy a client approval email with flagged items and review notes." (click)="copyClientEmail()">
                   {{ clientEmailCopied() ? 'Client Email Copied!' : 'Copy Client Email' }}
                 </button>
@@ -872,7 +877,7 @@
           <button type="button" class="toolbar-btn" data-tooltip="Fetch the latest job status from the server." (click)="fetchBackendQueue()">
             Refresh Queue
           </button>
-          @if (isAdmin()) {
+          @if (canDeleteProofs()) {
             <button
               type="button"
               class="toolbar-btn danger"
@@ -948,7 +953,7 @@
                     <span class="status-badge progress">{{ job.stageLabel }}</span>
                   }
 
-                  @if (isAdmin()) {
+                  @if (canDeleteProofs()) {
                     <button
                       type="button"
                       class="toolbar-btn"
@@ -1034,6 +1039,7 @@
               id: 'history-size', label: 'Show: ' + (historyPageSize() || 'All'), name: 'History page size',
               description: 'Choose how many matching proofs to show.'
             }" />
+            <ng-container *ngTemplateOutlet="historySortMenu" />
             <ng-container *ngTemplateOutlet="searchableMenu; context: {
               id: 'history-export', label: 'Export', description: 'Download a history CSV or print a proof report.', disabled: !historyExportRows.length
             }" />
@@ -1064,11 +1070,7 @@
                     @if (item.fileSizeMb && item.fileSizeMb !== '�') {
                       <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
                     }
-                    @if (item.status === 'Done') {
-                      <span class="status-badge done">DONE</span>
-                    } @else {
-                      <span class="status-badge progress">{{ item.fixedCount ?? 0 }}/{{ item.totalCount ?? 0 }} fixed</span>
-                    }
+                    <ng-container *ngTemplateOutlet="historyCompletionBadge; context: { $implicit: item }" />
                   </div>
                   <div class="queue-sub-meta">
                     @if (item.fileName && item.fileName !== item.projectName) {
@@ -1087,7 +1089,7 @@
                   </div>
                 </div>
                 <div class="queue-card-actions history-row-actions" (click)="$event.stopPropagation()">
-                  @if (isAdmin()) {
+                  @if (canDeleteProofs()) {
                     <button type="button" class="toolbar-btn" data-tooltip="Open ownership and job settings." (click)="openHistorySettings(item, $event)">
                       &#9881; Settings
                     </button>
@@ -1561,7 +1563,7 @@
             <button
               type="button"
               class="toolbar-btn primary"
-              [disabled]="!newUserName().trim()"
+              [disabled]="!canDeleteProofs() || !newUserName().trim()"
               (click)="addUser()"
             >
               + Add User
@@ -1604,7 +1606,8 @@
                       <div class="custom-combobox role-select-box compact">
                         <button
                           type="button"
-                          class="combobox-trigger-btn compact"
+                            class="combobox-trigger-btn compact"
+                            [disabled]="!canDeleteProofs()"
                           [class.open]="openDropdownId() === 'user-role-' + u.id"
                           (click)="toggleDropdown('user-role-' + u.id)"
                         >
@@ -1642,6 +1645,7 @@
                         <button
                           type="button"
                           class="toolbar-btn"
+                          [disabled]="!canDeleteProofs()"
                           (click)="toggleUserAccess(u.id)"
                         >
                           {{ u.active ? 'Suspend' : 'Enable' }}
@@ -1649,6 +1653,7 @@
                         <button
                           type="button"
                           class="toolbar-btn danger"
+                          [disabled]="!canDeleteProofs()"
                           (click)="deleteUser(u.id)"
                         >
                           Delete
@@ -2140,6 +2145,24 @@
       (click)="scrollToTop()"
     ><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   }
+  <ng-template #historySortMenu>
+    <ng-container *ngTemplateOutlet="searchableMenu; context: {
+      id: 'history-sort', label: 'Sort: ' + historySortLabel(), name: 'Sort proof history',
+      description: 'Sort history by date or the percentage of corrections fixed.'
+    }" />
+  </ng-template>
+
+  <ng-template #historyCompletionBadge let-proof>
+    @let badge = completionBadge(proof);
+    <span class="status-badge" [ngClass]="badge">
+      @if (badge === 'done') {
+        DONE
+      } @else {
+        {{ proof.fixedCount ?? 0 }}/{{ proof.totalCount ?? 0 }} fixed
+      }
+    </span>
+  </ng-template>
+
   <ng-template #searchableMenu let-id="id" let-label="label" let-name="name" let-description="description" let-disabled="disabled">
     @let open = openDropdownId() === id;
     <div class="custom-combobox output-combobox" (focusout)="onOutputFocusOut($event, id)">

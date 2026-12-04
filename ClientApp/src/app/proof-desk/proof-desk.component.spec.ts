@@ -241,7 +241,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
     return { fixture, state, desk: fixture.nativeElement as HTMLElement };
   }
 
-  it('searches all four history filters and keeps the toolbar below the heading after selecting and clearing jobs', async () => {
+  it('searches the history filters and sorts completion across both history views', async () => {
     const { fixture, state, desk } = createDesk();
     state.activeView.set('queue');
     const users: AppUser[] = [{
@@ -250,8 +250,11 @@ describe('ProofDeskComponent output and checklist controls', () => {
     }];
     state.users.set(users);
     state.selectedUserId.set(users[0].id);
-    const dinner = { ...proof, createdByUser: 'Alex', mode: 'standard' };
-    const lunch = { ...proof, id: '13', projectName: 'Lunch Menu', clientName: 'Café', createdByUser: 'Sam', proofMode: 'compare' };
+    const dinner = { ...proof, createdByUser: 'Alex', mode: 'standard', fixedCount: 0, totalCount: 3 };
+    const lunch = {
+      ...proof, id: '13', projectName: 'Lunch Menu', clientName: 'Café', createdByUser: 'Sam',
+      proofMode: 'compare', fixedCount: 3, totalCount: 3,
+    };
     state.proofHistory.set([dinner, lunch]);
     await fixture.whenStable();
 
@@ -264,6 +267,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
     myJobs.click();
     await fixture.whenStable();
     expect(state.selectedProofIds()).toEqual([dinner.id]);
+    expect(toolbar.textContent).not.toContain('Delete Selected');
     const clear = [...toolbar.querySelectorAll('button')].find((button) => button.textContent?.includes('Clear (1)'))!;
     clear.click();
     await fixture.whenStable();
@@ -299,6 +303,16 @@ describe('ProofDeskComponent output and checklist controls', () => {
     expect(state.historyPageSize()).toBe(50);
     expect(await select('history-size', 'all')).toContain('Show: All');
     expect(state.historyPageSize()).toBe(0);
+    await select('history-client', 'all clients');
+    expect(await select('history-sort', 'high to low')).toContain('Completion: high to low');
+    expect(desk.querySelector('.queue-screen .history-list .status-badge')?.classList).toContain('done');
+
+    state.activeView.set('workspace');
+    await fixture.whenStable();
+    expect(desk.querySelector('#history-sort-trigger')?.textContent).toContain('Completion: high to low');
+    expect(desk.querySelector('.sidebar .history-list .status-badge')?.classList).toContain('done');
+    expect(await select('history-sort', 'low to high')).toContain('Completion: low to high');
+    expect(desk.querySelector('.sidebar .history-list .status-badge')?.classList).toContain('completion-low');
   });
 
   it('runs all four corrections-sheet exports from a single menu', async () => {
@@ -326,6 +340,14 @@ describe('ProofDeskComponent output and checklist controls', () => {
     expect(indesign).toHaveBeenCalledExactlyOnceWith(result);
     expect(csv).toHaveBeenCalledExactlyOnceWith(result);
     expect(desk.querySelector('.sheet-export-feedback')?.textContent).toContain('Downloaded .jsx (2 rules)');
+
+    const clearSheet = [...desk.querySelectorAll('.sheet-toolbar button')]
+      .find((button) => button.textContent?.trim() === 'Clear Sheet') as HTMLButtonElement;
+    clearSheet.click();
+    await fixture.whenStable();
+    expect(desk.querySelector('.instructions')?.textContent).toContain('How it works');
+    expect(desk.querySelector('#sheet-export-trigger')).toBeNull();
+    expect(document.activeElement).toBe(desk.querySelector('.instructions h2'));
   });
 
   it('searches queue exports by keyboard and waits for the requested PDF proof', async () => {
