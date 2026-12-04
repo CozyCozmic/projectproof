@@ -1,3 +1,4 @@
+/* PURPOSE: Layout and interaction styles for the Proof Desk workspace, queue, and dashboard. */
 /* ==========================================================================
    1. ROOT HOST & PAGE SHELL
    ========================================================================== */
@@ -203,6 +204,46 @@
   font-size: 0.78rem;
   color: #8b949e;
   font-style: italic;
+}
+
+.output-menu {
+  width: 15rem;
+  max-width: calc(100vw - 2rem);
+  box-sizing: border-box;
+}
+
+.output-menu .combobox-input-wrap {
+  margin-bottom: 0.25rem;
+}
+
+.output-menu .combobox-option {
+  display: grid;
+  gap: 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.output-menu small {
+  color: #aab6c3;
+}
+
+.action-tooltip {
+  position: fixed;
+  z-index: 980;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(14rem, calc(100vw - 1rem));
+  left: clamp(min(7.5rem, 50vw), var(--tooltip-left), max(calc(100vw - 7.5rem), 50vw));
+  transform: translateX(-50%);
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #484f58;
+  border-radius: 6px;
+  background: #21262d;
+  color: #f0f6fc;
+  font-size: 0.75rem;
+}
+
+.action-tooltip.above {
+  transform: translate(-50%, -100%);
 }
 
 .role-chip.removed-chip {
@@ -840,6 +881,40 @@
   font-size: 0.78rem;
   color: #8b949e;
   margin-left: 0.35rem;
+}
+
+.checklist-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.checklist-toolbar progress {
+  width: 6rem;
+  accent-color: #58a6ff;
+}
+
+.sheet-export-feedback:not(:empty) {
+  align-self: center;
+  color: #8b949e;
+  font-size: 0.78rem;
+}
+
+.copy-feedback:not(:empty) {
+  display: inline-block;
+  margin-top: 0.5rem;
+  color: #7ee787;
+  font-size: 0.78rem;
+}
+
+.col-copy {
+  width: 4.25rem;
+}
+
+.copy-row-btn {
+  padding-inline: 0.4rem;
 }
 
 /* ==========================================================================
@@ -2224,7 +2299,21 @@ pre {
 .queue-section-block{margin-bottom:1.25rem;width:100%}
 .queue-section-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-bottom:.65rem}
 .history-controls-row{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.5rem}
-.history-controls-row .dev-text-input{width:auto;min-width:120px}
+.queue-history-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.queue-history-header h3 {
+  margin: 0;
+}
+.history-controls-row .output-combobox {
+  max-width: 100%;
+}
+.history-controls-row .output-combobox > .toolbar-btn {
+  max-width: min(16rem, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .empty-queue-note{padding:.75rem;opacity:.75}
 .queue-screen .history-list{max-height:none;overflow:visible;gap:.65rem;width:100%}
 .queue-screen .selectable-history-card{display:block;width:100%;box-sizing:border-box;padding:.75rem 1rem;cursor:pointer;transition:border-color .15s ease,background .15s ease}

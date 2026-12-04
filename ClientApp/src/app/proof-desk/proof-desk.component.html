@@ -345,15 +345,20 @@
         }
 
         @if (isLoading()) {
-          <div class="spinner-container">
-            <div class="spinner"></div>
+          <div class="spinner-container" role="status">
+            <div class="spinner" aria-hidden="true"></div>
             <p class="status-text">{{ statusMessage() }}</p>
-            <div class="live-stage-pills">
-              <span class="stage-pill" [class.active]="loadingStageIndex() === 0" [class.done]="loadingStageIndex() > 0">1. Upload</span>
-              <span class="stage-pill" [class.active]="loadingStageIndex() === 1" [class.done]="loadingStageIndex() > 1">2. Split Pages</span>
-              <span class="stage-pill" [class.active]="loadingStageIndex() === 2" [class.done]="loadingStageIndex() > 2">3. Claude Review</span>
-              <span class="stage-pill" [class.active]="loadingStageIndex() >= 3">4. Finalize</span>
-            </div>
+            @if (loadingStageIndex() >= 0) {
+              <div class="live-stage-pills" aria-label="Proof progress">
+                @for (stage of ['Uploading', 'Queued', 'Splitting Pages', 'Claude Review', 'Ready']; track stage) {
+                  <span class="stage-pill" [class.active]="loadingStageIndex() === $index"
+                    [class.done]="loadingStageIndex() > $index"
+                    [attr.aria-current]="loadingStageIndex() === $index ? 'step' : null">
+                    {{ stage }}
+                  </span>
+                }
+              </div>
+            }
           </div>
         }
 
@@ -376,26 +381,17 @@
 
               <!-- Action Toolbar Buttons -->
               <div class="sheet-toolbar">
-                <button type="button" class="toolbar-btn primary" (click)="downloadClientReportPdf(true)">
-                  Client report (PDF)
-                </button>
-                <button type="button" class="toolbar-btn" (click)="downloadClientReportPdf(false)">
-                  Download PDF
-                </button>
-                <button type="button" class="toolbar-btn" (click)="copyClientEmail()">
+                <ng-container *ngTemplateOutlet="searchableMenu; context: {
+                  id: 'sheet-export', label: 'Export', description: 'Export this corrections sheet as a PDF, InDesign script, or CSV.'
+                }" />
+                <button type="button" class="toolbar-btn" data-tooltip="Copy a client approval email with flagged items and review notes." (click)="copyClientEmail()">
                   {{ clientEmailCopied() ? 'Client Email Copied!' : 'Copy Client Email' }}
                 </button>
-                <button type="button" class="toolbar-btn" (click)="exportInDesignJsx()">
-                  {{ jsxExportFeedback() || 'Export InDesign (.jsx)' }}
-                </button>
-                <button type="button" class="toolbar-btn" (click)="copyAsText()">
-                  {{ copySuccess() ? 'Copied!' : 'Copy as text' }}
-                </button>
-                <button type="button" class="toolbar-btn" (click)="downloadCsv()">
-                  Download CSV
-                </button>
+                <ng-container *ngTemplateOutlet="searchableMenu; context: {
+                  id: 'copy-sheet', label: 'Copy Sheet', description: 'Copy the whole sheet, including hidden rows.'
+                }" />
                 @if (canDeleteProofs()) {
-                  <button type="button" class="toolbar-btn danger" (click)="deleteCurrentProof()">
+                  <button type="button" class="toolbar-btn danger" data-tooltip="Delete this saved proof." (click)="deleteCurrentProof()">
                     Delete
                   </button>
                 }
@@ -406,6 +402,7 @@
                 <button
                   type="button"
                   class="summary-pill danger"
+                  data-tooltip="Show only corrections that would print incorrectly."
                   [class.active]="activeFilter() === 'mustFix'"
                   (click)="toggleFilter('mustFix')"
                 >
@@ -414,6 +411,7 @@
                 <button
                   type="button"
                   class="summary-pill warning"
+                  data-tooltip="Show only recommended consistency corrections."
                   [class.active]="activeFilter() === 'consistency'"
                   (click)="toggleFilter('consistency')"
                 >
@@ -422,6 +420,7 @@
                 <button
                   type="button"
                   class="summary-pill info"
+                  data-tooltip="Show corrections flagged for client approval."
                   [class.active]="activeFilter() === 'confirm'"
                   (click)="toggleFilter('confirm')"
                 >
@@ -431,6 +430,7 @@
                   type="button"
                   class="summary-pill info"
                   [class.active]="activeFilter() === 'done'"
+                  data-tooltip="Show the corrections already marked Done."
                   (click)="toggleFilter('done')"
                 >
                   {{ fixedIssuesCount() }} done
@@ -438,15 +438,31 @@
                 <button
                   type="button"
                   class="summary-pill neutral"
+                  data-tooltip="Show corrections flagged as AI mistakes."
                   [class.active]="activeFilter() === 'hallucinated'"
                   (click)="toggleFilter('hallucinated')"
                 >
                   {{ hallucinatedIssuesCount() }} hallucinated
                 </button>
-                <span class="fixed-counter-text">
-                  {{ fixedIssuesCount() }} of {{ totalIssuesCount() }} done
-                </span>
               </div>
+              <div class="checklist-toolbar">
+                <button type="button" class="toolbar-btn" [attr.aria-pressed]="hideResolved()"
+                  [attr.data-tooltip]="hideResolved() ? 'Show rows marked Done again.' : 'Hide rows marked Done; the proof total stays the same.'"
+                  (click)="toggleHideResolved()">
+                  {{ hideResolved() ? 'Show resolved items' : 'Hide resolved items' }}
+                </button>
+                <span class="fixed-counter-text" role="status">{{ fixedIssuesCount() }} / {{ totalIssuesCount() }} fixed</span>
+                <progress aria-label="Corrections fixed" [value]="fixedIssuesCount()" [max]="totalIssuesCount() || 1"></progress>
+                @if (canEditCheckboxes()) {
+                  <button type="button" class="toolbar-btn danger" [disabled]="!canResetCheckboxes()"
+                    data-tooltip="Clear Done, Hallucinated, and Send to Client on this whole proof."
+                    (click)="resetCheckboxes()">
+                    {{ isResettingCheckboxes() ? 'Resetting…' : 'Reset all checkboxes' }}
+                  </button>
+                }
+                <span class="sheet-export-feedback" role="status">{{ jsxExportFeedback() }}</span>
+              </div>
+              <span class="copy-feedback" role="status">{{ copiedCellKey() ? 'Copied!' : '' }}</span>
             </header>
 
             <!-- 1. MUST FIX TABLE -->
@@ -457,7 +473,7 @@
                   <h3>Must fix (would print wrong)</h3>
                 </div>
 
-                @if (result.mustFix.length > 0) {
+                @if (sectionHasVisibleRows(result.mustFix)) {
                   <div class="table-wrapper">
                     <table class="corrections-table">
                       <thead>
@@ -470,10 +486,11 @@
                           <th class="col-problem">PROBLEM</th>
                           <th class="col-correction">CORRECTION</th>
                           <th class="col-why">WHY</th>
+                          <th class="col-copy">COPY</th>
                         </tr>
                       </thead>
                       <tbody>
-                        @for (item of result.mustFix; track item.id ?? $index) {
+                        @for (item of result.mustFix; track activeProofId() + ':' + (item.id ?? $index)) {
                           @if (matchesRowFilter(item)) {
                             <tr [class.row-resolved]="item.check1">
                               <td class="col-check">
@@ -484,6 +501,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check1')"
                                   aria-label="Done"
+                                  data-tooltip="Mark this correction as fixed."
                                 />
                               </td>
                               <td class="col-check">
@@ -494,6 +512,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check2')"
                                   aria-label="Hallucinated"
+                                  data-tooltip="Flag this correction as an AI mistake."
                                 />
                               </td>
                               <td class="col-check">
@@ -504,6 +523,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
                                   (change)="toggleCheckbox('mustFix', $index, 'check3')"
                                   aria-label="Send to client"
+                                  data-tooltip="Flag this correction for client approval."
                                 />
                               </td>
                               <td class="col-num">{{ $index + 1 }}</td>
@@ -540,14 +560,24 @@
                                 </button>
                               </td>
                               <td class="col-why">{{ item.why }}</td>
+                              <td class="col-copy">
+                                <button type="button" class="toolbar-btn copy-row-btn"
+                                  [attr.aria-label]="'Copy Must Fix row ' + ($index + 1)"
+                                  data-tooltip="Copy this correction with its location and proof details."
+                                  (click)="copyCorrection('mustFix', $index)">
+                                  {{ copiedCellKey() === 'mustFix-row-' + $index ? 'Copied!' : 'Copy' }}
+                                </button>
+                              </td>
                             </tr>
                           }
                         }
                       </tbody>
                     </table>
                   </div>
-                } @else {
+                } @else if (!result.mustFix.length) {
                   <p class="empty-state-text">No must-fix corrections found.</p>
+                } @else {
+                  <ng-container *ngTemplateOutlet="noVisibleCorrections" />
                 }
               </section>
             }
@@ -560,7 +590,7 @@
                   <h3>Consistency (recommended)</h3>
                 </div>
 
-                @if (result.consistency.length > 0) {
+                @if (sectionHasVisibleRows(result.consistency)) {
                   <div class="table-wrapper">
                     <table class="corrections-table">
                       <thead>
@@ -573,10 +603,11 @@
                           <th class="col-problem">PROBLEM</th>
                           <th class="col-correction">CORRECTION</th>
                           <th class="col-why">WHY</th>
+                          <th class="col-copy">COPY</th>
                         </tr>
                       </thead>
                       <tbody>
-                        @for (item of result.consistency; track item.id ?? $index) {
+                        @for (item of result.consistency; track activeProofId() + ':' + (item.id ?? $index)) {
                           @if (matchesRowFilter(item)) {
                             <tr [class.row-resolved]="item.check1">
                               <td class="col-check">
@@ -587,6 +618,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check1')"
                                   aria-label="Done"
+                                  data-tooltip="Mark this correction as fixed."
                                 />
                               </td>
                               <td class="col-check">
@@ -597,6 +629,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check2')"
                                   aria-label="Hallucinated"
+                                  data-tooltip="Flag this correction as an AI mistake."
                                 />
                               </td>
                               <td class="col-check">
@@ -607,6 +640,7 @@
                                   [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
                                   (change)="toggleCheckbox('consistency', $index, 'check3')"
                                   aria-label="Send to client"
+                                  data-tooltip="Flag this correction for client approval."
                                 />
                               </td>
                               <td class="col-num">{{ $index + 1 }}</td>
@@ -643,14 +677,24 @@
                                 </button>
                               </td>
                               <td class="col-why">{{ item.why }}</td>
+                              <td class="col-copy">
+                                <button type="button" class="toolbar-btn copy-row-btn"
+                                  [attr.aria-label]="'Copy Consistency row ' + ($index + 1)"
+                                  data-tooltip="Copy this correction with its location and proof details."
+                                  (click)="copyCorrection('consistency', $index)">
+                                  {{ copiedCellKey() === 'consistency-row-' + $index ? 'Copied!' : 'Copy' }}
+                                </button>
+                              </td>
                             </tr>
                           }
                         }
                       </tbody>
                     </table>
                   </div>
-                } @else {
+                } @else if (!result.consistency.length) {
                   <p class="empty-state-text">No consistency issues found.</p>
+                } @else {
+                  <ng-container *ngTemplateOutlet="noVisibleCorrections" />
                 }
               </section>
             }
@@ -730,6 +774,7 @@
           <button
             type="button"
             class="range-pill"
+            data-tooltip="Show active and failed queue jobs. Saved proofs are listed in History."
             [class.active]="queueFilterStatus() === 'all'"
             (click)="queueFilterStatus.set('all')"
           >
@@ -738,6 +783,7 @@
           <button
             type="button"
             class="range-pill"
+            data-tooltip="Show jobs waiting for or running on the worker."
             [class.active]="queueFilterStatus() === 'active'"
             (click)="queueFilterStatus.set('active')"
           >
@@ -746,6 +792,7 @@
           <button
             type="button"
             class="range-pill"
+            data-tooltip="Show completed jobs retained in the worker queue."
             [class.active]="queueFilterStatus() === 'completed'"
             (click)="queueFilterStatus.set('completed')"
           >
@@ -754,6 +801,7 @@
           <button
             type="button"
             class="range-pill"
+            data-tooltip="Show failed jobs that may need a retry."
             [class.active]="queueFilterStatus() === 'failed'"
             (click)="queueFilterStatus.set('failed')"
           >
@@ -773,6 +821,7 @@
                 type="text"
                 class="combobox-input"
                 aria-label="Filter queue by user"
+                data-tooltip="Filter the worker queue by the job’s submitter."
                 [placeholder]="selectedQueueFilterDisplay()"
                 [ngModel]="queueUserSearchQuery()"
                 (ngModelChange)="onQueueUserSearch($event)"
@@ -814,24 +863,26 @@
           <input
             type="text"
             class="dev-text-input"
+            aria-label="Search queue and history"
+            data-tooltip="Search for a job by file, job number, or client."
             placeholder="Filter file, job #, client..."
             [ngModel]="searchQuery()"
             (ngModelChange)="searchQuery.set($event)"
           />
-          <button type="button" class="toolbar-btn" (click)="fetchBackendQueue()">
+          <button type="button" class="toolbar-btn" data-tooltip="Fetch the latest job status from the server." (click)="fetchBackendQueue()">
             Refresh Queue
           </button>
           @if (isAdmin()) {
             <button
               type="button"
               class="toolbar-btn danger"
-              title="Admin: Halt and destroy all queued/active jobs"
+              data-tooltip="Admin: halt and remove queued and active jobs."
               (click)="clearAllQueueJobs()"
             >
               Clear Queue
             </button>
           }
-          <button type="button" class="toolbar-btn primary" (click)="setView('workspace')">
+          <button type="button" class="toolbar-btn primary" data-tooltip="Return to the corrections workspace." (click)="setView('workspace')">
             &larr; Back to Corrections
           </button>
         </div>
@@ -839,14 +890,7 @@
 
       <div class="queue-section-block">
         <div class="queue-section-header">
-          <h3>Active Queue ({{ activeQueueJobs().length }})</h3>
-          <div class="history-controls-row">
-            @if (selectedProofIds().length > 0) {
-              <button type="button" class="toolbar-btn danger" (click)="deleteSelectedProofs()">
-                Delete Selected ({{ selectedProofIds().length }})
-              </button>
-            }
-          </div>
+          <h3>{{ queueFilterStatus() === 'completed' ? 'Completed Queue Jobs' : 'Active Queue' }} ({{ activeQueueJobs().length }})</h3>
         </div>
         <div class="queue-cards-list">
           @for (job of activeQueueJobs(); track job.id) {
@@ -890,8 +934,12 @@
                 </div>
 
                 <div class="queue-card-actions">
-                   @if (isQueueJobRetryable(job)) {
+                  @if (job.status === 'completed' && job.proofId) {
+                    <button type="button" class="toolbar-btn primary" data-tooltip="Open the saved corrections for this job."
+                      (click)="openCompletedQueueProof(job)">View Proof</button>
+                  } @else if (isQueueJobRetryable(job)) {
                      <button type="button" class="toolbar-btn danger"
+                       data-tooltip="Send this job back to the worker queue."
                        [disabled]="!canRunProofs() || retryingQueueIds().has(job.id)"
                        (click)="retryQueueJob(job.id)">
                        {{ retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
@@ -904,7 +952,7 @@
                     <button
                       type="button"
                       class="toolbar-btn"
-                      title="Admin: Inspect queue health, reassign owner, or delete job"
+                      data-tooltip="Inspect queue health, reassign the owner, or delete the job."
                       (click)="openJobSettingsModal(job)"
                     >
                       &#9881; Job Settings
@@ -954,7 +1002,7 @@
           } @empty {
             <div class="dashboard-panel">
               <p class="empty-state-text">
-                No active queue jobs match the selected filter.
+                No queue jobs match the selected filter.
               </p>
             </div>
           }
@@ -962,47 +1010,35 @@
       </div>
 
       <div class="queue-section-block">
-        <div class="queue-section-header">
+        <div class="queue-section-header queue-history-header">
           <h3 #queueHistoryHeading tabindex="-1">History ({{ visibleHistoryJobs.length }})</h3>
           <div class="history-controls-row">
-            <button type="button" class="toolbar-btn" (click)="selectAllVisibleHistory()">Select All</button>
-            <button type="button" class="toolbar-btn" (click)="selectMyHistoryJobs()">My Jobs</button>
+            <button type="button" class="toolbar-btn" data-tooltip="Select all jobs in the visible history list." (click)="selectAllVisibleHistory()">Select All</button>
+            <button type="button" class="toolbar-btn" data-tooltip="Select your jobs in the visible history list." (click)="selectMyHistoryJobs()">My Jobs</button>
             @if (selectedProofIds().length > 0) {
-              <button type="button" class="toolbar-btn" (click)="clearHistorySelection()">Clear ({{ selectedProofIds().length }})</button>
+              <button type="button" class="toolbar-btn" data-tooltip="Clear the selection without deleting any proofs." (click)="clearHistorySelection()">Clear ({{ selectedProofIds().length }})</button>
             }
-            <select class="dev-text-input" aria-label="Filter history by user" [ngModel]="historyFilterUser()" (ngModelChange)="historyFilterUser.set($event)">
-              <option value="">All Users</option>
-              @for (u of distinctHistoryUsers; track u) {
-                <option [value]="u">{{ u }}</option>
-              }
-            </select>
-            <select class="dev-text-input" aria-label="Filter history by job type" [(ngModel)]="historyFilterMode">
-              <option value="">All Job Types</option>
-              @for (m of distinctHistoryModes; track m) {
-                <option [value]="m">{{ m }}</option>
-              }
-            </select>
-            <select class="dev-text-input" aria-label="Filter history by client" [(ngModel)]="historyFilterClient">
-              <option value="">All Clients</option>
-              @for (c of distinctHistoryClients; track c) {
-                <option [value]="c">{{ c }}</option>
-              }
-            </select>
-            <label for="queueHistoryPageSize">Show:</label>
-            <select id="queueHistoryPageSize" class="dev-text-input" [ngModel]="historyPageSize()" (ngModelChange)="historyPageSize.set(+$event)">
-              <option [value]="10">10</option>
-              <option [value]="20">20</option>
-              <option [value]="50">50</option>
-              <option [value]="0">All</option>
-            </select>
-            <button type="button" class="toolbar-btn" (click)="exportSelectedHistoryCsv()">
-              Export Excel / CSV ({{ selectedProofIds().length > 0 ? selectedProofIds().length : visibleHistoryJobs.length }})
-            </button>
-            <button type="button" class="toolbar-btn primary" (click)="exportSelectedHistoryReport()">
-              Export PDF Report
-            </button>
-            @if (selectedProofIds().length > 0) {
-              <button type="button" class="toolbar-btn danger" (click)="deleteSelectedProofs()">
+            <ng-container *ngTemplateOutlet="searchableMenu; context: {
+              id: 'history-user', label: historyFilterUser() || 'All Users', name: 'History user',
+              description: 'Show saved proofs submitted by a specific user.'
+            }" />
+            <ng-container *ngTemplateOutlet="searchableMenu; context: {
+              id: 'history-type', label: historyFilterMode || 'All Job Types', name: 'History job type',
+              description: 'Show saved proofs of a specific job type.'
+            }" />
+            <ng-container *ngTemplateOutlet="searchableMenu; context: {
+              id: 'history-client', label: historyFilterClient || 'All Clients', name: 'History client',
+              description: 'Show saved proofs for a specific client.'
+            }" />
+            <ng-container *ngTemplateOutlet="searchableMenu; context: {
+              id: 'history-size', label: 'Show: ' + (historyPageSize() || 'All'), name: 'History page size',
+              description: 'Choose how many matching proofs to show.'
+            }" />
+            <ng-container *ngTemplateOutlet="searchableMenu; context: {
+              id: 'history-export', label: 'Export', description: 'Download a history CSV or print a proof report.', disabled: !historyExportRows.length
+            }" />
+            @if (canDeleteProofs() && selectedProofIds().length > 0) {
+              <button type="button" class="toolbar-btn danger" data-tooltip="Delete the selected saved proofs." (click)="deleteSelectedProofs()">
                 Delete Selected ({{ selectedProofIds().length }})
               </button>
             }
@@ -1051,10 +1087,12 @@
                   </div>
                 </div>
                 <div class="queue-card-actions history-row-actions" (click)="$event.stopPropagation()">
-                  <button type="button" class="toolbar-btn" (click)="openHistorySettings(item, $event)">
-                    &#9881; Settings
-                  </button>
-                  <button type="button" class="toolbar-btn primary" (click)="openHistoryInWorkspace(item, $event)">
+                  @if (isAdmin()) {
+                    <button type="button" class="toolbar-btn" data-tooltip="Open ownership and job settings." (click)="openHistorySettings(item, $event)">
+                      &#9881; Settings
+                    </button>
+                  }
+                  <button type="button" class="toolbar-btn primary" data-tooltip="Open this proof’s corrections in the workspace." (click)="openHistoryInWorkspace(item, $event)">
                     View Proof &rarr;
                   </button>
                 </div>
@@ -2101,6 +2139,63 @@
       title="Back to top"
       (click)="scrollToTop()"
     ><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  }
+  <ng-template #searchableMenu let-id="id" let-label="label" let-name="name" let-description="description" let-disabled="disabled">
+    @let open = openDropdownId() === id;
+    <div class="custom-combobox output-combobox" (focusout)="onOutputFocusOut($event, id)">
+      <button type="button" class="toolbar-btn" [id]="id + '-trigger'"
+        [attr.data-tooltip]="description" [attr.aria-description]="description"
+        [attr.aria-expanded]="open" [attr.aria-controls]="open ? id + '-popup' : null"
+        [attr.aria-label]="name ? name + ': ' + label : null"
+        [disabled]="!!disabled" (click)="openSearchableMenu(id)"
+        (keydown.arrowdown)="$event.preventDefault(); $event.stopPropagation(); openSearchableMenu(id)">
+        {{ label }} <span aria-hidden="true">&#9662;</span>
+      </button>
+      @if (open) {
+        @let options = menuOptions(id);
+        <div class="combobox-menu output-menu" [id]="id + '-popup'" [style.left.px]="outputOffset()">
+          <div class="combobox-input-wrap open">
+            <input class="combobox-input" type="text" role="combobox" [id]="id + '-search'"
+              [attr.aria-label]="'Search ' + (name || label) + ' options'" aria-expanded="true"
+              [attr.aria-controls]="id + '-options'"
+              [attr.aria-activedescendant]="options[outputHighlight()] ? id + '-option-' + outputHighlight() : null"
+              placeholder="Search options…" [ngModel]="outputSearch()"
+              (ngModelChange)="outputSearch.set($event); outputHighlight.set(0)"
+              (keydown)="onOutputKeydown($event, id, options)" />
+          </div>
+          <div role="listbox" [id]="id + '-options'" [attr.aria-label]="(name || label) + ' options'">
+            @for (option of options; track option.id) {
+              <button type="button" role="option" tabindex="-1" class="combobox-option"
+                [id]="id + '-option-' + $index" [class.highlighted]="outputHighlight() === $index"
+                [attr.aria-selected]="option.selected ?? (outputHighlight() === $index)"
+                (mouseenter)="outputHighlight.set($index)" (click)="chooseOutput(id, option)">
+                <span>{{ option.label }}</span>
+                @if (option.description) {
+                  <small>{{ option.description }}</small>
+                }
+              </button>
+            } @empty {
+              <div class="combobox-empty">No matching options.</div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </ng-template>
+
+  <ng-template #noVisibleCorrections>
+    <p class="empty-state-text">
+      No corrections match the current filters.
+      @if (hideResolved()) {
+        Resolved items are hidden.
+        <button type="button" class="toolbar-btn" (click)="toggleHideResolved()">Show resolved</button>
+      }
+    </p>
+  </ng-template>
+
+  @if (tooltip(); as tip) {
+    <div class="action-tooltip" role="tooltip" [class.above]="tip.above"
+      [style.--tooltip-left.px]="tip.left" [style.top.px]="tip.top">{{ tip.text }}</div>
   }
     <style>
     .back-to-top-btn {

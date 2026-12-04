@@ -11,7 +11,7 @@
  */
 
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
-import { Subscription } from 'rxjs';
+import { firstValueFrom, lastValueFrom, map, Subscription } from 'rxjs';
 import { ProofApiService } from './proof-api.service';
 import { ProofSyncService } from './proof-sync.service';
 import {
@@ -27,7 +27,6 @@ import {
   ProofMode,
   ProofSummary,
   QueueJobItem,
-  QueueJobStatus,
   RemoteItemPatchEvent,
   ReviewItem,
   UserRole,
@@ -84,9 +83,28 @@ export class ProofStateService {
   // ==========================================================================
   selectedFiles = signal<File[]>([]);
   isDragging = signal<boolean>(false);
-  isLoading = signal<boolean>(false);
-  loadingStageIndex = signal<number>(0);
-  statusMessage = signal<string>('Ready');
+  private proofLoading = signal<{ message: string; ready: boolean } | null>(null);
+  private proofLoad = new Subscription();
+  private pendingWatchQueueIds = signal<ReadonlySet<string>>(new Set());
+  private workspaceJob = computed(() => {
+    const jobs = this.queueJobs();
+    for (const id of this.pendingWatchQueueIds()) {
+      const job = jobs.find((item) => item.id === id);
+      if (job) return job;
+    }
+    return jobs.find((item) => item.id.startsWith('upload-q-') && item.status === 'queued');
+  });
+  readonly isLoading = computed(() => !!(this.workspaceJob() || this.proofLoading()));
+  readonly loadingStageIndex = computed(() => {
+    const job = this.workspaceJob();
+    if (!job) return this.proofLoading()?.ready ? 4 : -1;
+    if (job.id.startsWith('upload-q-')) return 0;
+    return { queued: 1, splitting: 2, analyzing: 3, completed: 4, failed: -1 }[job.status];
+  });
+  readonly statusMessage = computed(() => {
+    const job = this.workspaceJob();
+    return job ? `${job.stageLabel} — ${job.fileName}` : this.proofLoading()?.message ?? '';
+  });
   limitWarning = signal<string | null>(null);
   actionError = signal('');
 
@@ -100,12 +118,10 @@ export class ProofStateService {
   editingQueueJob = signal<QueueJobItem | null>(null);
   reassignTargetUserId = signal<string>('');
 
-  private statusTimer: ReturnType<typeof setInterval> | null = null;
   private queuePollTimer: ReturnType<typeof setInterval> | null = null;
-  private pendingWatchQueueIds = new Set<string>();
-  private autoLoadedProofIds = new Set<string>();
-  private inFlightProofLoads = new Set<string>();
-  private analyticsRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  private queueRequest = 0;
+  private appliedQueueRequest = 0;
+  private uploadBatch = 0;
 
   // ==========================================================================
   // 4. ACTIVE PROOF & TEAM LIBRARY STATE
@@ -120,6 +136,16 @@ export class ProofStateService {
   proofHistory = signal<ProofSummary[]>([]);
   private historyLoad = new Subscription();
   private pendingItemSaves = signal<ReadonlyMap<string, string>>(new Map());
+  private resettingProofIds = signal<ReadonlySet<string>>(new Set());
+  readonly hideResolved = signal(false);
+  readonly isResettingCheckboxes = computed(() => this.resettingProofIds().has(this.activeProofId() ?? ''));
+  readonly canResetCheckboxes = computed(() => {
+    const id = this.activeProofId();
+    const proof = this.proofResult();
+    return !!id && !!proof && this.canEditCheckboxes() && !this.isResettingCheckboxes() &&
+      !this.proofLoading() && ![...this.pendingItemSaves().values()].includes(id) &&
+      [...proof.mustFix, ...proof.consistency].some((row) => row.check1 || row.check2 || row.check3);
+  });
 
   // ==========================================================================
   // 5. DASHBOARD DATE FILTERS, PRICING TIER & DEVELOPER SETTINGS
@@ -387,22 +413,13 @@ export class ProofStateService {
   });
 
   activeQueueJobs = computed(() => {
-    const userFilter = this.queueFilterUser();
-    const restrictToSelf = !userFilter && this.hideOtherUsersProofs();
-    const q = this.searchQuery().trim().toLowerCase();
-    return this.queueJobs().filter((job) => {
-      if (String(job.status).toLowerCase() === 'completed') return false;
-      if (restrictToSelf && !this.matchesCurrentUser(job.submittedBy)) return false;
-      if (userFilter && job.submittedBy !== userFilter) return false;
-      if (!q) return true;
-      return (
-        job.fileName.toLowerCase().includes(q) ||
-        (job.jobNumber ?? '').toLowerCase().includes(q) ||
-        (job.clientName ?? '').toLowerCase().includes(q) ||
-        (job.projectName ?? '').toLowerCase().includes(q) ||
-        job.submittedBy.toLowerCase().includes(q)
-      );
-    });
+    const restrictToSelf = !this.queueFilterUser() && this.hideOtherUsersProofs();
+    const showCompleted = this.queueFilterStatus() === 'completed';
+    return this.filteredQueueJobs().filter((job) =>
+      !job.id.startsWith('hist-') &&
+      (showCompleted || job.status !== 'completed') &&
+      (!restrictToSelf || this.matchesCurrentUser(job.submittedBy))
+    );
   });
 
   totalIssuesCount = computed(() => {
@@ -646,9 +663,10 @@ export class ProofStateService {
   }
 
   destroy(): void {
-    this.stopLoadingStages();
+    this.proofLoad.unsubscribe();
+    this.proofLoading.set(null);
+    this.appliedQueueRequest = this.queueRequest;
     this.stopQueuePolling();
-    this.stopAnalyticsAutoRefresh();
     this.historyLoad.unsubscribe();
     this.syncSubs.unsubscribe();
     this.syncSubs = new Subscription();
@@ -677,47 +695,35 @@ export class ProofStateService {
 
     this.syncSubs.add(
       this.sync.queueUpdated$.subscribe((evt: any) => {
+        // In-flight GETs started before this event may contain an older queue state.
+        this.appliedQueueRequest = this.queueRequest;
         const targetId =
           evt?.id || (evt?.queueId !== undefined && evt?.queueId !== null ? `db-q-${evt.queueId}` : '');
 
-        if (evt?.status === 'deleted') {
-          if (targetId) {
-            this.pendingWatchQueueIds.delete(targetId);
-            this.queueJobs.update((list) => list.filter((j) => j.id !== targetId));
-          }
-          const stillActive = this.queueJobs().some((j) =>
-            ['queued', 'splitting', 'analyzing'].includes(j.status)
-          );
-          if (!stillActive && this.pendingWatchQueueIds.size === 0) {
-            this.isLoading.set(false);
-            this.stopLoadingStages();
-            this.stopQueuePolling();
-            this.statusMessage.set('Ready');
-          }
+        if (evt?.status === 'cleared' || evt?.status === 'deleted') {
+          if (evt.status === 'cleared') this.removeClearedQueueJobs();
+          else if (targetId) this.removeQueueJob(targetId);
+          this.fetchBackendQueue();
           return;
         }
 
         if (targetId && evt?.status) {
-          this.queueJobs.update((list) =>
-            list.map((j) =>
-              j.id === targetId
-                ? {
-                    ...j,
-                    status: evt.status,
-                    stageLabel: evt.stageLabel ?? j.stageLabel,
-                    progressPct:
-                      evt.status === 'queued'
-                        ? 15
-                        : evt.status === 'analyzing'
-                          ? 65
-                          : evt.status === 'completed'
-                            ? 100
-                            : j.progressPct,
-                    errorMessage: evt.status === 'queued' ? undefined : j.errorMessage,
-                  }
-                : j
-            )
-          );
+          const existing = this.queueJobs().find((job) => job.id === targetId);
+          if (existing) {
+            const updated = {
+              ...existing,
+              status: evt.status,
+              stageLabel: evt.stageLabel ?? existing.stageLabel,
+              progressPct: evt.status === 'completed' ? 100 : evt.status === 'analyzing' ? 65
+                : evt.status === 'queued' ? 15 : existing.progressPct,
+              proofId: evt.proofId ?? existing.proofId,
+              errorMessage: evt.status === 'queued' ? undefined : evt.errorMessage ?? existing.errorMessage,
+            };
+            this.updateQueueJob(targetId, updated);
+            if (updated.status === 'failed' || (updated.status === 'completed' && updated.proofId)) {
+              this.handleWatchedJobs([updated]);
+            }
+          }
         }
 
         this.fetchBackendQueue();
@@ -1046,7 +1052,7 @@ export class ProofStateService {
     if (!job) return;
 
     const removeFromUi = () => {
-      this.queueJobs.update((list) => list.filter((j) => j.id !== job.id));
+      this.removeQueueJob(job.id);
       if (job.proofId) {
         this.proofHistory.update((list) => list.filter((p) => p.id !== job.proofId));
         if (this.activeProofId() === job.proofId) {
@@ -1080,23 +1086,13 @@ export class ProofStateService {
   clearAllQueueJobs(): void {
     if (!this.isAdmin()) return;
 
-    this.stopLoadingStages();
-    this.stopQueuePolling();
-    this.stopAnalyticsAutoRefresh();
-    this.isLoading.set(false);
-    this.statusMessage.set('Queue halted and cleared by Admin.');
-
     this.api.clearQueue(this.apiEndpoint()).subscribe({
       next: () => {
-        this.queueJobs.update((list) =>
-          list.filter((j) => j.status === 'completed' && !j.id.startsWith('db-q-'))
-        );
+        this.appliedQueueRequest = this.queueRequest;
+        this.removeClearedQueueJobs();
+        this.fetchBackendQueue();
       },
-      error: () => {
-        this.queueJobs.update((list) =>
-          list.filter((j) => j.status === 'completed' && !j.id.startsWith('db-q-'))
-        );
-      },
+      error: () => this.actionError.set('Could not clear the queue.'),
     });
   }
 
@@ -1127,10 +1123,17 @@ export class ProofStateService {
   }
 
   toggleFilter(filter: IssueFilter): void {
+    if (filter === 'done') this.hideResolved.set(false);
     this.activeFilter.set(this.activeFilter() === filter ? 'all' : filter);
   }
 
+  toggleHideResolved(): void {
+    this.hideResolved.update((hidden) => !hidden);
+    if (this.hideResolved() && this.activeFilter() === 'done') this.activeFilter.set('all');
+  }
+
   matchesRowFilter(item: ReviewItem): boolean {
+    if (this.hideResolved() && item.check1) return false;
     const f = this.activeFilter();
     if (f === 'confirm') return item.confirm || item.check3;
     if (f === 'done') return item.check1;
@@ -1184,62 +1187,22 @@ export class ProofStateService {
     this.selectedFiles.set(files);
   }
 
-  private startLoadingStages(isPhase2: boolean, jobId?: string): void {
-    const stages: { label: string; status: QueueJobStatus; pct: number }[] = isPhase2
-      ? [
-          { label: 'Uploading PDF & extracting layout via PdfPig...', status: 'splitting', pct: 22 },
-          { label: 'Rendering high-DPI page spreads...', status: 'splitting', pct: 45 },
-          { label: 'Sending compact payload to Claude...', status: 'analyzing', pct: 68 },
-          { label: 'Validating accents, pricing & consistency...', status: 'analyzing', pct: 86 },
-          { label: 'Saving corrections sheet to MySQL...', status: 'analyzing', pct: 95 },
-        ]
-      : [
-          { label: 'Uploading proof PDF to server...', status: 'splitting', pct: 20 },
-          { label: 'Splitting spreads into left & right pages...', status: 'splitting', pct: 42 },
-          { label: 'Claude is reading dishes, wines & accents...', status: 'analyzing', pct: 68 },
-          { label: 'Cross-checking section consistency & prices...', status: 'analyzing', pct: 85 },
-          { label: 'Saving corrections sheet to MySQL...', status: 'analyzing', pct: 95 },
-        ];
-
-    let idx = 0;
-    this.loadingStageIndex.set(0);
-    this.statusMessage.set(stages[0].label);
-    if (jobId) {
-      this.updateQueueJob(jobId, {
-        status: stages[0].status,
-        stageLabel: stages[0].label,
-        progressPct: stages[0].pct,
-      });
-    }
-
-    this.stopLoadingStages();
-    this.stopQueuePolling();
-    this.stopAnalyticsAutoRefresh();
-    this.statusTimer = setInterval(() => {
-      idx = Math.min(idx + 1, stages.length - 1);
-      this.loadingStageIndex.set(idx);
-      this.statusMessage.set(stages[idx].label);
-      if (jobId) {
-        this.updateQueueJob(jobId, {
-          status: stages[idx].status,
-          stageLabel: stages[idx].label,
-          progressPct: stages[idx].pct,
-        });
-      }
-    }, 3000);
-  }
-
-  private stopLoadingStages(): void {
-    if (this.statusTimer) {
-      clearInterval(this.statusTimer);
-      this.statusTimer = null;
-    }
-  }
-
   private updateQueueJob(jobId: string, patch: Partial<QueueJobItem>): void {
     this.queueJobs.update((list) =>
       list.map((item) => (item.id === jobId ? { ...item, ...patch } : item))
     );
+  }
+
+  private removeQueueJob(jobId: string): void {
+    const watched = new Set(this.pendingWatchQueueIds());
+    if (watched.delete(jobId)) this.pendingWatchQueueIds.set(watched);
+    this.queueJobs.update((list) => list.filter((job) => job.id !== jobId));
+  }
+
+  private removeClearedQueueJobs(): void {
+    this.pendingWatchQueueIds.set(new Set());
+    this.queueJobs.update((list) => list.filter((job) => !job.id.startsWith('db-q-')));
+    this.stopQueuePolling();
   }
 
   private startQueuePolling(): void {
@@ -1256,109 +1219,68 @@ export class ProofStateService {
     }
   }
 
-  private startAnalyticsAutoRefresh(): void {
-    this.stopAnalyticsAutoRefresh();
-    const minutes = Math.max(1, Number(this.analyticsAutoRefreshMinutes()) || 5);
-    this.analyticsRefreshTimer = setInterval(() => {
-      if (!this.analyticsLiveSync()) return;
+  /** Advances the workspace through the watched jobs in a batch, ignoring other users' jobs. */
+  private handleWatchedJobs(jobs: QueueJobItem[]): void {
+    const pending = this.pendingWatchQueueIds();
+    if (!pending.size) return;
+    const watched = new Set(pending);
+    let completed: QueueJobItem | undefined;
+    for (const job of jobs) {
+      if (job.status !== 'completed' && job.status !== 'failed') continue;
+      if (!watched.delete(job.id)) continue;
+      if (job.status === 'failed') {
+        this.actionError.set(job.errorMessage || `${job.fileName}: ${job.stageLabel}. Open Proof Queue to retry.`);
+      } else if (job.proofId) {
+        completed = job;
+      } else {
+        this.actionError.set(`${job.fileName} is ready. Open Proof History to find its corrections.`);
+      }
+    }
+    if (watched.size !== pending.size) this.pendingWatchQueueIds.set(watched);
+    if (completed?.proofId) {
+      if (!this.workspaceJob()) this.activeView.set('workspace');
+      this.loadWorkspaceProof(completed.proofId, `Ready — loading ${completed.projectName || completed.fileName}…`, '', true);
       this.loadHistory();
-    }, minutes * 60 * 1000);
-  }
-
-  private stopAnalyticsAutoRefresh(): void {
-    if (this.analyticsRefreshTimer) {
-      clearInterval(this.analyticsRefreshTimer);
-      this.analyticsRefreshTimer = null;
+      this.loadUsersFromBackend();
     }
   }
 
-  private loadCompletedProofRun(proofId: string, fallbackTitle?: string): void {
-    if (!proofId || this.autoLoadedProofIds.has(proofId) || this.inFlightProofLoads.has(proofId)) return;
-    this.autoLoadedProofIds.add(proofId);
-    this.inFlightProofLoads.add(proofId);
-
-    this.activeProofId.set(proofId);
-    this.activeFilter.set('all');
-    this.statusMessage.set(`Loading completed proof${fallbackTitle ? ' (' + fallbackTitle + ')' : ''}...`);
-
-    this.api.getProofById(this.apiEndpoint(), proofId).subscribe({
-      next: (data) => {
-        this.inFlightProofLoads.delete(proofId);
-        const normalized = this.normalizeProofResult(data.result);
-        this.proofResult.set(normalized);
-        this.activeProofTimestamp.set(this.ensureUtcIso(data.createdAtUtc) || new Date().toISOString());
-        this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
-        this.isLoading.set(false);
-        this.stopLoadingStages();
-        this.loadHistory();
-        this.loadUsersFromBackend();
-      },
-      error: (err) => {
-        this.inFlightProofLoads.delete(proofId);
-        console.error('Failed to load completed proof run:', err);
-        this.isLoading.set(false);
-        this.stopLoadingStages();
-      },
-    });
-  }
-
   fetchBackendQueue(): void {
+    const request = ++this.queueRequest;
     this.queueNow.set(Date.now());
     this.api.getQueue(this.apiEndpoint()).subscribe({
       next: (serverItems) => {
+        if (request <= this.appliedQueueRequest) return;
+        this.appliedQueueRequest = request;
         const incoming = (Array.isArray(serverItems) ? serverItems : []).map((item, idx) => ({
           ...item,
           id: item.id || `srv-q-${idx}`,
           createdAtUtc: this.ensureUtcIso(item.createdAtUtc),
         }));
 
-        const prevMap = new Map(this.queueJobs().map((j) => [j.id, j.status]));
-        let completedJobToLoad: QueueJobItem | null = null;
-        let failedJobToReport: QueueJobItem | null = null;
+        const incomingIds = new Set(incoming.map((job) => job.id));
+        if ([...this.pendingWatchQueueIds()].some((id) => !incomingIds.has(id))) {
+          this.pendingWatchQueueIds.update((ids) => new Set([...ids].filter((id) => incomingIds.has(id))));
+          this.actionError.set('A watched job is no longer in the queue. Check Proof History for its result.');
+        }
 
+        const prevMap = new Map(this.queueJobs().map((j) => [j.id, j.status]));
         for (const item of incoming) {
           const prevStatus = prevMap.get(item.id);
           if (prevStatus && prevStatus !== 'completed' && item.status === 'completed') {
             this.notifyJobCompleted(item.projectName || item.fileName, item.jobNumber);
           }
-
-          if (item.status === 'completed' && item.proofId && this.pendingWatchQueueIds.has(item.id)) {
-            this.pendingWatchQueueIds.delete(item.id);
-            completedJobToLoad = item;
-          } else if (item.status === 'failed' && this.pendingWatchQueueIds.has(item.id)) {
-            this.pendingWatchQueueIds.delete(item.id);
-            failedJobToReport = item;
-          }
         }
 
-        const activeUploads = this.queueJobs().filter(
-          (j) => ['queued', 'splitting', 'analyzing'].includes(j.status) && j.id.startsWith('upload-q-')
-        );
-
-        const byId = new Map<string, QueueJobItem>();
-        for (const item of [...activeUploads, ...incoming]) {
-          byId.set(item.id, item);
-        }
-
-        const merged = Array.from(byId.values());
+        const localUploads = this.queueJobs().filter((job) => job.id.startsWith('upload-q-'));
+        const merged = [...localUploads, ...incoming];
         this.queueJobs.set(merged);
         this.syncHistoryIntoQueueLibrary(this.proofHistory());
+        this.handleWatchedJobs(incoming);
 
         const anyActive = merged.some((j) => ['queued', 'splitting', 'analyzing'].includes(j.status));
-        if (!anyActive && this.pendingWatchQueueIds.size === 0) {
+        if (!anyActive && this.pendingWatchQueueIds().size === 0) {
           this.stopQueuePolling();
-    this.stopAnalyticsAutoRefresh();
-        }
-
-        if (completedJobToLoad?.proofId) {
-          this.activeView.set('workspace');
-          this.loadCompletedProofRun(completedJobToLoad.proofId, completedJobToLoad.projectName || completedJobToLoad.fileName);
-        } else if (failedJobToReport) {
-          this.isLoading.set(false);
-          this.stopLoadingStages();
-          this.limitWarning.set(
-            failedJobToReport.errorMessage || `Queue job failed for ${failedJobToReport.fileName}. Open Proof Queue to retry.`
-          );
         }
       },
       error: (err) => console.error('Failed to fetch queue:', err),
@@ -1370,6 +1292,7 @@ export class ProofStateService {
     if (files.length === 0 || !this.canRunProofs()) return;
 
     this.limitWarning.set(null);
+    this.actionError.set('');
 
     if (!this.isAdmin()) {
       const maxBatch = this.maxPdfsPerBatch();
@@ -1393,9 +1316,10 @@ export class ProofStateService {
     const activeUser = this.currentUser();
     const phase = this.pipelinePhase();
     const now = new Date().toISOString();
+    const batch = ++this.uploadBatch;
 
     const tempJobs: QueueJobItem[] = files.map((file, idx) => ({
-      id: `upload-q-${Date.now()}-${idx}`,
+      id: `upload-q-${batch}-${idx}`,
       fileName: file.name,
       fileSizeMb: (file.size / 1024 / 1024).toFixed(2),
       mode: this.selectedMode(),
@@ -1408,13 +1332,7 @@ export class ProofStateService {
 
     this.queueJobs.update((existing) => [...tempJobs, ...existing]);
     this.selectedFiles.set([]);
-    this.isLoading.set(true);
     this.activeFilter.set('all');
-    this.statusMessage.set(
-      files.length === 1
-        ? `Uploading ${files[0].name} to background queue...`
-        : `Queueing ${files.length} proofs in background worker...`
-    );
 
     if (files.length > 1) {
       this.activeView.set('queue');
@@ -1431,40 +1349,27 @@ export class ProofStateService {
         .subscribe({
           next: (created) => {
             const backendId = created.id || `db-q-${created.queueId}`;
-            this.queueJobs.update((list) =>
-              list.map((item) =>
-                item.id === tempId
-                  ? {
-                      ...item,
-                      id: backendId,
-                      status: 'queued',
-                      stageLabel: created.stageLabel || 'Waiting',
-                      progressPct: 15,
-                      fileSizeMb: created.fileSizeMb ?? item.fileSizeMb,
-                    }
-                  : item
-              )
-            );
-            this.pendingWatchQueueIds.add(backendId);
-            this.statusMessage.set(`Queued (${file.name}) — waiting for background worker...`);
+            this.appliedQueueRequest = this.queueRequest;
+            this.queueJobs.update((list) => {
+              if (list.some((item) => item.id === backendId)) return list.filter((item) => item.id !== tempId);
+              return list.map((item) => item.id === tempId ? {
+                ...item,
+                id: backendId,
+                stageLabel: created.stageLabel || 'Waiting',
+                progressPct: 15,
+                fileSizeMb: created.fileSizeMb ?? item.fileSizeMb,
+              } : item);
+            });
+            this.pendingWatchQueueIds.update((ids) => new Set(ids).add(backendId));
             this.startQueuePolling();
             this.fetchBackendQueue();
           },
           error: (err) => {
             console.error('Failed to enqueue proof:', err);
-            this.updateQueueJob(tempId, {
-              status: 'failed',
-              stageLabel: 'Failed to enqueue',
-              progressPct: 100,
-              errorMessage: err?.error?.detail || err?.error || err?.message || 'Queue upload failed',
-            });
-            this.isLoading.set(false);
-            this.stopLoadingStages();
-            this.limitWarning.set(
-              typeof err?.error === 'string'
-                ? err.error
-                : err?.error?.detail || err?.message || 'Failed to enqueue proof.'
-            );
+            this.removeQueueJob(tempId);
+            const reason = typeof err?.error === 'string' ? err.error
+              : err?.error?.detail || err?.message || 'Failed to enqueue proof.';
+            this.actionError.set(`${file.name}: ${reason}`);
           },
         });
     });
@@ -1481,14 +1386,13 @@ export class ProofStateService {
     this.retryingQueueIds.update((ids) => new Set(ids).add(jobId));
     this.api.retryQueueJob(this.apiEndpoint(), numericId).subscribe({
       next: () => {
+        this.appliedQueueRequest = this.queueRequest;
         this.queueJobs.update((jobs) => jobs.map((item) => item === job
           ? { ...item, status: 'queued', stageLabel: 'Waiting', errorMessage: null, startedAtUtc: null, retryAtUtc: null,
               createdAtUtc: new Date().toISOString() }
           : item));
         if (watchCompletion) {
-          this.pendingWatchQueueIds.add(jobId);
-          this.isLoading.set(true);
-          this.statusMessage.set('Re-queued job — waiting for background worker...');
+          this.pendingWatchQueueIds.update((ids) => new Set(ids).add(jobId));
           this.startQueuePolling();
         }
         this.fetchBackendQueue();
@@ -1591,6 +1495,7 @@ export class ProofStateService {
   }
 
   deleteSelectedProofs(): void {
+    if (!this.canDeleteProofs()) return;
     const ids = this.selectedProofIds().map((id) => String(id));
     if (!ids.length) return;
     const idSet = new Set(ids);
@@ -1647,26 +1552,98 @@ export class ProofStateService {
   }
 
   selectHistoryItem(item: ProofSummary): void {
-    this.activeFilter.set('all');
-    this.isLoading.set(true);
-    this.loadingStageIndex.set(0);
-    this.statusMessage.set(`Loading Job #${item.jobNumber} from database...`);
+    this.loadWorkspaceProof(item.id, `Loading saved proof — ${item.projectName || `Job #${item.jobNumber}`}…`, item.createdAtUtc);
+  }
 
-    this.api.getProofById(this.apiEndpoint(), item.id).subscribe({
+  /** Reads a specific saved proof without changing the current workspace selection. */
+  readSavedProof(proofId: string, fallbackTimestamp = '') {
+    return this.api.getProofById(this.apiEndpoint(), proofId).pipe(map((data) => {
+      if (String(data.id) !== proofId) throw new Error('Unexpected saved proof ID');
+      return {
+        result: this.normalizeProofResult(data.result),
+        timestamp: this.ensureUtcIso(data.createdAtUtc || fallbackTimestamp),
+        raw: JSON.stringify(data.result, null, 2),
+      };
+    }));
+  }
+
+  private loadWorkspaceProof(proofId: string, message: string, fallbackTimestamp = '', ready = false): void {
+    if (this.resettingProofIds().has(proofId)) {
+      this.actionError.set('This proof’s checkboxes are being reset. Reopen it when the reset finishes.');
+      return;
+    }
+    this.proofLoad.unsubscribe();
+    this.activeFilter.set('all');
+    this.proofLoading.set({ message, ready });
+    this.proofLoad = this.readSavedProof(proofId, fallbackTimestamp).subscribe({
       next: (data) => {
-        const ts = this.ensureUtcIso(data.createdAtUtc || item.createdAtUtc);
-        this.activeProofId.set(data.id);
-        this.activeProofTimestamp.set(ts);
-        const normalized = this.normalizeProofResult(data.result);
-        this.proofResult.set(normalized);
-        this.rawJsonDump.set(JSON.stringify(data.result, null, 2));
-        this.isLoading.set(false);
+        this.activeProofId.set(proofId);
+        this.activeProofTimestamp.set(data.timestamp);
+        this.proofResult.set(data.result);
+        this.rawJsonDump.set(data.raw);
+        this.proofLoading.set(null);
       },
       error: (err) => {
         console.error('Error loading saved proof from MySQL:', err);
-        this.isLoading.set(false);
+        this.proofLoading.set(null);
+        this.actionError.set('Could not load the saved proof. Try opening it from Proof History.');
       },
     });
+  }
+
+  /** Clears checked rows in both sections, including rows hidden by the current filters. */
+  async resetCheckboxes(): Promise<void> {
+    const proofId = this.activeProofId();
+    const proof = this.proofResult();
+    if (!proofId || !proof || !this.canResetCheckboxes()) return;
+
+    const endpoint = this.apiEndpoint();
+    const user = this.currentUser();
+    const rows = (['mustFix', 'consistency'] as const).flatMap((section) =>
+      proof[section].map((item, index) => ({ section, item, index }))
+        .filter(({ item }) => item.check1 || item.check2 || item.check3)
+    );
+    const cleared = { check1: false, check2: false, check3: false };
+    this.actionError.set('');
+    this.resettingProofIds.update((ids) => new Set(ids).add(proofId));
+    try {
+      let failures = 0;
+      // Save one row at a time so a reset doesn't flood the item endpoint or its broadcasts.
+      for (const { section, item, index } of rows) {
+        const patch = { section, index, itemId: item.id, ...cleared };
+        try {
+          await lastValueFrom(this.api.patchProofItem(endpoint, proofId, {
+            ...patch, updatedByUser: user?.name, updatedByRole: user?.role,
+          }), { defaultValue: undefined });
+          this.applyRemoteItemPatch({ proofId, ...patch });
+        } catch {
+          failures++;
+        }
+      }
+      if (failures) {
+        const message = `Could not reset ${failures} of ${rows.length} correction rows.`;
+        try {
+          if (this.activeProofId() === proofId) {
+            const saved = await firstValueFrom(this.readSavedProof(proofId));
+            if (this.activeProofId() === proofId) {
+              this.proofResult.set(saved.result);
+              this.rawJsonDump.set(saved.raw);
+              this.syncSummaryCounts(proofId, saved.result);
+            }
+          }
+          this.actionError.set(message);
+        } catch {
+          this.actionError.set(`${message} Reopen the proof to check the saved state.`);
+        }
+      }
+    } finally {
+      this.resettingProofIds.update((ids) => {
+        const next = new Set(ids);
+        next.delete(proofId);
+        return next;
+      });
+      this.loadHistory();
+    }
   }
 
   private normalizeProofResult(raw: any): ProofFormat {
@@ -1765,7 +1742,8 @@ export class ProofStateService {
 
   isItemSaving(section: string, index: number): boolean {
     const proofId = this.activeProofId();
-    return !!proofId && this.pendingItemSaves().has(this.itemSaveKey(proofId, section, index));
+    return !!proofId && (!!this.proofLoading() ||
+      this.isResettingCheckboxes() || this.pendingItemSaves().has(this.itemSaveKey(proofId, section, index)));
   }
 
   private rollbackSummaryTick(proofId: string, box: 'check1' | 'check2' | 'check3', optimisticValue: boolean): void {

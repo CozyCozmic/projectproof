@@ -1,8 +1,9 @@
-// PURPOSE: Verifies dashboard analytics and navigation to proofs and queue jobs.
+// PURPOSE: Verifies proof navigation, dashboard analytics, queue exports, and corrections-sheet actions.
 import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { AppUser, ProofFormat, ProofSummary, QueueJobItem } from '../models/api-contracts';
+import { ExportService } from '../services/export.service';
 import { ProofApiService } from '../services/proof-api.service';
 import { ProofStateService } from '../services/proof-state.service';
 import { ProofSyncService } from '../services/proof-sync.service';
@@ -88,8 +89,8 @@ describe('ProofDeskComponent user activity', () => {
     await fixture.whenStable();
 
     const queue = desk.querySelector<HTMLElement>('.queue-screen')!;
-    const historyUser = queue.querySelector<HTMLSelectElement>('[aria-label="Filter history by user"]')!;
-    expect(historyUser.value).toBe('Alex');
+    const historyUser = queue.querySelector<HTMLButtonElement>('#history-user-trigger')!;
+    expect(historyUser.textContent).toContain('Alex');
     expect(queue.querySelector<HTMLInputElement>('[aria-label="Filter queue by user"]')?.placeholder).toBe('Alex (Proofreader)');
     expect(queue.textContent).toContain('alex.pdf');
     expect(queue.textContent).not.toContain('sam.pdf');
@@ -105,8 +106,9 @@ describe('ProofDeskComponent user activity', () => {
     expect(queue.textContent).toContain('Recent proof');
     expect(queue.textContent).not.toContain('Older proof');
 
-    historyUser.value = '';
-    historyUser.dispatchEvent(new Event('change'));
+    historyUser.click();
+    await fixture.whenStable();
+    queue.querySelector<HTMLButtonElement>('#history-user-option-0')!.click();
     await fixture.whenStable();
     expect(queue.textContent).toContain('Other proof');
   });
@@ -207,5 +209,299 @@ describe('ProofDeskComponent user activity', () => {
     await fixture.whenStable();
     expect(state.activeView()).toBe('workspace');
     expect(getProofById).toHaveBeenCalledWith(state.apiEndpoint(), olderProof.id);
+  });
+});
+
+describe('ProofDeskComponent output and checklist controls', () => {
+  const proof: ProofSummary = {
+    id: '12', jobNumber: '101', clientName: 'Client', projectName: 'Dinner Menu',
+    createdAtUtc: '2026-12-02T12:00:00Z', timeElapsedMs: 1000, status: 'In Progress',
+  };
+  const row = {
+    id: 42, where: 'p2 — Drinks', problem: 'Café*', correction: 'Café au lait', why: 'Use full name',
+    confirm: false, check1: true, check2: false, check3: false,
+  };
+  const result: ProofFormat = {
+    job: proof.jobNumber, client: proof.clientName, project: proof.projectName, proof: '1',
+    mustFix: [row, { ...row, id: 43, where: 'pp. 3–4', check1: false, check2: true }],
+    consistency: [], clientReview: ['Review prices.'], coverPage: [], checked: '',
+  };
+
+  function createDesk(apiMocks = {}) {
+    TestBed.configureTestingModule({
+      imports: [ProofDeskComponent],
+      providers: [
+        { provide: ProofApiService, useValue: apiMocks },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    vi.spyOn(state, 'init').mockImplementation(() => {});
+    const fixture = TestBed.createComponent(ProofDeskComponent);
+    return { fixture, state, desk: fixture.nativeElement as HTMLElement };
+  }
+
+  it('searches all four history filters and keeps the toolbar below the heading after selecting and clearing jobs', async () => {
+    const { fixture, state, desk } = createDesk();
+    state.activeView.set('queue');
+    const users: AppUser[] = [{
+      id: 'alex', name: 'Alex', role: 'Admin', active: true, createdAtUtc: proof.createdAtUtc,
+      proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+    }];
+    state.users.set(users);
+    state.selectedUserId.set(users[0].id);
+    const dinner = { ...proof, createdByUser: 'Alex', mode: 'standard' };
+    const lunch = { ...proof, id: '13', projectName: 'Lunch Menu', clientName: 'Café', createdByUser: 'Sam', proofMode: 'compare' };
+    state.proofHistory.set([dinner, lunch]);
+    await fixture.whenStable();
+
+    const header = desk.querySelector('.queue-history-header')!;
+    const toolbar = header.querySelector('.history-controls-row')!;
+    expect(getComputedStyle(header).display).toBe('grid');
+    expect(header.firstElementChild?.textContent).toContain('History (2)');
+    expect(header.firstElementChild?.nextElementSibling).toBe(toolbar);
+    const myJobs = [...toolbar.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'My Jobs')!;
+    myJobs.click();
+    await fixture.whenStable();
+    expect(state.selectedProofIds()).toEqual([dinner.id]);
+    const clear = [...toolbar.querySelectorAll('button')].find((button) => button.textContent?.includes('Clear (1)'))!;
+    clear.click();
+    await fixture.whenStable();
+    expect(header.firstElementChild?.nextElementSibling).toBe(toolbar);
+    expect(state.selectedProofIds()).toEqual([]);
+
+    const select = async (id: string, query: string) => {
+      const trigger = desk.querySelector<HTMLButtonElement>(`#${id}-trigger`)!;
+      trigger.click();
+      await fixture.whenStable();
+      const search = desk.querySelector<HTMLInputElement>(`#${id}-search`)!;
+      expect(document.activeElement).toBe(search);
+      search.value = query;
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await fixture.whenStable();
+      expect(desk.querySelectorAll(`#${id}-options [role="option"]`)).toHaveLength(1);
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(trigger);
+      return trigger.textContent;
+    };
+
+    expect(await select('history-user', 'sam')).toContain('Sam');
+    expect(state.queueHistoryFilterUser()).toBe('Sam');
+    expect(desk.querySelector('.queue-screen .history-list')?.textContent).not.toContain('Dinner Menu');
+    await select('history-user', 'all users');
+    expect(await select('history-type', 'comp')).toContain('compare');
+    expect(desk.querySelector('.queue-screen .history-list')?.textContent).not.toContain('Dinner Menu');
+    await select('history-type', 'all job types');
+    expect(await select('history-client', 'caf')).toContain('Café');
+    expect(desk.querySelector('.queue-screen .history-list')?.textContent).not.toContain('Dinner Menu');
+    expect(await select('history-size', '50')).toContain('Show: 50');
+    expect(state.historyPageSize()).toBe(50);
+    expect(await select('history-size', 'all')).toContain('Show: All');
+    expect(state.historyPageSize()).toBe(0);
+  });
+
+  it('runs all four corrections-sheet exports from a single menu', async () => {
+    const { fixture, state, desk } = createDesk();
+    state.activeProofId.set(proof.id);
+    state.proofResult.set(result);
+    const exporter = TestBed.inject(ExportService);
+    const print = vi.spyOn(exporter, 'openPrintablePdfReport').mockImplementation(() => {});
+    const indesign = vi.spyOn(exporter, 'downloadInDesignJsxScript').mockReturnValue({ count: 2 });
+    const csv = vi.spyOn(exporter, 'downloadProofCsv').mockImplementation(() => {});
+    await fixture.whenStable();
+
+    const trigger = desk.querySelector<HTMLButtonElement>('#sheet-export-trigger')!;
+    const labels = ['Client report (PDF)', 'Download PDF', 'Export InDesign (.jsx)', 'Download CSV'];
+    for (const label of labels) {
+      trigger.click();
+      await fixture.whenStable();
+      const choices = [...desk.querySelectorAll<HTMLButtonElement>('#sheet-export-options [role="option"]')];
+      expect(choices.map((option) => option.querySelector('span')?.textContent)).toEqual(labels);
+      choices.find((option) => option.querySelector('span')?.textContent === label)!.click();
+      await fixture.whenStable();
+    }
+    expect(print).toHaveBeenNthCalledWith(1, result, expect.objectContaining({ clientOnly: true }));
+    expect(print).toHaveBeenNthCalledWith(2, result, expect.objectContaining({ clientOnly: false }));
+    expect(indesign).toHaveBeenCalledExactlyOnceWith(result);
+    expect(csv).toHaveBeenCalledExactlyOnceWith(result);
+    expect(desk.querySelector('.sheet-export-feedback')?.textContent).toContain('Downloaded .jsx (2 rules)');
+  });
+
+  it('searches queue exports by keyboard and waits for the requested PDF proof', async () => {
+    const other = { ...proof, id: '11', projectName: 'Other Menu' };
+    const detail = new Subject<{ id: string; result: ProofFormat; createdAtUtc: string }>();
+    const getProofById = vi.fn(() => detail);
+    const { fixture, state, desk } = createDesk({ getProofById });
+    state.activeView.set('queue');
+    state.proofHistory.set([other, proof]);
+    state.selectedProofIds.set([proof.id]);
+    state.activeProofId.set(other.id);
+    state.proofResult.set({ ...result, project: other.projectName });
+    const printTab = { document: { body: {} }, close: vi.fn() } as unknown as Window;
+    const open = vi.spyOn(window, 'open').mockReturnValue(printTab);
+    const print = vi.spyOn(TestBed.inject(ExportService), 'openPrintablePdfReport').mockImplementation(() => {});
+    try {
+      await fixture.whenStable();
+      const trigger = desk.querySelector<HTMLButtonElement>('#history-export-trigger')!;
+      trigger.click();
+      await fixture.whenStable();
+      const search = desk.querySelector<HTMLInputElement>('#history-export-search')!;
+      expect(document.activeElement).toBe(search);
+      expect(desk.querySelector('#history-export-options')?.textContent).toContain('1 row');
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      await fixture.whenStable();
+      expect(search.getAttribute('aria-activedescendant')).toBe('history-export-option-1');
+      search.value = 'pdf';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await fixture.whenStable();
+      expect(desk.querySelectorAll('#history-export-options [role="option"]')).toHaveLength(1);
+      expect(desk.querySelector('#history-export-options')?.textContent).toContain('Dinner Menu');
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(getProofById).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), proof.id);
+      expect(print).not.toHaveBeenCalled();
+
+      detail.next({ id: proof.id, result, createdAtUtc: proof.createdAtUtc });
+      await fixture.whenStable();
+      expect(print).toHaveBeenCalledExactlyOnceWith(result, expect.objectContaining({
+        clientOnly: false, fixedIssuesCount: 1, totalIssuesCount: 2,
+      }), printTab);
+      expect(state.activeProofId()).toBe(other.id);
+      expect(document.activeElement).toBe(trigger);
+      trigger.click();
+      await fixture.whenStable();
+      desk.querySelector<HTMLInputElement>('#history-export-search')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await fixture.whenStable();
+      expect(desk.querySelector('#history-export-popup')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+
+      state.selectedProofIds.set(['not-visible']);
+      await fixture.whenStable();
+      expect(trigger.disabled).toBe(true);
+    } finally {
+      print.mockRestore();
+      open.mockRestore();
+    }
+  });
+
+  it('hides only Done rows, preserves row numbers and progress, and copies the whole sheet in each format', async () => {
+    const { fixture, state, desk } = createDesk();
+    state.activeProofId.set(proof.id);
+    state.proofResult.set(result);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const findButton = (label: string) => [...desk.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === label)!;
+    try {
+      await fixture.whenStable();
+      findButton('Hide resolved items').click();
+      await fixture.whenStable();
+      expect(desk.querySelectorAll('.corrections-table tbody tr')).toHaveLength(1);
+      expect(desk.querySelector('.corrections-table tbody .col-num')?.textContent).toBe('2');
+      expect(desk.querySelector('.fixed-counter-text')?.textContent).toContain('1 / 2 fixed');
+
+      desk.querySelector<HTMLButtonElement>('[aria-label="Copy Must Fix row 2"]')!.click();
+      await fixture.whenStable();
+      expect(writeText.mock.lastCall?.[0]).toContain('Pages: 3–4');
+      expect(writeText.mock.lastCall?.[0]).not.toContain('p2');
+      expect(desk.querySelector('.copy-row-btn')?.textContent).toContain('Copied!');
+
+      for (const [option, prefix] of [
+        ['Plain Text', '#1'], ['Markdown checklist', '- [x]'], ['Slack', '• #1'], ['Teams', '• #1'],
+      ]) {
+        desk.querySelector<HTMLButtonElement>('#copy-sheet-trigger')!.click();
+        await fixture.whenStable();
+        const entry = [...desk.querySelectorAll<HTMLButtonElement>('#copy-sheet-options button')]
+          .find((button) => button.querySelector('span')?.textContent === option);
+        entry!.click();
+        await fixture.whenStable();
+        const copied = writeText.mock.lastCall?.[0];
+        expect(copied).toContain(prefix);
+        expect(copied).toContain('Dinner Menu');
+        expect(copied).toContain('Pages: 2, 3–4');
+        expect(copied).toContain('Drinks');
+      }
+
+      writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
+      desk.querySelector<HTMLButtonElement>('[aria-label="Copy Must Fix row 2"]')!.click();
+      await fixture.whenStable();
+      expect(desk.querySelector('[role="alert"]')?.textContent).toContain('Could not copy to the clipboard');
+      expect(desk.querySelector('.copy-row-btn')?.textContent).not.toContain('Copied!');
+
+      findButton('1 done').click();
+      await fixture.whenStable();
+      expect(state.hideResolved()).toBe(false);
+      expect(desk.querySelector('.corrections-table tbody .col-num')?.textContent).toBe('1');
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('asks before resetting the saved proof', async () => {
+    const { fixture, state, desk } = createDesk();
+    state.activeProofId.set(proof.id);
+    state.proofResult.set(result);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const reset = vi.spyOn(state, 'resetCheckboxes').mockResolvedValue();
+    try {
+      await fixture.whenStable();
+      const trigger = [...desk.querySelectorAll('button')].find((button) =>
+        button.textContent?.includes('Reset all checkboxes'))!;
+      trigger.click();
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Dinner Menu (Job #101)'));
+      expect(reset).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      trigger.click();
+      expect(reset).toHaveBeenCalledOnce();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('shows tooltips only after 500 ms and cancels quick passes and pending tooltips', async () => {
+    const { fixture, state, desk } = createDesk();
+    state.activeProofId.set(proof.id);
+    state.proofResult.set(result);
+    await fixture.whenStable();
+    const exportButton = desk.querySelector<HTMLButtonElement>('#sheet-export-trigger')!;
+    const copyButton = desk.querySelector<HTMLButtonElement>('#copy-sheet-trigger')!;
+    const tooltip = () => desk.querySelector('[role="tooltip"]')?.textContent;
+    vi.useFakeTimers();
+    try {
+      exportButton.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      vi.advanceTimersByTime(499);
+      fixture.detectChanges();
+      expect(tooltip()).toBeUndefined();
+      exportButton.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: copyButton }));
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(tooltip()).toBeUndefined();
+
+      copyButton.focus();
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(tooltip()).toContain('Copy the whole sheet');
+      copyButton.blur();
+      fixture.detectChanges();
+      expect(tooltip()).toBeUndefined();
+
+      exportButton.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      window.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(tooltip()).toBeUndefined();
+
+      exportButton.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      exportButton.click();
+      vi.advanceTimersByTime(500);
+      fixture.detectChanges();
+      expect(desk.querySelector('#sheet-export-popup')).not.toBeNull();
+      expect(tooltip()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

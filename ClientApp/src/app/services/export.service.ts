@@ -10,12 +10,14 @@
  *     2. Adobe InDesign ExtendScript (.jsx) Automated Find/Replace Generator
  *     3. Client Approval Email Generator (filters strictly to CLIENT items)
  *     4. Corrections CSV & Admin Dashboard Analytics CSV Downloads
- *     5. Plain-Text Corrections Summary Clipboard Copy
+ *     5. Corrections Row & Sheet Clipboard Formats
  * ============================================================================
  */
 
 import { Injectable } from '@angular/core';
 import { ProofFormat, ProofSummary, ReviewItem } from '../models/api-contracts';
+
+export type SheetCopyFormat = 'text' | 'markdown' | 'slack' | 'teams';
 
 @Injectable({ providedIn: 'root' })
 export class ExportService {
@@ -28,7 +30,8 @@ export class ExportService {
       needClientOkCount: number;
       fixedIssuesCount: number;
       totalIssuesCount: number;
-    }
+    },
+    printWindow?: Window,
   ): void {
     const esc = (s: string) =>
       (s || '')
@@ -221,7 +224,7 @@ export class ExportService {
 </body>
 </html>`;
 
-    const win = window.open('', '_blank');
+    const win = printWindow ?? window.open('', '_blank');
     if (win) {
       win.document.open();
       win.document.write(html);
@@ -386,23 +389,83 @@ ${pairEntries}
     }));
   }
 
-  /** Formats the active proof into a plain-text sheet and copies it to clipboard. */
+  /** Keeps the plain-text export available to existing callers. */
   copyProofAsText(res: ProofFormat): Promise<void> {
-    const lines: string[] = [
-      `CORRECTIONS SHEET — ${res.project} (Proof ${res.proof})`,
-      `Client: ${res.client} | Job #${res.job}`,
+    return this.copyProofSheet(res, 'text');
+  }
+
+  async copyProofSheet(res: ProofFormat, format: SheetCopyFormat): Promise<void> {
+    const markdown = format === 'markdown';
+    const compact = format === 'slack' || format === 'teams';
+    const heading = (text: string) => markdown ? `## ${text}` : text;
+    const escape = (text: string) => markdown ? this.escapeMarkdown(text) : text;
+    const bullet = markdown ? '- ' : '• ';
+    const lines = this.proofCopyHeader(res, [...res.mustFix, ...res.consistency]).map(escape);
+    for (const [label, items] of [['Must Fix', res.mustFix], ['Consistency', res.consistency]] as const) {
+      if (!items.length) continue;
+      lines.push('', heading(label));
+      items.forEach((item, index) => {
+        const prefix = markdown ? `- [${item.check1 ? 'x' : ' '}] `
+          : compact ? '• ' : '';
+        lines.push(prefix + escape(this.formatCorrection(item, index, compact)));
+      });
+    }
+    for (const [label, notes] of [
+      ['For client review', res.clientReview],
+      ['Proof cover page', res.coverPage],
+      ['Verified names & accents', res.checked ? [res.checked] : []],
+    ] as const) {
+      if (notes.length) lines.push('', heading(label), ...notes.map((note) => bullet + escape(note)));
+    }
+    await navigator.clipboard.writeText(lines.join('\n'));
+  }
+
+  async copyCorrectionRow(res: ProofFormat, section: 'mustFix' | 'consistency', index: number): Promise<void> {
+    const item = res[section][index];
+    if (!item) return;
+    const lines = [
+      ...this.proofCopyHeader(res, [item]),
       '',
-      '=== MUST FIX ===',
-      ...res.mustFix.map(
-        (m, i) => `#${i + 1} [${m.where}] "${m.problem}" -> "${m.correction}" (${m.why})`
-      ),
-      '',
-      '=== CONSISTENCY ===',
-      ...res.consistency.map(
-        (c, i) => `#${i + 1} [${c.where}] "${c.problem}" -> "${c.correction}" (${c.why})`
-      ),
+      section === 'mustFix' ? 'Must Fix' : 'Consistency',
+      this.formatCorrection(item, index, false),
     ];
-    return navigator.clipboard.writeText(lines.join('\n'));
+    await navigator.clipboard.writeText(lines.join('\n'));
+  }
+
+  /** Page references are part of the location text on saved corrections. */
+  private proofCopyHeader(res: ProofFormat, items: ReviewItem[]): string[] {
+    const pages = new Set<string>();
+    for (const item of items) {
+      const references = item.where.matchAll(/\b(?:pages?\s*|pp?\.?\s*)(\d+(?:\s*[-–]\s*\d+)?(?:\s*(?:,|and|&)\s*\d+(?:\s*[-–]\s*\d+)?)*)/gi);
+      for (const [, reference] of references) {
+        for (const page of reference.split(/\s*(?:,|and|&)\s*/i)) {
+          pages.add(page.replace(/\s*[-–]\s*/g, '–'));
+        }
+      }
+    }
+    const lines = [
+      `${res.project || 'Untitled Menu'} — Proof ${res.proof || '1'}`,
+      `Job #${res.job || 'N/A'} | Client: ${res.client || 'N/A'}`,
+    ];
+    if (pages.size) lines.push(`Pages: ${[...pages].join(', ')}`);
+    return lines;
+  }
+
+  private formatCorrection(item: ReviewItem, index: number, compact: boolean): string {
+    const inline = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ');
+    const flags = [
+      item.check1 && 'Done',
+      item.check2 && 'Hallucinated',
+      (item.confirm || item.check3) && 'Send to client',
+    ].filter(Boolean);
+    const status = flags.length ? ` [${flags.join(', ')}]` : '';
+    const change = `#${index + 1} [${inline(item.where)}] "${inline(item.problem)}" → "${inline(item.correction)}"`;
+    const reason = !compact && item.why ? ` (${inline(item.why)})` : '';
+    return change + reason + status;
+  }
+
+  private escapeMarkdown(text: string): string {
+    return text.replace(/[\\`*_{}\[\]()#+.!<>|~]/g, '\\$&');
   }
 
   /** Downloads all Must Fix and Consistency items for a single proof as CSV. */

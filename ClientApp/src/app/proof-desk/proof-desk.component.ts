@@ -11,9 +11,10 @@ import { formatGitCommitMarkdown, renderChangelogMarkdown } from './proof-desk-c
 import { afterNextRender, Component, computed, effect, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
 import { ProofStateService } from '../services/proof-state.service';
-import { ExportService } from '../services/export.service';
-import { AppUser, ChangelogCategory, ClaudeModelPricingTier, QueueJobItem, UserRole } from '../models/api-contracts';
+import { ExportService, SheetCopyFormat } from '../services/export.service';
+import { AppUser, ChangelogCategory, ClaudeModelPricingTier, ProofSummary, QueueJobItem, ReviewItem, UserRole } from '../models/api-contracts';
 import {
   ActiveShortcut,
   formatShortcutKeyLabel,
@@ -22,6 +23,25 @@ import {
   ShortcutActionId,
   ShortcutCategory,
 } from './shortcuts.config';
+
+type HistoryFilterMenu = 'history-user' | 'history-type' | 'history-client' | 'history-size';
+type SearchableMenu = 'history-export' | 'sheet-export' | 'copy-sheet' | HistoryFilterMenu;
+type QueueHistoryEntry = ProofSummary & {
+  fileName?: string;
+  mode?: string;
+  proofMode?: string;
+  startedAtUtc?: string;
+  completedAtUtc?: string;
+  finishedAtUtc?: string;
+};
+
+interface MenuOption {
+  id: string;
+  label: string;
+  description?: string;
+  selected?: boolean;
+  run: () => void;
+}
 
 @Component({
   selector: 'app-proof-desk',
@@ -35,6 +55,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   @HostListener('window:scroll')
   onWindowScroll(): void {
+    this.dismissTooltip();
     const y = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
     this.showBackToTop.set(y > 320);
   }
@@ -66,18 +87,26 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
       items: this.activeShortcuts().filter((s) => s.category === category),
     }));
   });
-  activeCorrectionIndex = signal<number>(-1);
+  private activeCorrectionRow: HTMLElement | null = null;
   activeCheckboxCol = signal<number>(0);
   formatKeyLabel = formatShortcutKeyLabel;
 
   // Ephemeral UI feedback signals
-  copySuccess = signal<boolean>(false);
   copiedCellKey = signal<string | null>(null);
+  private copyFeedbackTimer?: ReturnType<typeof setTimeout>;
+  private copyAttempt = 0;
   jsxExportFeedback = signal<string | null>(null);
+  private jsxExportFeedbackTimer?: ReturnType<typeof setTimeout>;
   clientEmailCopied = signal<boolean>(false);
+  tooltip = signal<{ text: string; left: number; top: number; above: boolean } | null>(null);
+  private tooltipTimer?: ReturnType<typeof setTimeout>;
+  private tooltipTarget: HTMLElement | null = null;
 
   // Unified Dropdown Open & Search State
   openDropdownId = signal<string | null>(null);
+  outputSearch = signal('');
+  outputHighlight = signal(0);
+  outputOffset = signal(0);
   userSearchQuery = signal<string>('');
   highlightedUserIdx = signal<number>(0);
 
@@ -96,6 +125,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   dashboardTab = this.state.dashboardTab;
   selectedMode = this.state.selectedMode;
   activeFilter = this.state.activeFilter;
+  hideResolved = this.state.hideResolved;
+  isResettingCheckboxes = this.state.isResettingCheckboxes;
+  canResetCheckboxes = this.state.canResetCheckboxes;
 
   users = this.state.users;
   newUserName = this.state.newUserName;
@@ -339,6 +371,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   constructor() {
     effect((onCleanup) => {
+      this.dismissTooltip();
       if (this.activeView() === 'workspace') return;
       const updateClock = () => this.state.queueNow.set(Date.now());
       updateClock();
@@ -375,6 +408,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.copyAttempt++;
+    clearTimeout(this.copyFeedbackTimer);
+    clearTimeout(this.jsxExportFeedbackTimer);
+    this.dismissTooltip();
     if (this.analyticsRefreshTimer) {
       clearInterval(this.analyticsRefreshTimer);
       this.analyticsRefreshTimer = null;
@@ -432,6 +469,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   openDropdown(id: string): void {
+    this.dismissTooltip();
     this.openDropdownId.set(id);
     if (id === 'header-user') this.highlightedUserIdx.set(0);
     if (id === 'queue-user') this.highlightedQueueUserIdx.set(0);
@@ -443,6 +481,140 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.userSearchQuery.set('');
     this.queueUserSearchQuery.set('');
     this.reassignSearchQuery.set('');
+    this.outputSearch.set('');
+    this.outputHighlight.set(0);
+    this.outputOffset.set(0);
+  }
+
+  // History filters and export actions share the searchable combobox and keyboard behavior.
+  menuOptions(menu: SearchableMenu): MenuOption[] {
+    let options: MenuOption[];
+    if (menu === 'history-export') {
+      const rows = this.historyExportRows;
+      const first = rows[0];
+      if (!first) return [];
+      options = [
+        {
+          id: 'csv', label: 'History CSV (Excel)',
+          description: `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} · ${this.selectedProofIds().length ? 'Selected' : 'Visible'} history`,
+          run: () => this.exportSelectedHistoryCsv(rows),
+        },
+        {
+          id: 'pdf', label: 'Proof report (PDF)',
+          description: first.projectName || first.fileName || `Job #${first.jobNumber || 'N/A'}`,
+          run: () => void this.exportHistoryReport(first),
+        },
+      ];
+    } else if (menu === 'sheet-export') {
+      options = [
+        { id: 'client-pdf', label: 'Client report (PDF)', description: 'Open the printable client report.', run: () => this.downloadClientReportPdf(true) },
+        { id: 'full-pdf', label: 'Download PDF', description: 'Print or save the full corrections sheet as PDF.', run: () => this.downloadClientReportPdf(false) },
+        { id: 'indesign', label: 'Export InDesign (.jsx)', description: 'Download a find-and-replace script for unchecked Must Fix items.', run: () => this.exportInDesignJsx() },
+        { id: 'csv', label: 'Download CSV', description: 'Download all corrections and their checkbox states as CSV.', run: () => this.downloadCsv() },
+      ];
+    } else if (menu === 'copy-sheet') {
+      const formats: [SheetCopyFormat, string, string][] = [
+        ['text', 'Plain Text', 'Full corrections and notes for email or text'],
+        ['markdown', 'Markdown checklist', 'Task list with Done boxes'],
+        ['slack', 'Slack', 'Compact bullet list for Slack'],
+        ['teams', 'Teams', 'Compact bullet list for Microsoft Teams'],
+      ];
+      options = formats.map(([id, label, description]) => ({
+        id, label, description, run: () => this.copySheet(id),
+      }));
+    } else {
+      options = this.historyFilterOptions(menu);
+    }
+    const query = this.outputSearch().trim().toLowerCase();
+    return options.filter(({ label, description }) => `${label} ${description ?? ''}`.toLowerCase().includes(query));
+  }
+
+  private historyFilterOptions(menu: HistoryFilterMenu): MenuOption[] {
+    switch (menu) {
+      case 'history-user':
+        return this.historyChoices(this.distinctHistoryUsers, this.historyFilterUser(), 'All Users',
+          (value) => this.historyFilterUser.set(value));
+      case 'history-type':
+        return this.historyChoices(this.distinctHistoryModes, this.historyFilterMode, 'All Job Types',
+          (value) => this.historyFilterMode = value);
+      case 'history-client':
+        return this.historyChoices(this.distinctHistoryClients, this.historyFilterClient, 'All Clients',
+          (value) => this.historyFilterClient = value);
+      case 'history-size':
+        return [10, 20, 50, 0].map((size) => ({
+          id: String(size), label: size ? String(size) : 'All', selected: this.historyPageSize() === size,
+          run: () => this.historyPageSize.set(size),
+        }));
+    }
+  }
+
+  private historyChoices(values: string[], selected: string, allLabel: string, choose: (value: string) => void): MenuOption[] {
+    return ['', ...values].map((value) => ({
+      id: value, label: value || allLabel, selected: selected === value, run: () => choose(value),
+    }));
+  }
+
+  openSearchableMenu(menu: SearchableMenu): void {
+    const wasOpen = this.openDropdownId() === menu;
+    this.closeAllDropdowns();
+    if (wasOpen) return;
+    this.outputHighlight.set(Math.max(0, this.menuOptions(menu).findIndex((option) => option.selected)));
+    this.openDropdown(menu);
+    afterNextRender(() => {
+      if (this.openDropdownId() !== menu) return;
+      this.fitOutputMenu();
+      this.outputElement(`${menu}-search`)?.focus();
+    }, { injector: this.injector });
+  }
+
+  @HostListener('window:resize')
+  fitOutputMenu(): void {
+    const menu = this.openDropdownId();
+    if (!menu) return;
+    const popup: HTMLElement | null = this.elRef.nativeElement.querySelector('.output-menu');
+    if (!popup) return;
+    const trigger = this.outputElement(`${menu}-trigger`);
+    if (!trigger) return;
+    const left = trigger.getBoundingClientRect().left;
+    const lastUsableLeft = window.innerWidth - popup.offsetWidth - 8;
+    this.outputOffset.set(Math.max(8, Math.min(left, lastUsableLeft)) - left);
+  }
+
+  private outputElement(id: string): HTMLElement | null {
+    return this.elRef.nativeElement.querySelector(`#${id}`);
+  }
+
+  chooseOutput(menu: SearchableMenu, option?: MenuOption): void {
+    this.closeAllDropdowns();
+    this.outputElement(`${menu}-trigger`)?.focus();
+    this.dismissTooltip();
+    option?.run();
+  }
+
+  onOutputKeydown(event: KeyboardEvent, menu: SearchableMenu, options: MenuOption[]): void {
+    const { key } = event;
+    if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === 'Escape') {
+      this.chooseOutput(menu);
+    } else if (key === 'Enter') {
+      const option = options[this.outputHighlight()];
+      if (option) this.chooseOutput(menu, option);
+    } else if (options.length) {
+      const offset = key === 'ArrowDown' ? 1 : -1;
+      const index = (this.outputHighlight() + offset + options.length) % options.length;
+      this.outputHighlight.set(index);
+      this.outputElement(`${menu}-option-${index}`)?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  onOutputFocusOut(event: FocusEvent, menu: SearchableMenu): void {
+    const staysInside = event.relatedTarget instanceof Node &&
+      (event.currentTarget as HTMLElement).contains(event.relatedTarget);
+    if (this.openDropdownId() === menu && !staysInside) {
+      this.closeAllDropdowns();
+    }
   }
 
   onHeaderUserSearch(value: string): void {
@@ -553,11 +725,52 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
+    this.dismissTooltip();
     if (!this.openDropdownId()) return;
     const target = event.target as HTMLElement;
     if (!target.closest('.custom-combobox')) {
       this.closeAllDropdowns();
     }
+  }
+
+  @HostListener('pointerover', ['$event'])
+  @HostListener('focusin', ['$event'])
+  showTooltip(event: Event): void {
+    const target = (event.target as Element).closest<HTMLElement>('[data-tooltip]');
+    if (!target?.dataset['tooltip'] || target === this.tooltipTarget || target.getAttribute('aria-expanded') === 'true') return;
+    this.dismissTooltip();
+    this.tooltipTarget = target;
+    const view = this.activeView();
+    this.tooltipTimer = setTimeout(() => {
+      const text = target.dataset['tooltip'];
+      if (!target.isConnected || this.activeView() !== view || !text) {
+        this.dismissTooltip();
+        return;
+      }
+      const bounds = target.getBoundingClientRect();
+      const above = bounds.top > 72;
+      this.tooltip.set({
+        text,
+        left: bounds.left + bounds.width / 2,
+        top: above ? bounds.top - 6 : bounds.bottom + 6,
+        above,
+      });
+    }, 500);
+  }
+
+  @HostListener('pointerout', ['$event'])
+  @HostListener('focusout', ['$event'])
+  hideTooltip(event: MouseEvent | FocusEvent): void {
+    const target = (event.target as Element).closest('[data-tooltip]');
+    if (target && target === this.tooltipTarget && !(event.relatedTarget instanceof Node && target.contains(event.relatedTarget))) {
+      this.dismissTooltip();
+    }
+  }
+
+  private dismissTooltip(): void {
+    clearTimeout(this.tooltipTimer);
+    this.tooltipTarget = null;
+    this.tooltip.set(null);
   }
 
   // ==========================================================================
@@ -608,12 +821,25 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   toggleSidebar = () => { this.sidebarPeekOpen.set(false); this.state.toggleSidebar(); }
 
   setView = (view: 'workspace' | 'queue' | 'dashboard') => {
+    this.dismissTooltip();
     this.closeAllDropdowns();
     this.state.setView(view);
   };
   setMode = (mode: any) => this.state.setMode(mode);
   toggleFilter = (f: any) => this.state.toggleFilter(f);
-  matchesRowFilter = (item: any) => this.state.matchesRowFilter(item);
+  matchesRowFilter = (item: ReviewItem) => this.state.matchesRowFilter(item);
+  toggleHideResolved = () => this.state.toggleHideResolved();
+  sectionHasVisibleRows(items: ReviewItem[]): boolean {
+    return items.some(this.matchesRowFilter);
+  }
+
+  resetCheckboxes(): void {
+    const proof = this.proofResult();
+    if (!proof || !this.canResetCheckboxes()) return;
+    if (window.confirm(`Reset all checkboxes for ${proof.project} (Job #${proof.job})?\n\nThis clears Done, Hallucinated, and Send to Client for the whole proof, including hidden rows.`)) {
+      void this.state.resetCheckboxes();
+    }
+  }
   setDashboardRange = (r: any) => this.state.setDashboardRange(r);
 
   stagedTotalSizeMb = computed(() => {
@@ -653,7 +879,11 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   getAttentionAge = (createdAtUtc: string) => this.state.getAttentionAge(createdAtUtc);
   isItemSaving = (section: string, index: number) => this.state.isItemSaving(section, index);
   openCompletedQueueProof = (job: any) => this.state.openCompletedQueueProof(job);
-  selectHistoryItem = (item: any) => { this.activeCorrectionIndex.set(-1); this.activeCheckboxCol.set(0); this.state.selectHistoryItem(item); };
+  selectHistoryItem = (item: ProofSummary) => {
+    this.activeCorrectionRow = null;
+    this.activeCheckboxCol.set(0);
+    this.state.selectHistoryItem(item);
+  };
   toggleCheckbox = (sec: 'mustFix' | 'consistency', idx: number, box: 'check1' | 'check2' | 'check3') =>
     this.state.toggleCheckbox(sec, idx, box);
   deleteCurrentProof = () => this.state.deleteCurrentProof();
@@ -729,12 +959,29 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   // Delegated Clipboard & File Exports
   copySnippet(text: string, cellKey: string): void {
     if (!text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      this.copiedCellKey.set(cellKey);
-      setTimeout(() => {
-        if (this.copiedCellKey() === cellKey) this.copiedCellKey.set(null);
-      }, 1400);
-    });
+    void this.copyWithFeedback(cellKey, () => navigator.clipboard.writeText(text));
+  }
+
+  private async copyWithFeedback(key: string, write: () => Promise<void>): Promise<void> {
+    const attempt = ++this.copyAttempt;
+    clearTimeout(this.copyFeedbackTimer);
+    this.copiedCellKey.set(null);
+    try {
+      await write();
+      if (attempt !== this.copyAttempt) return;
+      this.copiedCellKey.set(key);
+      this.copyFeedbackTimer = setTimeout(() => this.copiedCellKey.set(null), 1800);
+    } catch {
+      if (attempt === this.copyAttempt) {
+        this.actionError.set('Could not copy to the clipboard. Check your browser’s clipboard permissions and try again.');
+      }
+    }
+  }
+
+  copyCorrection(section: 'mustFix' | 'consistency', index: number): void {
+    const result = this.proofResult();
+    if (!result) return;
+    void this.copyWithFeedback(`${section}-row-${index}`, () => this.exporter.copyCorrectionRow(result, section, index));
   }
 
   downloadClientReportPdf(clientOnly: boolean = true): void {
@@ -765,16 +1012,14 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.jsxExportFeedback.set(
       count > 0 ? `Downloaded .jsx (${count} rules)` : 'No unchecked fixes'
     );
-    setTimeout(() => this.jsxExportFeedback.set(null), 2400);
+    clearTimeout(this.jsxExportFeedbackTimer);
+    this.jsxExportFeedbackTimer = setTimeout(() => this.jsxExportFeedback.set(null), 2400);
   }
 
-  copyAsText(): void {
+  copySheet(format: SheetCopyFormat): void {
     const res = this.proofResult();
     if (!res) return;
-    this.exporter.copyProofAsText(res).then(() => {
-      this.copySuccess.set(true);
-      setTimeout(() => this.copySuccess.set(false), 1800);
-    });
+    void this.copyWithFeedback('sheet', () => this.exporter.copyProofSheet(res, format));
   }
 
   historyFilterUser = this.state.queueHistoryFilterUser;
@@ -813,8 +1058,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     return Array.from(new Set(vals)).sort();
   }
 
-  get visibleHistoryJobs(): any[] {
-    const jobs = this.filteredHistoryEntries().filter((item: any) => {
+  get visibleHistoryJobs(): QueueHistoryEntry[] {
+    const entries: QueueHistoryEntry[] = this.filteredHistoryEntries();
+    const jobs = entries.filter((item) => {
       const modeVal = String(item?.mode ?? item?.proofMode ?? '');
       if (this.historyFilterMode && modeVal !== this.historyFilterMode) return false;
       if (this.historyFilterClient && String(item?.clientName ?? '') !== this.historyFilterClient) return false;
@@ -870,11 +1116,13 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.openJobSettingsModal(item);
   };
 
-  exportSelectedHistoryCsv(): void {
-    const selectedIds = this.state.selectedProofIds();
-    const rows = selectedIds.length > 0
-      ? this.visibleHistoryJobs.filter((item: any) => selectedIds.includes(String(item.id)))
-      : this.visibleHistoryJobs;
+  get historyExportRows(): QueueHistoryEntry[] {
+    const ids = this.selectedProofIds();
+    const rows = this.visibleHistoryJobs;
+    return ids.length ? rows.filter((item) => ids.includes(String(item.id))) : rows;
+  }
+
+  exportSelectedHistoryCsv(rows = this.historyExportRows): void {
     if (!rows.length) return;
     const headers = ['Id', 'Project', 'Client', 'JobNumber', 'Mode', 'CreatedBy', 'CreatedAtUtc', 'Status'];
     const escapeCsv = (v: any) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
@@ -900,15 +1148,30 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     URL.revokeObjectURL(url);
   }
 
-  exportSelectedHistoryReport(): void {
-    const selectedIds = this.state.selectedProofIds();
-    const firstItem = selectedIds.length > 0
-      ? this.visibleHistoryJobs.find((item: any) => selectedIds.includes(String(item.id)))
-      : this.visibleHistoryJobs[0];
-    if (firstItem) {
-      this.selectHistoryItem(firstItem);
+  private async exportHistoryReport(item: ProofSummary): Promise<void> {
+    // Reserve the print tab during the click, before the request loses browser user activation.
+    const printTab = window.open('', '_blank');
+    if (!printTab) {
+      this.actionError.set('Allow pop-ups to open the printable PDF report.');
+      return;
     }
-    this.downloadClientReportPdf(false);
+    printTab.opener = null;
+    printTab.document.body.textContent = 'Loading proof report…';
+    try {
+      const { result, timestamp } = await firstValueFrom(this.state.readSavedProof(item.id, item.createdAtUtc));
+      if (printTab.closed) return;
+      const rows = [...result.mustFix, ...result.consistency];
+      this.exporter.openPrintablePdfReport(result, {
+        clientOnly: false,
+        checkedTimestamp: timestamp,
+        totalIssuesCount: rows.length,
+        fixedIssuesCount: rows.filter((row) => row.check1).length,
+        needClientOkCount: rows.filter((row) => row.confirm || row.check3).length,
+      }, printTab);
+    } catch {
+      printTab.close();
+      this.actionError.set('Could not load the selected proof for PDF export.');
+    }
   }
 
   downloadCsv(): void {
@@ -1009,7 +1272,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     ) as HTMLElement[];
     if (rows.length === 0) return;
 
-    const current = this.activeCorrectionIndex();
+    const current = this.activeCorrectionRow ? rows.indexOf(this.activeCorrectionRow) : -1;
     const nextIdx =
       current < 0
         ? delta > 0
@@ -1018,10 +1281,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
         : Math.max(0, Math.min(rows.length - 1, current + delta));
 
     const colIdx = Math.max(0, Math.min(2, this.activeCheckboxCol()));
-    this.activeCorrectionIndex.set(nextIdx);
+    this.activeCorrectionRow = rows[nextIdx];
     this.activeCheckboxCol.set(colIdx);
     this.syncShortcutHighlight(rows, nextIdx, colIdx);
-    rows[nextIdx]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    rows[nextIdx]?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }
 
   /**
@@ -1035,9 +1298,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     ) as HTMLElement[];
     if (rows.length === 0) return;
 
-    const rowIdx = this.activeCorrectionIndex() < 0 ? 0 : Math.min(rows.length - 1, this.activeCorrectionIndex());
+    const rowIdx = this.activeCorrectionRow ? Math.max(0, rows.indexOf(this.activeCorrectionRow)) : 0;
     const nextCol = Math.max(0, Math.min(2, this.activeCheckboxCol() + delta));
-    this.activeCorrectionIndex.set(rowIdx);
+    this.activeCorrectionRow = rows[rowIdx];
     this.activeCheckboxCol.set(nextCol);
     this.syncShortcutHighlight(rows, rowIdx, nextCol);
   }
@@ -1046,13 +1309,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
    * Clicks the checkbox input inside the currently highlighted row and column.
    */
   toggleHighlightedCheckbox(): void {
-    const rowIdx = this.activeCorrectionIndex();
-    if (rowIdx < 0 || this.activeView() !== 'workspace') return;
-    const rows = Array.from(
-      this.elRef.nativeElement.querySelectorAll('.corrections-table tbody tr')
-    ) as HTMLElement[];
-    const targetRow = rows[rowIdx];
-    if (!targetRow) return;
+    const targetRow = this.activeCorrectionRow;
+    if (this.activeView() !== 'workspace' || !targetRow?.isConnected) return;
 
     const checkCells = Array.from(targetRow.querySelectorAll('td.col-check')) as HTMLElement[];
     const targetInput = checkCells[this.activeCheckboxCol()]?.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
@@ -1066,7 +1324,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
    */
   @HostListener('document:keydown', ['$event'])
   onDocumentKeydown(event: KeyboardEvent): void {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
 
     const closeKeys = this.activeShortcuts().find((s) => s.id === 'closeActiveModal')?.keys ?? ['Escape'];
     if (closeKeys.includes(event.key) && this.hasAnyOpenOverlay()) {
@@ -1075,7 +1333,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (isTypingInInput(event.target)) return;
+    if (event.key === 'Escape') this.dismissTooltip();
+    if (isTypingInInput(event.target) || this.openDropdownId()) return;
 
     const openMenuKeys = this.activeShortcuts().find((s) => s.id === 'openShortcutsModal')?.keys ?? ['?'];
     if (openMenuKeys.includes(event.key)) {
@@ -1124,7 +1383,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     }
 
     const toggleKeys = this.activeShortcuts().find((s) => s.id === 'toggleSelectedCheckbox')?.keys ?? [' ', 'Enter'];
-    if (toggleKeys.includes(event.key) && this.activeCorrectionIndex() >= 0 && !this.hasAnyOpenOverlay()) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (toggleKeys.includes(event.key) && this.activeCorrectionRow?.isConnected && !this.hasAnyOpenOverlay() &&
+        !target?.closest('button, input, select, a, textarea')) {
       event.preventDefault();
       this.toggleHighlightedCheckbox();
     }
