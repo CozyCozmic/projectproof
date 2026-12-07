@@ -10,6 +10,7 @@ using UglyToad.PdfPig;
 using UglyToad.PdfPig.Logging;
 using projectproof.Helpers;
 using projectproof.Endpoints;
+using System.Threading.Tasks.Dataflow;
 
 namespace projectproof.Services
 {
@@ -155,13 +156,16 @@ namespace projectproof.Services
                 cancellationToken.ThrowIfCancellationRequested();
                 var renderedPages = _reader.Render(
                     pdfBytes,
-                    dpi: 150
+                    dpi: 60
                     );
 
                 foreach (var page in renderedPages)
                 {
                     _log.LogInformation(
                         "Page {PageNumber}: {Width}x{Height}", page.pageNum, page.width, page.height);
+                    string path = Path.Combine(_envir.ContentRootPath, "Images", $"{page.pageNum}.png");
+                    File.WriteAllBytes(path, page.pngBytes);
+
                 }
 
                 foreach (var page in renderedPages)

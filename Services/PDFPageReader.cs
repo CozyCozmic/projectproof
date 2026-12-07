@@ -9,7 +9,7 @@ public sealed class PDFPageReader
 {
     public IReadOnlyList<RenderedPdfPage> Render(
         byte[] pdfBytes,
-        int dpi = 150
+        int dpi = 80
         )
     {
         if (pdfBytes == null || pdfBytes.Length == 0)
