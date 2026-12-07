@@ -117,7 +117,9 @@ public class QueueBackgroundWorker : BackgroundService
                 pdfBytes,
                 fileName,
                 queueEntry.ProcessingPhase,
-                deadline.Token);
+                queueEntry.ProcessingMode,
+                deadline.Token
+                );
 
             var proofData = result.result;
             string clientName = string.IsNullOrWhiteSpace(proofData.client) ? "Unknown Client" : proofData.client;

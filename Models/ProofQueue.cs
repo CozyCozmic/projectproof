@@ -25,5 +25,7 @@ public partial class ProofQueue
 
     public long? FileSizeBytes { get; set; }
 
+    public string ProcessingMode { get; set; } = null!;
+
     public virtual AppUser User { get; set; } = null!;
 }

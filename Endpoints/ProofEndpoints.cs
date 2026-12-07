@@ -56,7 +56,8 @@ public static class ProofEndpoints
                 QueuedAtUtc = DateTime.UtcNow,
                 Filepath = storage_key,
                 ProcessingPhase = phase ?? 1,
-                OriginalFilename = Path.GetFileName(file.FileName)
+                OriginalFilename = Path.GetFileName(file.FileName),
+                ProcessingMode = mode ?? "standard"
             };
             //add entry to table
             db.ProofQueues.Add(queue_entry);

@@ -172,6 +172,10 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.OriginalFilename)
                 .HasMaxLength(500)
                 .HasColumnName("ORIGINAL_FILENAME");
+            entity.Property(e => e.ProcessingMode)
+                .HasDefaultValueSql("'standard'")
+                .HasColumnType("enum('standard','prepress','compare','initial')")
+                .HasColumnName("PROCESSING_MODE");
             entity.Property(e => e.ProcessingPhase)
                 .HasDefaultValueSql("'1'")
                 .HasColumnName("PROCESSING_PHASE");
