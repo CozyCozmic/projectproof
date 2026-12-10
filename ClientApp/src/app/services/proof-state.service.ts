@@ -34,6 +34,7 @@ import {
 } from '../models/api-contracts';
 
 export type HistorySort = 'newest' | 'completion-asc' | 'completion-desc' | 'remaining-desc' | 'remaining-asc';
+type ProofTheme = 'platinum-feel' | 'platinum-dark' | 'claude-spired';
 
 interface RecentProof {
   id: string;
@@ -43,8 +44,15 @@ interface RecentProof {
 }
 
 const DEFAULT_LOCAL_API = 'http://localhost:5102';
+const DEFAULT_THEME: ProofTheme = 'platinum-feel';
 const RECENT_PROOF_LIMIT = 5;
 const defaultApiEndpoint = () => window.location.port === '4200' ? DEFAULT_LOCAL_API : window.location.origin;
+
+function normalizeTheme(theme: string | undefined): ProofTheme {
+  // Legacy "Dark" rows were seeded as the default, before users could choose a theme.
+  const value = theme?.trim().toLowerCase();
+  return value === 'platinum-dark' || value === 'claude-spired' ? value : DEFAULT_THEME;
+}
 
 function remainingFixes(proof: ProofSummary): number {
   return Math.max(0, (proof.totalCount ?? 0) - (proof.fixedCount ?? 0));
@@ -193,7 +201,20 @@ export class ProofStateService {
   userSettingsModalOpen = signal<boolean>(false);
   notificationsEnabled = signal<boolean>(true);
   soundEnabled = signal<boolean>(true);
-  theme = signal<string>('dark');
+  // A different profile or backend uses the default until its saved preference arrives.
+  private userSettingsKey = computed(() => {
+    const user = this.currentUser();
+    return user ? JSON.stringify([this.apiEndpoint(), user.id]) : null;
+  });
+  private savedTheme = linkedSignal({ source: this.userSettingsKey, computation: (): ProofTheme => DEFAULT_THEME });
+  private themePreview = linkedSignal({ source: this.userSettingsKey, computation: (): ProofTheme | null => null });
+  readonly theme = computed(() => this.themePreview() ?? this.savedTheme());
+  private userSettingsReady = linkedSignal({ source: this.userSettingsKey, computation: () => false });
+  readonly userSettingsSaving = linkedSignal({ source: this.userSettingsKey, computation: () => false });
+  readonly userSettingsError = linkedSignal({ source: this.userSettingsKey, computation: () => '' });
+  readonly canSaveUserSettings = computed(() => this.userSettingsReady() && !this.userSettingsSaving());
+  private userSettingsLoad = new Subscription();
+  private userSettingsSave = new Subscription();
   hideOtherUsersProofs = signal<boolean>(false);
   historyScope = signal<'team' | 'user'>('team');
   historyPageSize = signal<number>(20);
@@ -730,7 +751,6 @@ export class ProofStateService {
       Notification.requestPermission().catch(() => {});
     }
     this.loadSettingsFromBackend();
-    this.loadUserSettings();
     this.loadUsersFromBackend();
     this.setDashboardRange('30d');
     this.loadHistory();
@@ -740,6 +760,8 @@ export class ProofStateService {
   }
 
   destroy(): void {
+    this.userSettingsLoad.unsubscribe();
+    this.userSettingsSave.unsubscribe();
     this.proofLoad.unsubscribe();
     this.proofLoading.set(null);
     this.appliedQueueRequest = this.queueRequest;
@@ -880,28 +902,49 @@ export class ProofStateService {
   // ==========================================================================
   // 8. USER MANAGEMENT (100% MYSQL BACKED) & ADMIN JOB SETTINGS / STALL CHECK
   // ==========================================================================
-  loadUserSettings(userId?: string): void {
-    const targetId = userId || this.currentUser()?.id;
-    if (!targetId) return;
+  loadUserSettings(): void {
+    if (this.userSettingsSaving()) return;
+    this.userSettingsLoad.unsubscribe();
+    this.userSettingsSave.unsubscribe();
+    const targetId = this.currentUser()?.id;
+    const key = this.userSettingsKey();
+    if (!targetId || !key) return;
 
-    this.api.getUserSettings(this.apiEndpoint(), targetId).subscribe({
+    this.userSettingsReady.set(false);
+    this.userSettingsError.set('');
+    this.userSettingsLoad = this.api.getUserSettings(this.apiEndpoint(), targetId).subscribe({
       next: (settings) => {
+        if (this.userSettingsKey() !== key) return;
         this.notificationsEnabled.set(settings.notificationsEnabled ?? true);
         this.soundEnabled.set(settings.soundEnabled ?? true);
-        if (settings.theme) this.theme.set(settings.theme);
+        this.savedTheme.set(normalizeTheme(settings.theme));
         this.hideOtherUsersProofs.set(settings.hideOtherUsersProofs ?? false);
         if (settings.timezoneId) this.setDashboardTimezone(settings.timezoneId);
         if (settings.defaultProofMode) this.defaultProofMode.set(settings.defaultProofMode);
+        this.userSettingsReady.set(true);
       },
-      error: (err) => {
-        console.error('Failed to load user settings:', err);
+      error: () => {
+        if (this.userSettingsKey() === key) {
+          this.userSettingsError.set('Could not load personal settings. Close and reopen Settings to retry.');
+        }
       },
     });
   }
 
+  previewTheme(theme: string): void {
+    if (!this.userSettingsSaving()) this.themePreview.set(normalizeTheme(theme));
+  }
+
+  closeUserSettings(): void {
+    if (this.userSettingsSaving()) return;
+    this.themePreview.set(null);
+    this.userSettingsModalOpen.set(false);
+  }
+
   saveUserSettings(): void {
     const targetId = this.currentUser()?.id;
-    if (!targetId) return;
+    const key = this.userSettingsKey();
+    if (!targetId || !key || !this.canSaveUserSettings()) return;
 
     const payload: UserSettingsPayload = {
       userId: targetId,
@@ -913,12 +956,19 @@ export class ProofStateService {
       defaultProofMode: this.defaultProofMode(),
     };
 
-    this.api.saveUserSettings(this.apiEndpoint(), targetId, payload).subscribe({
+    this.userSettingsSaving.set(true);
+    this.userSettingsError.set('');
+    this.userSettingsSave = this.api.saveUserSettings(this.apiEndpoint(), targetId, payload).subscribe({
       next: () => {
-        this.userSettingsModalOpen.set(false);
+        if (this.userSettingsKey() !== key) return;
+        this.savedTheme.set(normalizeTheme(payload.theme));
+        this.userSettingsSaving.set(false);
+        this.closeUserSettings();
       },
-      error: (err) => {
-        console.error('Failed to save user settings:', err);
+      error: () => {
+        if (this.userSettingsKey() !== key) return;
+        this.userSettingsSaving.set(false);
+        this.userSettingsError.set('Could not save personal settings. Try again.');
       },
     });
   }
@@ -946,6 +996,7 @@ export class ProofStateService {
           this.selectedUserId.set('');
           localStorage.removeItem('pd_active_user_id');
         }
+        if (!this.userSettingsReady()) this.loadUserSettings();
       },
       error: (err) => {
         console.error('Failed to load users from backend:', err);
@@ -955,9 +1006,14 @@ export class ProofStateService {
   }
 
   selectUser(userId: string): void {
+    const profileChanged = this.selectedUserId() !== userId;
     this.selectedUserId.set(userId);
     this.limitWarning.set(null);
     localStorage.setItem('pd_active_user_id', userId);
+    if (profileChanged) {
+      this.closeUserSettings();
+      this.loadUserSettings();
+    }
 
     if (!this.canViewDashboard() && this.activeView() === 'dashboard') {
       this.activeView.set('workspace');
@@ -1991,6 +2047,7 @@ export class ProofStateService {
         if (s.apiEndpoint && s.apiEndpoint !== DEFAULT_LOCAL_API && !localStorage.getItem('pd_api_endpoint')
           && s.apiEndpoint !== this.apiEndpoint()) {
           this.apiEndpoint.set(s.apiEndpoint);
+          this.loadUserSettings();
         }
       },
       error: (err) => console.error('Failed to load APP_SETTINGS from MySQL:', err),
@@ -2087,6 +2144,7 @@ export class ProofStateService {
     if (!this.isAdmin()) return;
     const trimmed = url.trim() || defaultApiEndpoint();
     this.apiEndpoint.set(trimmed);
+    this.loadUserSettings();
     localStorage.setItem('pd_api_endpoint', trimmed);
     this.persistSettingsToBackend();
   }
@@ -2105,6 +2163,7 @@ export class ProofStateService {
     this.enableRawDrawer.set(true);
     this.autoFlagClientConfirm.set(true);
     this.apiEndpoint.set(defaultApiEndpoint());
+    this.loadUserSettings();
     this.maxPdfsPerBatch.set(5);
     this.maxTokensPerUser.set(250000);
     this.pdfSizeMaxMb.set(0);

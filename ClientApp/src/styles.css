@@ -1,12 +1,58 @@
-/* You can add global styles to this file, and also import other style files */
+/* PURPOSE: Defines the page canvas, scrollbars, and locally bundled theme fonts. */
+@import "./app/proof-desk/proof-desk.motion.css";
+
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url("@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fira Code";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2") format("woff2");
+}
+
+/* Use the default theme before Angular renders; the viewport scrollbar is outside the desk. */
+:root {
+  --app-canvas: #F4F4F4;
+  --app-text: #232323;
+  --scroll-thumb: #a2a2a2;
+  --scroll-accent: #46839a;
+  --scroll-active: #28647a;
+  color-scheme: light;
+}
+
+html:has(app-proof-desk[data-theme="claude-spired"]) {
+  --app-canvas: #0d1117;
+  --app-text: #c9d1d9;
+  --scroll-thumb: #3b4654;
+  --scroll-accent: #58a6ff;
+  --scroll-active: #79c0ff;
+  color-scheme: normal;
+}
+
+html:has(app-proof-desk[data-theme="platinum-dark"]) {
+  --app-canvas: #1d1b18;
+  --app-text: #f4efe7;
+  --scroll-thumb: #706657;
+  --scroll-accent: #91cedd;
+  --scroll-active: #EAD8BC;
+  color-scheme: dark;
+}
+
 html,
 body {
   margin: 0;
   padding: 0;
   width: 100%;
   min-height: 100%;
-  background-color: #0d1117;
-  color: #c9d1d9;
+  background-color: var(--app-canvas, #0d1117);
+  color: var(--app-text, #c9d1d9);
 }
 
 *,
@@ -15,10 +61,10 @@ body {
   box-sizing: border-box;
 }
 
-/* Dark GitHub-style custom scrollbar */
+/* Keep root and nested scrollbars consistent with the page canvas. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #58a6ff #0d1117;
+  scrollbar-color: var(--scroll-accent, #58a6ff) var(--app-canvas, #0d1117);
 }
 
 ::-webkit-scrollbar {
@@ -27,25 +73,25 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d1117;
+  background: var(--app-canvas, #0d1117);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3b4654;
+  background: var(--scroll-thumb, #3b4654);
   border-radius: 999px;
-  border: 2px solid #0d1117;
+  border: 2px solid var(--app-canvas, #0d1117);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #58a6ff;
-  border-color: #0d1117;
+  background: var(--scroll-accent, #58a6ff);
+  border-color: var(--app-canvas, #0d1117);
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background: #79c0ff;
-  border-color: #0d1117;
+  background: var(--scroll-active, #79c0ff);
+  border-color: var(--app-canvas, #0d1117);
 }
 
 ::-webkit-scrollbar-corner {
-  background: #0d1117;
+  background: var(--app-canvas, #0d1117);
 }

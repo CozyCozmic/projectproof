@@ -2,7 +2,7 @@
 import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { AppUser, ProofFormat, ProofSummary, QueueJobItem } from '../models/api-contracts';
+import { AppUser, ProofFormat, ProofSummary, QueueJobItem, UserSettingsPayload } from '../models/api-contracts';
 import { ExportService } from '../services/export.service';
 import { ProofApiService } from '../services/proof-api.service';
 import { ProofStateService } from '../services/proof-state.service';
@@ -240,6 +240,106 @@ describe('ProofDeskComponent output and checklist controls', () => {
     const fixture = TestBed.createComponent(ProofDeskComponent);
     return { fixture, state, desk: fixture.nativeElement as HTMLElement };
   }
+
+  it('defaults to Platinum Feel and saves Platinum Dark only for the selected profile', async () => {
+    const settings: UserSettingsPayload = {
+      theme: 'Dark', notificationsEnabled: true, soundEnabled: true, hideOtherUsersProofs: false,
+      timezoneId: 'UTC', defaultProofMode: 'standard',
+    };
+    const alex: AppUser = {
+      id: 'alex', name: 'Alex', role: 'Admin', active: true, createdAtUtc: proof.createdAtUtc,
+      proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+    };
+    const sam = { ...alex, id: 'sam', name: 'Sam' };
+    const lateResponse = new Subject<UserSettingsPayload>();
+    const getUserSettings = vi.fn((_endpoint: string, id: string) =>
+      of({ ...settings, theme: id === alex.id ? settings.theme : 'legacy value' }),
+    );
+    const saveUserSettings = vi.fn((_endpoint: string, _id: string, payload: UserSettingsPayload) => {
+      settings.theme = payload.theme;
+      return of(undefined);
+    });
+    const { fixture, state, desk } = createDesk({ getUserSettings, saveUserSettings, getUsers: () => of([alex, sam]) });
+    const savedProfile = localStorage.getItem('pd_active_user_id');
+    state.selectedUserId.set(alex.id);
+    state.loadUsersFromBackend();
+    await fixture.whenStable();
+    expect(getUserSettings).toHaveBeenCalledWith(state.apiEndpoint(), alex.id);
+
+    const clickButton = async (label: string) => {
+      [...desk.querySelectorAll('button')].find((button) => button.textContent?.trim() === label)!.click();
+      await fixture.whenStable();
+    };
+    const previewTheme = async (theme: string) => {
+      const dropdown = desk.querySelector<HTMLSelectElement>('#pref-theme')!;
+      expect(Array.from(dropdown.options, (option) => option.label)).toEqual([
+        'Platinum Feel (default)', 'Platinum Dark', 'Claude-Spired',
+      ]);
+      dropdown.value = theme;
+      dropdown.dispatchEvent(new Event('change', { bubbles: true }));
+      await fixture.whenStable();
+      expect(desk.getAttribute('data-theme')).toBe(theme);
+    };
+
+    try {
+      expect(desk.getAttribute('data-theme')).toBe('platinum-feel');
+      await clickButton('Settings');
+      await previewTheme('claude-spired');
+      await clickButton('Cancel');
+      expect(desk.getAttribute('data-theme')).toBe('platinum-feel');
+      expect(saveUserSettings).not.toHaveBeenCalled();
+
+      await clickButton('Settings');
+      await previewTheme('platinum-dark');
+      await clickButton('Save Settings');
+      expect(saveUserSettings).toHaveBeenCalledWith(state.apiEndpoint(), alex.id,
+        expect.objectContaining({ theme: 'platinum-dark' }));
+      expect(desk.querySelector('#pref-theme')).toBeNull();
+
+      getUserSettings.mockReturnValueOnce(lateResponse);
+      state.loadUserSettings();
+      state.selectUser(sam.id);
+      lateResponse.next({ ...settings, theme: 'platinum-dark' });
+      await fixture.whenStable();
+      expect(desk.getAttribute('data-theme')).toBe('platinum-feel');
+      state.selectUser(alex.id);
+      await fixture.whenStable();
+      expect(desk.getAttribute('data-theme')).toBe('platinum-dark');
+    } finally {
+      if (savedProfile === null) localStorage.removeItem('pd_active_user_id');
+      else localStorage.setItem('pd_active_user_id', savedProfile);
+    }
+  });
+
+  it('applies the browser-only motion toggle immediately and honors reduced motion', async () => {
+    const key = 'pd_animations_enabled';
+    const previous = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    try {
+      const { fixture, desk } = createDesk();
+      await fixture.whenStable();
+      fixture.componentInstance.openUserSettingsModal();
+      await fixture.whenStable();
+      const motion = desk.querySelector<HTMLInputElement>('#pref-animations')!;
+      expect(motion.checked).toBe(true);
+      motion.click();
+      await fixture.whenStable();
+      expect(desk.classList.contains('motion-off')).toBe(true);
+      expect(localStorage.getItem(key)).toBe('false');
+
+      motion.click();
+      await fixture.whenStable();
+      expect(desk.classList.contains('motion-off')).toBe(false);
+      fixture.componentInstance.prefersReducedMotion.set(true);
+      await fixture.whenStable();
+      expect(motion.disabled).toBe(true);
+      expect(desk.classList.contains('motion-off')).toBe(true);
+      expect(localStorage.getItem(key)).toBe('true');
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
 
   it('searches the history filters and sorts completion across both history views', async () => {
     const { fixture, state, desk } = createDesk();

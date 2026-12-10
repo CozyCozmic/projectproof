@@ -1,3 +1,4 @@
+// PURPOSE: Reads and updates personal preferences and global Proof Desk settings.
 using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
 using projectproof.Models;
@@ -22,7 +23,6 @@ public static class SettingsEndpoints
                     UserId = id,
                     NotificationsEnabled = true,
                     SoundEnabled = true,
-                    Theme = "Dark",
                     HideOtherUsersProofs = false,
                     TimezoneId = "America/New_York",
                     DefaultProofMode = "standard",
@@ -58,7 +58,7 @@ public static class SettingsEndpoints
 
             settings.NotificationsEnabled = body.NotificationsEnabled;
             settings.SoundEnabled = body.SoundEnabled;
-            settings.Theme = HelperMethods.Truncate(string.IsNullOrWhiteSpace(body.Theme) ? "Dark" : body.Theme.Trim(), 25)!;
+            settings.Theme = HelperMethods.Truncate(string.IsNullOrWhiteSpace(body.Theme) ? UserSetting.DefaultTheme : body.Theme.Trim(), 25)!;
             settings.HideOtherUsersProofs = body.HideOtherUsersProofs;
             settings.TimezoneId = HelperMethods.Truncate(string.IsNullOrWhiteSpace(body.TimezoneId) ? "America/New_York" : body.TimezoneId.Trim(), 64)!;
             settings.DefaultProofMode = body.DefaultProofMode is "standard" or "prepress" or "compare" or "initial"

@@ -100,7 +100,10 @@
       <!-- Top App Navigation / Banner -->
       <header class="app-header">
         <div class="header-left">
-          <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
+          <div class="app-brand">
+            <img class="app-brand-mark" src="cleveland-menu-mark.png" width="44" height="44" alt="">
+            <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
+          </div>
           <p class="app-subtitle">
             Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
           </p>
@@ -181,7 +184,7 @@
        VIEW 1: MAIN PROOFING WORKSPACE
   ======================================================================= -->
   @if (activeView() === 'workspace') {
-    <div class="main-content-layout">
+    <div class="main-content-layout" animate.enter="proof-page-enter">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
         <!-- 4 Proofing Mode Tabs -->
@@ -300,11 +303,13 @@
             <ng-container *ngTemplateOutlet="historyNeedsFixesButton" />
           </div>
 
-          <div class="history-list">
+           <div class="history-list" [appReorderMotion]="animationsEnabled()">
             @for (item of filteredHistory(); track item.id) {
               <button
                 type="button"
                 class="history-item-btn"
+                data-motion-item
+                animate.enter="proof-item-enter"
                 [class.selected]="activeProofId() === item.id"
                 (click)="selectHistoryItem(item)"
               >
@@ -329,11 +334,13 @@
       <main class="content-area">
         <section class="recent-proofs" aria-labelledby="recent-proofs-heading">
           <h2 id="recent-proofs-heading">Recently Viewed</h2>
-          <div class="recent-proof-chips">
+          <div class="recent-proof-chips" [appReorderMotion]="animationsEnabled()">
             @for (proof of recentProofs(); track proof.id) {
               <button
                 type="button"
                 class="recent-proof-chip"
+                data-motion-item
+                animate.enter="proof-item-enter"
                 [attr.aria-current]="activeProofId() === proof.id ? 'true' : null"
                 [title]="proof.detail ? proof.title + ' · ' + proof.detail : proof.title"
                 (click)="state.openRecentProof(proof)"
@@ -350,7 +357,8 @@
         </section>
 
         @if (!proofResult() && !isLoading()) {
-          <section class="instructions">
+          <section class="instructions" animate.enter="proof-item-enter">
+            <img class="workspace-brand-logo" src="cleveland-menu-logo.png" width="220" height="93" alt="Cleveland Menu">
             <p class="section-badge">How it works</p>
             <h2 tabindex="-1">Menu proofing, the way a menu editor reads</h2>
             <div class="divider"></div>
@@ -373,8 +381,10 @@
         }
 
         @if (isLoading()) {
-          <div class="spinner-container" role="status">
-            <div class="spinner" aria-hidden="true"></div>
+          <div class="spinner-container" role="status" animate.enter="proof-item-enter">
+            <div class="spinner" aria-hidden="true">
+              <img src="cleveland-menu-mark.png" width="34" height="34" alt="">
+            </div>
             <p class="status-text">{{ statusMessage() }}</p>
             @if (loadingStageIndex() >= 0) {
               <div class="live-stage-pills" aria-label="Proof progress">
@@ -391,7 +401,7 @@
         }
 
         @if (proofResult(); as result) {
-          <div class="results">
+          <div #proofSheet class="results" animate.enter="proof-page-enter">
             <header class="results-header">
               <p class="sheet-eyebrow">CORRECTIONS SHEET</p>
               <div class="header-job-info">
@@ -523,7 +533,7 @@
                       <tbody>
                         @for (item of result.mustFix; track activeProofId() + ':' + (item.id ?? $index)) {
                           @if (matchesRowFilter(item)) {
-                            <tr [class.row-resolved]="item.check1">
+                            <tr [class.row-resolved]="item.check1" animate.enter="proof-item-enter">
                               <td class="col-check">
                                 <input
                                   type="checkbox"
@@ -640,7 +650,7 @@
                       <tbody>
                         @for (item of result.consistency; track activeProofId() + ':' + (item.id ?? $index)) {
                           @if (matchesRowFilter(item)) {
-                            <tr [class.row-resolved]="item.check1">
+                            <tr [class.row-resolved]="item.check1" animate.enter="proof-item-enter">
                               <td class="col-check">
                                 <input
                                   type="checkbox"
@@ -799,7 +809,7 @@
        VIEW 2: EXPANDED PROOF QUEUE & ACTIVE RUNS (STALL DETECTOR + CLEAR QUEUE)
   ======================================================================= -->
   @if (activeView() === 'queue') {
-    <section class="queue-screen">
+    <section class="queue-screen" animate.enter="proof-page-enter">
       <div class="dashboard-toolbar">
         <div class="range-pills">
           <button
@@ -923,10 +933,12 @@
         <div class="queue-section-header">
           <h3>{{ queueFilterStatus() === 'completed' ? 'Completed Queue Jobs' : 'Active Queue' }} ({{ activeQueueJobs().length }})</h3>
         </div>
-        <div class="queue-cards-list">
+        <div class="queue-cards-list" [appReorderMotion]="animationsEnabled()">
           @for (job of activeQueueJobs(); track job.id) {
             <div
               class="toptal-queue-card"
+              data-motion-item
+              animate.enter="proof-item-enter"
               [class.failed-card]="job.status === 'failed' || getJobStalledMinutes(job) !== null"
             >
               <div class="queue-card-top">
@@ -1077,10 +1089,12 @@
             }
           </div>
         </div>
-        <div class="history-list">
+        <div class="history-list" [appReorderMotion]="animationsEnabled()">
           @for (item of visibleHistoryJobs; track item.id) {
             <div
               class="history-card selectable-history-card"
+              data-motion-item
+              animate.enter="proof-item-enter"
               [class.selected-history-card]="selectedProofIds().includes(item.id)"
               (click)="toggleProofSelection(item.id)"
             >
@@ -1137,7 +1151,7 @@
       <!-- ADMIN JOB SETTINGS POP-UP MODAL -->
       @if (isAdmin() && editingQueueJob(); as targetJob) {
         <div class="modal-backdrop" (click)="closeJobSettingsModal()">
-          <div class="admin-modal-card" (click)="$event.stopPropagation()">
+          <div class="admin-modal-card" animate.enter="proof-dialog-enter" (click)="$event.stopPropagation()">
             <div class="panel-header">
               <div>
                 <h3>Job Settings &amp; Ownership</h3>
@@ -1153,9 +1167,9 @@
                 <div>
                   <span class="kpi-label">QUEUE HEALTH</span>
                   @if (getJobStalledMinutes(targetJob); as stalledMins) {
-                    <strong style="color: #f85149;">Stalled ({{ stalledMins }}m)</strong>
+                     <strong class="job-health-stalled">Stalled ({{ stalledMins }}m)</strong>
                   } @else {
-                    <strong style="color: #3fb950;">{{ targetJob.stageLabel }} ({{ getJobElapsedLabel(targetJob) }})</strong>
+                     <strong class="job-health-normal">{{ targetJob.stageLabel }} ({{ getJobElapsedLabel(targetJob) }})</strong>
                   }
                 </div>
               </div>
@@ -1240,7 +1254,7 @@
        VIEW 3: ADMIN DASHBOARD (ANALYTICS | USERS | DEV SETTINGS | CHANGELOG)
   ======================================================================= -->
   @if (activeView() === 'dashboard' && canViewDashboard()) {
-    <section class="admin-dashboard">
+    <section class="admin-dashboard" animate.enter="proof-page-enter">
       <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
         <button
           type="button"
@@ -1283,7 +1297,7 @@
       <!-- TAB A: ANALYTICS & USER TELEMETRY -->
       @if (dashboardTab() === 'analytics') {
         <!-- 5-Minute + Live SignalR Auto-Refresh Bar -->
-        <div class="analytics-sync-bar">
+        <div class="analytics-sync-bar" animate.enter="proof-item-enter">
           <div class="analytics-sync-status">
             <span class="sync-dot" [class.live]="analyticsLiveSync()"></span>
             <span>
@@ -1328,7 +1342,7 @@
           </div>
         </div>
 
-        <div class="kpi-grid">
+        <div class="kpi-grid" animate.enter="proof-item-enter">
           <div class="kpi-card">
             <span class="kpi-label">PROOFS RUN</span>
             <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
@@ -1358,7 +1372,7 @@
           </div>
         </div>
 
-        <div class="dashboard-panel">
+        <div class="dashboard-panel" animate.enter="proof-item-enter">
           <div class="panel-header daily-proof-header">
             <div>
               <h3>Proof runs by day</h3>
@@ -1373,9 +1387,10 @@
               </span>
             </div>
           </div>
-          <div class="bar-chart-container" role="region" aria-label="Daily proof counts" tabindex="0">
+          <div class="bar-chart-container" role="region" aria-label="Daily proof counts" tabindex="0"
+            [appReorderMotion]="animationsEnabled()">
             @for (bar of dashboardDailyProofs(); track bar.day) {
-              <div class="bar-col">
+              <div class="bar-col" data-motion-item animate.enter="proof-item-enter">
                 <strong class="bar-count">{{ bar.count }}</strong>
                 <div
                   class="bar-fill"
@@ -1390,7 +1405,7 @@
           </div>
         </div>
 
-        <div class="dashboard-insights-grid">
+        <div class="dashboard-insights-grid" animate.enter="proof-item-enter">
           <section class="dashboard-panel" aria-labelledby="attention-heading">
             <div class="panel-header">
               <div>
@@ -1541,7 +1556,7 @@
 
       <!-- TAB B: USERS & ACCESS MANAGEMENT -->
       @if (dashboardTab() === 'users') {
-        <div class="dashboard-panel">
+        <div class="dashboard-panel" animate.enter="proof-item-enter">
           <div class="panel-header">
             <div>
               <h3>Create Team User</h3>
@@ -1702,7 +1717,7 @@
 
       <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
       @if (dashboardTab() === 'dev' && isAdmin()) {
-        <div class="dashboard-panel dev-settings-panel">
+        <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
           <div class="panel-header">
             <div>
               <h3>Developer Settings &amp; Usage Limiters</h3>
@@ -1926,7 +1941,7 @@
 
       <!-- TAB D: ADMIN CHANGELOG EDITOR & GIT IMPORTER -->
       @if (dashboardTab() === 'changelog' && isAdmin()) {
-        <div class="dashboard-panel">
+        <div class="dashboard-panel" animate.enter="proof-item-enter">
           <div class="panel-header">
             <div>
               <h3>{{ editingChangelogId() ? 'Edit Release Note' : 'Publish New Release Note' }}</h3>
@@ -2046,7 +2061,7 @@
   ======================================================================= -->
   @if (userSettingsModalOpen()) {
     <div class="modal-backdrop" (click)="closeUserSettingsModal()">
-      <div class="admin-modal-card" (click)="$event.stopPropagation()">
+      <div class="admin-modal-card" animate.enter="proof-dialog-enter" (click)="$event.stopPropagation()">
         <div class="panel-header">
           <div>
             <p class="sheet-eyebrow">USER PREFERENCES</p>
@@ -2104,12 +2119,39 @@
           <div class="user-setting-field"><div class="daily-token-header"><span class="search-field-label" style="margin-bottom:0;">Max Daily Tokens</span>@if (maxTokensPerUser() <= 0 || isAdmin()) {<span class="token-cap-badge unlimited">Unlimited ({{ currentUserTokensUsed() | number }} used today)</span>} @else {<span class="token-cap-badge" [class.over]="isCurrentUserOverTokenLimit()">{{ currentUserTokensUsed() | number }} / {{ maxTokensPerUser() | number }} ({{ Math.min(100, Math.round((currentUserTokensUsed() / maxTokensPerUser()) * 100)) }}%)</span>}</div><div class="daily-token-track">@if (maxTokensPerUser() > 0 && !isAdmin()) {<div class="daily-token-fill" [class.over]="isCurrentUserOverTokenLimit()" [style.width.%]="Math.min(100, (currentUserTokensUsed() / maxTokensPerUser()) * 100)"></div>} @else {<div class="daily-token-fill unlimited" style="width:100%;"></div>}</div></div>
 <div class="user-setting-field"><label class="search-field-label" for="pref-default-mode">Default Proof Mode</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-mode'"><input id="pref-default-mode" type="text" class="combobox-input" [placeholder]="selectedProofModeLabel()" [ngModel]="modeSearchQuery()" (ngModelChange)="onModeSearch($event)" (focus)="openDropdown('pref-mode')" (keydown)="onModeKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle proof modes" (click)="toggleDropdown('pref-mode')">&#9662;</button></div>@if (openDropdownId() === 'pref-mode') {<div class="combobox-menu" role="listbox">@for (m of filteredProofModes(); track m.value) {<button type="button" class="combobox-option" [class.selected]="defaultProofMode() === m.value" [class.highlighted]="highlightedModeIdx() === $index" [class.option-disabled]="m.disabled" [disabled]="m.disabled" (mouseenter)="!m.disabled && highlightedModeIdx.set($index)" (click)="pickProofMode(m)"><span class="option-primary-label">{{ m.label }}</span><span class="role-chip" [class.removed-chip]="m.disabled">{{ m.tag }}</span></button>}</div>}</div></div>
 <div class="user-setting-field"><label class="search-field-label" for="pref-timezone">Timezone</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-timezone'"><input id="pref-timezone" type="text" class="combobox-input" [placeholder]="timezoneId() || 'Search timezone...'" [ngModel]="timezoneSearchQuery()" (ngModelChange)="onTimezoneSearch($event)" (focus)="openDropdown('pref-timezone')" (keydown)="onTimezoneKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle timezones" (click)="toggleDropdown('pref-timezone')">&#9662;</button></div>@if (openDropdownId() === 'pref-timezone') {<div class="combobox-menu" role="listbox">@for (tz of filteredTimezones(); track tz) {<button type="button" class="combobox-option" [class.selected]="timezoneId() === tz" [class.highlighted]="highlightedTimezoneIdx() === $index" (mouseenter)="highlightedTimezoneIdx.set($index)" (click)="pickTimezone(tz)"><span class="option-primary-label">{{ tz }}</span></button>}</div>}</div></div>
-<div class="user-setting-field"><label class="search-field-label" for="pref-theme">Theme</label><select id="pref-theme" class="dev-text-input user-setting-select" [ngModel]="theme()" (ngModelChange)="setTheme($event)"><option value="dark">Dark</option></select></div>
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-theme">Theme</label>
+            <select id="pref-theme" class="dev-text-input user-setting-select"
+              [ngModel]="theme()" (ngModelChange)="setTheme($event)" [disabled]="userSettingsSaving()">
+              <option value="platinum-feel">Platinum Feel (default)</option>
+              <option value="platinum-dark">Platinum Dark</option>
+              <option value="claude-spired">Claude-Spired</option>
+            </select>
+          </div>
+          <div class="user-setting-row">
+            <div>
+              <label for="pref-animations"><strong>Interface animations</strong></label>
+              <p class="panel-sub" id="pref-animations-description">
+                {{ prefersReducedMotion() ? 'Off because your device requests reduced motion.' : 'Controls page transitions and list movement in this browser.' }}
+              </p>
+            </div>
+            <label class="switch-control">
+              <input type="checkbox" id="pref-animations" aria-describedby="pref-animations-description"
+                [checked]="animationsEnabled()" [disabled]="prefersReducedMotion()"
+                (change)="setAnimationsEnabled($any($event.target).checked)">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
         </div>
 
+        @if (userSettingsError(); as message) {
+          <p class="queue-error-banner" role="alert">{{ message }}</p>
+        }
         <div class="modal-footer">
-          <button type="button" class="toolbar-btn" (click)="closeUserSettingsModal()">Cancel</button>
-          <button type="button" class="toolbar-btn primary" (click)="saveUserSettings()">Save Settings</button>
+          <button type="button" class="toolbar-btn" [disabled]="userSettingsSaving()" (click)="closeUserSettingsModal()">Cancel</button>
+          <button type="button" class="toolbar-btn primary" [disabled]="!canSaveUserSettings()" (click)="saveUserSettings()">
+            {{ userSettingsSaving() ? 'Saving…' : 'Save Settings' }}
+          </button>
         </div>
       </div>
     </div>
@@ -2117,7 +2159,7 @@
 
   @if (shortcutsModalOpen()) {
     <div class="modal-backdrop" (click)="closeShortcutsModal()">
-      <div class="admin-modal-card changelog-modal-card" (click)="$event.stopPropagation()">
+      <div class="admin-modal-card changelog-modal-card" animate.enter="proof-dialog-enter" (click)="$event.stopPropagation()">
         <div class="panel-header">
           <div>
             <p class="sheet-eyebrow">WORKSPACE REFERENCE</p>

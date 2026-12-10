@@ -65,7 +65,6 @@ public static class UserEndpoints
                 UserId = nextId,
                 NotificationsEnabled = true,
                 SoundEnabled = true,
-                Theme = "Dark",
                 HideOtherUsersProofs = false,
                 TimezoneId = "America/New_York",
                 DefaultProofMode = "standard",

@@ -23,6 +23,16 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource-variable/google-sans-flex",
+                "output": "licenses/google-sans-flex"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/@fontsource-variable/fira-code",
+                "output": "licenses/fira-code"
               }
             ],
             "styles": [

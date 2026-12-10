@@ -8,13 +8,14 @@ import { formatGitCommitMarkdown, renderChangelogMarkdown } from './proof-desk-c
 - ============================================================================
  */
 
-import { afterNextRender, Component, computed, effect, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
+import { afterNextRender, afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, HostListener, inject, Injector, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { completionBadge, HistorySort, ProofStateService } from '../services/proof-state.service';
 import { ExportService, SheetCopyFormat } from '../services/export.service';
 import { AppUser, ChangelogCategory, ClaudeModelPricingTier, ProofSummary, QueueJobItem, ReviewItem, UserRole } from '../models/api-contracts';
+import { ReorderMotionDirective } from './reorder-motion.directive';
 import {
   ActiveShortcut,
   formatShortcutKeyLabel,
@@ -50,13 +51,15 @@ const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
   'remaining-desc': 'Most fixes remaining',
   'remaining-asc': 'Least fixes remaining',
 };
+const MOTION_PREFERENCE_KEY = 'pd_animations_enabled';
 
 @Component({
   selector: 'app-proof-desk',
   standalone: true,
-  imports: [ChangelogModalComponent, CommonModule, FormsModule],
+  imports: [ChangelogModalComponent, CommonModule, FormsModule, ReorderMotionDirective],
   templateUrl: './proof-desk.component.html',
-  styleUrl: './proof-desk.component.css',
+  styleUrls: ['./proof-desk.component.css', './proof-desk.platinum.css'],
+  host: { '[attr.data-theme]': 'theme()', '[class.motion-off]': '!animationsEnabled()' },
 })
 export class ProofDeskComponent implements OnInit, OnDestroy {
   showBackToTop = signal(false);
@@ -69,13 +72,18 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   scrollToTop(): void {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: this.animationsEnabled() ? 'smooth' : 'auto' });
   }
   readonly state = inject(ProofStateService);
   private exporter = inject(ExportService);
   private elRef = inject(ElementRef);
   private injector = inject(Injector);
   private queueHistoryHeading = viewChild<ElementRef<HTMLHeadingElement>>('queueHistoryHeading');
+  private proofSheetElement = viewChild<ElementRef<HTMLElement>>('proofSheet');
+  private readonly reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  readonly prefersReducedMotion = signal(this.reducedMotionQuery?.matches ?? false);
+  private readonly motionPreference = signal(localStorage.getItem(MOTION_PREFERENCE_KEY) !== 'false');
+  readonly animationsEnabled = computed(() => this.motionPreference() && !this.prefersReducedMotion());
   readonly Math = Math;
   readonly availableRoles: UserRole[] = ['Admin', 'Executive', 'Proofreader', 'Designer', 'Viewer'];
   readonly changelogCategories: ChangelogCategory[] = ['Feature', 'Improvement', 'Bug Fix', 'Infrastructure'];
@@ -147,8 +155,11 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   userSettingsModalOpen = this.state.userSettingsModalOpen;
   notificationsEnabled = this.state.notificationsEnabled;
   soundEnabled = this.state.soundEnabled;
-  theme = computed(() => (this.state.theme() || 'dark').toLowerCase());
-  setTheme(val: string): void { this.state.theme.set((val || 'dark').toLowerCase()); }
+  theme = this.state.theme;
+  canSaveUserSettings = this.state.canSaveUserSettings;
+  userSettingsSaving = this.state.userSettingsSaving;
+  userSettingsError = this.state.userSettingsError;
+  setTheme(value: string): void { this.state.previewTheme(value); }
   timezoneId = this.state.timezoneId;
   defaultProofMode = this.state.defaultProofMode;
 
@@ -394,6 +405,30 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   retryingQueueIds = this.state.retryingQueueIds;
 
   constructor() {
+    const syncReducedMotion = (event: MediaQueryListEvent) => this.prefersReducedMotion.set(event.matches);
+    this.reducedMotionQuery?.addEventListener('change', syncReducedMotion);
+    inject(DestroyRef).onDestroy(() => this.reducedMotionQuery?.removeEventListener('change', syncReducedMotion));
+
+    // Opening another saved proof can reuse the sheet DOM; animate the swap without remounting it.
+    let previousSheet: HTMLElement | undefined;
+    let previousProofId: string | null = null;
+    afterRenderEffect({
+      write: (onCleanup) => {
+        const sheet = this.proofSheetElement()?.nativeElement;
+        const proofId = this.activeProofId();
+        const swapped = sheet && sheet === previousSheet && proofId && proofId !== previousProofId;
+        previousSheet = sheet;
+        previousProofId = proofId;
+        if (this.animationsEnabled() && swapped && typeof sheet.animate === 'function') {
+          const animation = sheet.animate(
+            [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
+            { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          );
+          onCleanup(() => animation.cancel());
+        }
+      },
+    });
+
     effect((onCleanup) => {
       const updateClock = () => this.state.queueNow.set(Date.now());
       updateClock();
@@ -473,8 +508,13 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.userSettingsModalOpen.set(true);
   }
 
+  setAnimationsEnabled(enabled: boolean): void {
+    this.motionPreference.set(enabled);
+    localStorage.setItem(MOTION_PREFERENCE_KEY, String(enabled));
+  }
+
   closeUserSettingsModal(): void {
-    this.userSettingsModalOpen.set(false);
+    this.state.closeUserSettings();
   }
 
   saveUserSettings(): void {
@@ -1334,7 +1374,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
     const colIdx = Math.max(0, Math.min(2, this.activeCheckboxCol()));
     this.focusShortcutCell(rows, nextIdx, colIdx);
-    rows[nextIdx]?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    rows[nextIdx]?.scrollIntoView?.({ block: 'nearest', behavior: this.animationsEnabled() ? 'smooth' : 'auto' });
   }
 
   /**

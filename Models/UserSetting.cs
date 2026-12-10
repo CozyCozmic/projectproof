@@ -1,17 +1,20 @@
-﻿using System;
+﻿// PURPOSE: Stores personal Proof Desk preferences and provides their default theme.
+using System;
 using System.Collections.Generic;
 
 namespace projectproof.Models;
 
 public partial class UserSetting
 {
+    public const string DefaultTheme = "platinum-feel";
+
     public int UserId { get; set; }
 
     public bool? NotificationsEnabled { get; set; }
 
     public bool? SoundEnabled { get; set; }
 
-    public string Theme { get; set; } = null!;
+    public string Theme { get; set; } = DefaultTheme;
 
     public bool HideOtherUsersProofs { get; set; }
 
