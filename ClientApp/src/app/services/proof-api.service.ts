@@ -18,7 +18,6 @@ import {
   PatchItemRequest,
   ProofDetailResponse,
   ProofMode,
-  ProofSession,
   ProofSummary,
   QueueJobItem,
   ReassignProofOwnerRequest,
@@ -32,18 +31,6 @@ export class ProofApiService {
 
   private base(apiEndpoint: string): string {
     return (apiEndpoint || 'http://localhost:5102').replace(/\/+$/, '');
-  }
-
-  getSession(apiEndpoint: string): Observable<ProofSession> {
-    return this.http.get<ProofSession>(`${this.base(apiEndpoint)}/api/session`, { withCredentials: true });
-  }
-
-  signOut(apiEndpoint: string, requestToken: string): Observable<void> {
-    return this.http.post<void>(`${this.base(apiEndpoint)}/api/session/sign-out`, {}, this.adminRequest(requestToken));
-  }
-
-  private adminRequest(requestToken: string) {
-    return { withCredentials: true, headers: { 'X-ProofDesk-CSRF': requestToken } };
   }
 
   // ==========================================================================
@@ -110,18 +97,16 @@ export class ProofApiService {
     apiEndpoint: string,
     proofId: string,
     payload: ReassignProofOwnerRequest,
-    requestToken: string,
   ): Observable<void> {
     return this.http.patch<void>(
       `${this.base(apiEndpoint)}/api/proofruns/${proofId}/owner`,
-      payload,
-      this.adminRequest(requestToken)
+      payload
     );
   }
 
   /** DELETE /api/proofruns/{id} â€” Deletes a proof run and its items from MySQL. */
-  deleteProof(apiEndpoint: string, id: string, requestToken: string): Observable<void> {
-    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/proofruns/${id}`, this.adminRequest(requestToken));
+  deleteProof(apiEndpoint: string, id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/proofruns/${id}`);
   }
 
   // ==========================================================================
@@ -158,13 +143,13 @@ export class ProofApiService {
   }
 
   /** DELETE /api/queue/{id} â€” Deletes a single queue entry from PROOF_QUEUE in MySQL. */
-  deleteQueueJob(apiEndpoint: string, queueId: number, requestToken: string): Observable<void> {
-    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}`, this.adminRequest(requestToken));
+  deleteQueueJob(apiEndpoint: string, queueId: number): Observable<void> {
+    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue/${queueId}`);
   }
 
   /** DELETE /api/queue â€” Admin: Halts and removes all rows from PROOF_QUEUE in MySQL. */
-  clearQueue(apiEndpoint: string, requestToken: string): Observable<void> {
-    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue`, this.adminRequest(requestToken));
+  clearQueue(apiEndpoint: string): Observable<void> {
+    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/queue`);
   }
 
   // ==========================================================================
@@ -177,18 +162,18 @@ export class ProofApiService {
   }
 
   /** POST /api/users â€” Creates a new user in APP_USER in MySQL. */
-  createUser(apiEndpoint: string, payload: { name: string; role: UserRole }, requestToken: string): Observable<AppUser> {
-    return this.http.post<AppUser>(`${this.base(apiEndpoint)}/api/users`, payload, this.adminRequest(requestToken));
+  createUser(apiEndpoint: string, payload: { name: string; role: UserRole }): Observable<AppUser> {
+    return this.http.post<AppUser>(`${this.base(apiEndpoint)}/api/users`, payload);
   }
 
   /** PUT /api/users/{id} â€” Updates user name or role in APP_USER in MySQL. */
-  updateUser(apiEndpoint: string, id: string, payload: { name?: string; role?: UserRole }, requestToken: string): Observable<void> {
-    return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${id}`, payload, this.adminRequest(requestToken));
+  updateUser(apiEndpoint: string, id: string, payload: { name?: string; role?: UserRole }): Observable<void> {
+    return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${id}`, payload);
   }
 
   /** DELETE /api/users/{id} â€” Deletes a user from APP_USER in MySQL. */
-  deleteUser(apiEndpoint: string, id: string, requestToken: string): Observable<void> {
-    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/users/${id}`, this.adminRequest(requestToken));
+  deleteUser(apiEndpoint: string, id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base(apiEndpoint)}/api/users/${id}`);
   }
 
   // ==========================================================================

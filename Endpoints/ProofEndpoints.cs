@@ -232,7 +232,7 @@ public static class ProofEndpoints
             }
 
             return Results.Ok();
-        }).RequireProofAdmin();
+        }).DisableAntiforgery();
 
         app.MapDelete("/api/proofruns/{id:int}", async (int id, AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
         {
@@ -254,6 +254,6 @@ public static class ProofEndpoints
             });
 
             return Results.NoContent();
-        }).RequireProofAdmin();
+        }).DisableAntiforgery();
     }
 }

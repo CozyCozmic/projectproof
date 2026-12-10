@@ -36,7 +36,7 @@ builder.Services.AddHostedService<QueueBackgroundWorker>();
 builder.Services.AddHostedService<TemporaryStorageCleaner>();
 builder.Services.AddCors();
 builder.Services.AddSignalR();
-var microsoftSignIn = builder.AddProofAdminAccess();
+builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<PDFPageReader>();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
@@ -49,21 +49,11 @@ var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors(policy =>
-{
-    if (microsoftSignIn)
-    {
-        var origins = app.Configuration.GetSection("Authentication:AllowedOrigins").Get<string[]>() ?? [];
-        policy.WithOrigins(origins);
-    }
-    else
-    {
-        policy.SetIsOriginAllowed(_ => true);
-    }
-
-    policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials();
-});
-app.UseAuthentication();
-app.UseAuthorization();
+    policy
+        .SetIsOriginAllowed(_ => true)
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials());
 app.UseAntiforgery();
 app.MapHub<ProofSyncHub>("/hubs/proofsync");
 
@@ -75,7 +65,6 @@ app.MapQueueEndpoints();
 app.MapSettingsEndpoints();
 //register main /user/ endpoints.
 app.MapUserEndpoints();
-app.MapProofAdminAccess(microsoftSignIn);
 //register all /api/changelog endpoints
 app.MapChangelogEndpoints();
 

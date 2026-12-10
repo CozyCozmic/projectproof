@@ -47,6 +47,8 @@ const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
   newest: 'Newest first',
   'completion-asc': 'Completion: low to high',
   'completion-desc': 'Completion: high to low',
+  'remaining-desc': 'Most fixes remaining',
+  'remaining-asc': 'Least fixes remaining',
 };
 
 @Component({
@@ -211,6 +213,18 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   updatePdfSizeMaxMb = (v: number) => this.state.updatePdfSizeMaxMb(v);
   updatePageCountMax = (v: number) => this.state.updatePageCountMax(v);
   isCurrentUserOverTokenLimit = this.state.isCurrentUserOverTokenLimit;
+  readonly dailyTokenNotice = computed(() => {
+    const cap = this.state.maxTokensPerUser();
+    if (cap <= 0 || this.state.isAdmin()) return { kind: 'unlimited', text: 'No Token Limit' };
+    const used = this.currentUserTokensUsed();
+    const usage = `${used.toLocaleString()} / ${cap.toLocaleString()} tokens today`;
+    if (this.isCurrentUserOverTokenLimit()) return { kind: 'reached', text: `Daily token limit reached · ${usage}` };
+
+    const percent = (used * 100) / cap;
+    return percent >= 80
+      ? { kind: 'near', text: `${Math.floor(percent)}% of your daily tokens used · ${usage}` }
+      : null;
+  });
 
   timezoneSearchQuery = signal<string>('');
   highlightedTimezoneIdx = signal<number>(0);
@@ -324,10 +338,6 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   canViewDashboard = this.state.canViewDashboard;
   canRunProofs = this.state.canRunProofs;
   canEditCheckboxes = this.state.canEditCheckboxes;
-  canDeleteProofs = this.state.canDeleteProofs;
-  session = this.state.session;
-  microsoftSignInUrl = computed(() => `${this.apiEndpoint().replace(/\/+$/, '')}/api/session/sign-in`);
-  signOut = () => this.state.signOut();
 
   selectedFiles = this.state.selectedFiles;
   isDragging = this.state.isDragging;
@@ -347,6 +357,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   reassignTargetUserId = this.state.reassignTargetUserId;
 
   activeProofId = this.state.activeProofId;
+  recentProofs = this.state.recentProofs;
   activeProofTimestamp = this.state.activeProofTimestamp;
   proofResult = this.state.proofResult;
   rawJsonDump = this.state.rawJsonDump;
@@ -358,6 +369,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   historyScope = this.state.historyScope;
   historyPageSize = this.state.historyPageSize;
   historySort = this.state.historySort;
+  historyNeedsFixes = this.state.historyNeedsFixes;
   historySortLabel = computed(() => HISTORY_SORT_LABELS[this.historySort()]);
   completionBadge = completionBadge;
   selectedProofIds = this.state.selectedProofIds;
@@ -383,8 +395,6 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
   constructor() {
     effect((onCleanup) => {
-      this.dismissTooltip();
-      if (this.activeView() === 'workspace') return;
       const updateClock = () => this.state.queueNow.set(Date.now());
       updateClock();
       const clock = setInterval(updateClock, 15_000);
@@ -1069,6 +1079,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     this.historyFilterUser.set(user);
     this.historyFilterMode = '';
     this.historyFilterClient = '';
+    this.historyNeedsFixes.set(false);
     this.historyPageSize.set(0);
     this.clearHistorySelection();
     this.setView('queue');
@@ -1283,16 +1294,21 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     });
   }
 
-  /**
-   * Syncs .shortcut-active-row and .shortcut-active-cell highlight classes onto the DOM table.
-   */
-  private syncShortcutHighlight(rows: HTMLElement[], rowIdx: number, colIdx: number): void {
+  /** Keeps focus with the highlight, even when saving temporarily disables the checkbox. */
+  private focusShortcutCell(rows: HTMLElement[], rowIdx: number, colIdx: number): void {
+    this.activeCorrectionRow = rows[rowIdx];
+    this.activeCheckboxCol.set(colIdx);
     rows.forEach((row, rIdx) => {
       const isRowActive = rIdx === rowIdx;
       row.classList.toggle('shortcut-active-row', isRowActive);
-      const checkCells = Array.from(row.querySelectorAll('td.col-check')) as HTMLElement[];
+      const checkCells = row.querySelectorAll<HTMLElement>('td.col-check');
       checkCells.forEach((cell, cIdx) => {
-        cell.classList.toggle('shortcut-active-cell', isRowActive && cIdx === colIdx);
+        const active = isRowActive && cIdx === colIdx;
+        cell.classList.toggle('shortcut-active-cell', active);
+        if (active) {
+          cell.tabIndex = -1;
+          cell.focus({ preventScroll: true });
+        }
       });
     });
   }
@@ -1317,9 +1333,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
         : Math.max(0, Math.min(rows.length - 1, current + delta));
 
     const colIdx = Math.max(0, Math.min(2, this.activeCheckboxCol()));
-    this.activeCorrectionRow = rows[nextIdx];
-    this.activeCheckboxCol.set(colIdx);
-    this.syncShortcutHighlight(rows, nextIdx, colIdx);
+    this.focusShortcutCell(rows, nextIdx, colIdx);
     rows[nextIdx]?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -1336,9 +1350,7 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
 
     const rowIdx = this.activeCorrectionRow ? Math.max(0, rows.indexOf(this.activeCorrectionRow)) : 0;
     const nextCol = Math.max(0, Math.min(2, this.activeCheckboxCol() + delta));
-    this.activeCorrectionRow = rows[rowIdx];
-    this.activeCheckboxCol.set(nextCol);
-    this.syncShortcutHighlight(rows, rowIdx, nextCol);
+    this.focusShortcutCell(rows, rowIdx, nextCol);
   }
 
   /**
@@ -1370,7 +1382,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     }
 
     if (event.key === 'Escape') this.dismissTooltip();
-    if (isTypingInInput(event.target) || this.openDropdownId()) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const correctionCheckbox = target?.matches('.corrections-table input.team-checkbox');
+    if ((isTypingInInput(event.target) && !correctionCheckbox) || this.openDropdownId()) return;
 
     const openMenuKeys = this.activeShortcuts().find((s) => s.id === 'openShortcutsModal')?.keys ?? ['?'];
     if (openMenuKeys.includes(event.key)) {
@@ -1389,6 +1403,8 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
       this.focusQueueSearchInput();
       return;
     }
+
+    if (this.hasAnyOpenOverlay()) return;
 
     const nextKeys = this.activeShortcuts().find((s) => s.id === 'nextCorrection')?.keys ?? ['j', 'ArrowDown'];
     if (nextKeys.includes(event.key)) {
@@ -1419,11 +1435,10 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
     }
 
     const toggleKeys = this.activeShortcuts().find((s) => s.id === 'toggleSelectedCheckbox')?.keys ?? [' ', 'Enter'];
-    const target = event.target instanceof Element ? event.target : null;
-    if (toggleKeys.includes(event.key) && this.activeCorrectionRow?.isConnected && !this.hasAnyOpenOverlay() &&
+    if (toggleKeys.includes(event.key) && this.activeCorrectionRow?.isConnected &&
         !target?.closest('button, input, select, a, textarea')) {
       event.preventDefault();
-      this.toggleHighlightedCheckbox();
+      if (!event.repeat) this.toggleHighlightedCheckbox();
     }
   }
 

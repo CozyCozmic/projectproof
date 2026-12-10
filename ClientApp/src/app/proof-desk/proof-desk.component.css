@@ -312,6 +312,62 @@
   box-sizing: border-box;
 }
 
+.recent-proofs {
+  margin-bottom: 1rem;
+}
+
+.recent-proofs h2 {
+  margin: 0 0 0.4rem;
+  color: #c9d1d9;
+  font-size: 0.8rem;
+}
+
+.recent-proof-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.recent-proof-chip {
+  flex: 1 1 7.5rem;
+  min-width: 0;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-proof-chip:hover,
+.recent-proof-chip[aria-current="true"],
+.toolbar-btn.history-needs-fixes[aria-pressed="true"] {
+  border-color: #58a6ff;
+  background: #172a42;
+  color: #e6edf3;
+}
+
+.recent-proof-title,
+.recent-proof-detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-proof-detail,
+.recent-proofs-empty {
+  color: #8b949e;
+  font-size: 0.75rem;
+}
+
+.recent-proofs-empty {
+  margin: 0;
+}
+
 /* ==========================================================================
    4. SIDEBAR CONTROLS: PROOF MODE TABS, FILE DROP ZONE & RUN BUTTON
    ========================================================================== */
@@ -1956,6 +2012,21 @@ pre {
   border-radius: 6px;
 }
 
+.daily-token-notice {
+  margin: -0.75rem 0;
+  color: #8b949e;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.daily-token-notice.near {
+  color: #e3b341;
+}
+
+.daily-token-notice.reached {
+  color: #ffa198;
+}
+
 .dismiss-warn-btn {
   background: transparent;
   border: none;
@@ -2305,6 +2376,11 @@ pre {
 .queue-section-block{margin-bottom:1.25rem;width:100%}
 .queue-section-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-bottom:.65rem}
 .history-controls-row{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+
+.history-controls-row.sidebar-history-controls {
+  display: flex;
+  margin-top: 0.55rem;
+}
 .queue-history-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

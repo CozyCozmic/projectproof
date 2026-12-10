@@ -64,6 +64,7 @@ public static class HelperMethods
             proofNumber = run.ProofNum?.ToString() ?? "1",
             fileSizeMb = FormatBytesToMb(run.FileSizeBytes),
             createdAtUtc = AsUtc(run.CreatedAtUtc),
+            submittingUserId = run.SubmittingUserId.ToString(),
             createdByUser = run.SubmittingUser?.DisplayName ?? "Unassigned",
             timeElapsedMs = (long)(run.TimeElapsed ?? 0),
             status = items.Count > 0 && fixedCount == items.Count ? "Done" : "In Progress",
@@ -97,7 +98,14 @@ public static class HelperMethods
         if (Regex.IsMatch(why, @"\b(?:spaces?|spacing|whitespace|indentation)\b", ignoreCase)
             || problem != correction && Regex.Replace(problem, @"\s+", "") == Regex.Replace(correction, @"\s+", ""))
             return "Stray whitespace";
-        return "Other";
+        // Prefer exact text comparisons before relying on the model's explanation.
+        if (problem != correction && string.Equals(problem, correction, StringComparison.OrdinalIgnoreCase))
+            return "Capitalization";
+        if (problem != correction && Regex.Replace(problem, @"\p{P}", "") == Regex.Replace(correction, @"\p{P}", ""))
+            return "Punctuation";
+        if (Regex.IsMatch(why, @"\b(?:misspell(?:ed|ing|ings)?|spelling (?:error|mistake|correction)|typos?)\b", ignoreCase))
+            return "Spelling & typos";
+        return "Other corrections";
     }
 
     private static string StripAccents(string text) =>

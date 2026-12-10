@@ -2,7 +2,7 @@
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChangelogItem, ProofDetailResponse, ProofFormat, ProofSession, ProofSummary, QueueJobItem } from '../models/api-contracts';
+import { ChangelogItem, ProofDetailResponse, ProofFormat, ProofSummary, QueueJobItem } from '../models/api-contracts';
 import { ProofApiService } from './proof-api.service';
 import { completionBadge, ProofStateService } from './proof-state.service';
 import { ProofSyncService } from './proof-sync.service';
@@ -324,6 +324,18 @@ describe('ProofStateService history and sheet removal', () => {
     expect(state.filteredHistory().map(({ id }) => id)).toEqual(['11']);
     expect(state.filteredHistoryEntries().map(({ id }) => id)).toEqual(['11', '10', '12']);
 
+    const mostlyFixed = { ...proof, id: '13', fixedCount: 94, totalCount: 100 };
+    state.proofHistory.set([proof, second, done, mostlyFixed]);
+    state.historySort.set('remaining-desc');
+    state.historyNeedsFixes.set(true);
+    expect(state.filteredHistory().map(({ id }) => id)).toEqual(['13']);
+    expect(state.filteredHistoryEntries().map(({ id }) => id)).toEqual(['13', '11', '10']);
+    state.historySort.set('remaining-asc');
+    expect(state.filteredHistory().map(({ id }) => id)).toEqual(['10']);
+    expect(state.filteredHistoryEntries().map(({ id }) => id)).toEqual(['10', '11', '13']);
+    state.searchQuery.set('Second');
+    expect(state.filteredHistory().map(({ id }) => id)).toEqual(['11']);
+
     const counts = [0, 33, 34, 66, 67, 99, 100];
     expect(counts.map((fixedCount) => completionBadge({ ...proof, fixedCount, totalCount: 100 })))
       .toEqual(['completion-low', 'completion-low', 'completion-mid', 'completion-mid', 'completion-high', 'completion-high', 'done']);
@@ -331,20 +343,102 @@ describe('ProofStateService history and sheet removal', () => {
     expect(completionBadge({ ...proof, fixedCount: 999, totalCount: 1000 })).toBe('completion-high');
   });
 
-  it('requires verified admin access and clears only the deleted or manually dismissed sheet', () => {
-    const proofDeleted$ = new Subject<string>();
-    const session$ = new BehaviorSubject<ProofSession>({
-      microsoftSignInAvailable: true, signedIn: true, isAdmin: false, requestToken: 'token',
+  it('counts daily tokens by uploader ID even when two users have the same display name', () => {
+    const today = new Date(2026, 11, 4, 12);
+    const yesterday = new Date(2026, 11, 3, 12);
+    const createdAtUtc = today.toISOString();
+    const row = { ...proof, createdAtUtc, createdByUser: 'Shared name' };
+    const getProofs = () => of([
+      { ...row, id: '1', submittingUserId: 1, inputTokens: 11_000 },
+      { ...row, id: '2', submittingUserId: '2', outputTokens: 500 },
+      { ...row, id: '3', inputTokens: 12_000 },
+      { ...row, id: '4', submittingUserId: '2', inputTokens: 13_000, createdAtUtc: yesterday.toISOString() },
+    ]);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ProofApiService, useValue: { getProofs } },
+        { provide: ProofSyncService, useValue: {} },
+      ],
     });
+    const state = TestBed.inject(ProofStateService);
+    const submitter = {
+      id: '1', name: 'Shared name', role: 'Proofreader' as const, active: true, createdAtUtc,
+      proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+    };
+    state.users.set([submitter, { ...submitter, id: '2' }, { ...submitter, id: '3', name: 'Admin', role: 'Admin' }]);
+    state.queueNow.set(today.getTime());
+    state.maxTokensPerUser.set(10_000);
+    state.loadHistory();
+    state.selectedUserId.set('2');
+    expect(state.currentUserTokensUsed()).toBe(500);
+    expect(state.isCurrentUserOverTokenLimit()).toBe(false);
+    state.selectedUserId.set('1');
+    expect(state.currentUserTokensUsed()).toBe(11_000);
+    expect(state.isCurrentUserOverTokenLimit()).toBe(true);
+  });
+
+  it('remembers five distinct successful opens per user and prunes an unavailable proof', () => {
+    const endpoint = 'https://recent-proofs.test';
+    const key = `pd_recent_proofs:${encodeURIComponent(endpoint)}:alex`;
+    const getProofById = vi.fn((_: string, id: string) => of({ ...details, id }));
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ProofApiService, useValue: { getProofById, getProofs: () => of([]) } },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    const alex = {
+      id: 'alex', name: 'Alex', role: 'Designer' as const, active: true,
+      createdAtUtc: proof.createdAtUtc, proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+    };
+    const sam = { ...alex, id: 'sam', name: 'Sam' };
+
+    try {
+      state.apiEndpoint.set(endpoint);
+      state.users.set([alex, sam]);
+      state.selectedUserId.set(alex.id);
+      for (const id of ['1', '2', '3', '4', '5']) {
+        state.selectHistoryItem({ ...proof, id });
+      }
+      state.openRecentProof(state.recentProofs()[4]);
+      expect(state.recentProofs().map(({ id }) => id)).toEqual(['5', '4', '3', '2', '1']);
+      state.selectHistoryItem({ ...proof, id: '6' });
+      expect(state.recentProofs().map(({ id }) => id)).toEqual(['6', '5', '4', '3', '1']);
+
+      state.selectedUserId.set(sam.id);
+      expect(state.recentProofs()).toEqual([]);
+      state.selectedUserId.set(alex.id);
+      expect(state.recentProofs()[4]).toEqual({ id: '1', title: 'Menu', detail: 'Job #101 · Proof 1', views: 2 });
+
+      const reloaded = TestBed.runInInjectionContext(() => new ProofStateService());
+      reloaded.apiEndpoint.set(endpoint);
+      reloaded.users.set([alex, sam]);
+      reloaded.selectedUserId.set(alex.id);
+      expect(reloaded.recentProofs().map(({ id }) => id)).toEqual(['6', '5', '4', '3', '1']);
+
+      getProofById.mockReturnValueOnce(throwError(() => ({ status: 404 })));
+      reloaded.openRecentProof(reloaded.recentProofs()[0]);
+      expect(reloaded.recentProofs().map(({ id }) => id)).toEqual(['5', '4', '3', '1']);
+      expect(reloaded.activeProofId()).toBeNull();
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('uses the selected local role for admin actions and clears only the deleted or dismissed sheet', () => {
+    const proofDeleted$ = new Subject<string>();
     const pending = new Subject<ProofDetailResponse>();
     const deletion = new Subject<void>();
     let saved = [proof, second];
     const getProofById = vi.fn((_: string, id: string) => of({ ...details, id }));
     const deleteProof = vi.fn(() => deletion);
+    const deleteQueueJob = vi.fn(() => of(undefined));
+    const updateUser = vi.fn(() => of(undefined));
     TestBed.configureTestingModule({
       providers: [
         { provide: ProofApiService, useValue: {
-          getProofById, deleteProof, getSession: () => session$, getProofs: () => of(saved),
+          getProofById, deleteProof, deleteQueueJob, updateUser, getProofs: () => of(saved),
           getSettings: () => of(null), getUsers: () => of([]), getQueue: () => of([]), getChangelog: () => of([]),
         } },
         { provide: ProofSyncService, useValue: {
@@ -356,15 +450,40 @@ describe('ProofStateService history and sheet removal', () => {
     const state = TestBed.inject(ProofStateService);
     state.init();
     try {
+      const localAdmin = {
+        id: 'local-admin', name: 'Admin', role: 'Admin' as const, active: true, createdAtUtc: proof.createdAtUtc,
+        proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+      };
+      const reader = { ...localAdmin, id: 'reader', name: 'Reader', role: 'Proofreader' as const };
+      state.users.set([localAdmin, reader]);
+      state.selectedUserId.set(reader.id);
       state.selectHistoryItem(proof);
       state.selectedProofIds.set([proof.id]);
       state.deleteSelectedProofs();
+      state.updateUserRole(reader.id, 'Viewer');
       expect(deleteProof).not.toHaveBeenCalled();
+      expect(updateUser).not.toHaveBeenCalled();
       expect(state.activeProofId()).toBe(proof.id);
 
-      session$.next({ ...session$.value, isAdmin: true });
+      const failedJob: QueueJobItem = {
+        id: 'db-q-47', fileName: 'benchmark.pdf', mode: 'standard', status: 'failed',
+        stageLabel: 'Failed', progressPct: 15, submittedBy: 'Admin', createdAtUtc: proof.createdAtUtc,
+      };
+      state.queueJobs.set([failedJob]);
+      state.openJobSettingsModal(failedJob);
+      expect(state.editingQueueJob()).toBeNull();
+      state.selectedUserId.set(localAdmin.id);
+      state.updateUserRole(reader.id, 'Viewer');
+      expect(updateUser).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), reader.id, { role: 'Viewer' });
+      expect(state.users().find((user) => user.id === reader.id)?.role).toBe('Viewer');
+      state.openJobSettingsModal(failedJob);
+      expect(state.editingQueueJob()).toBe(failedJob);
+      state.deleteEditingQueueJob();
+      expect(deleteQueueJob).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), 47);
+      expect(state.queueJobs()).toEqual([]);
+
       state.deleteSelectedProofs();
-      expect(deleteProof).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), proof.id, 'token');
+      expect(deleteProof).toHaveBeenCalledExactlyOnceWith(state.apiEndpoint(), proof.id);
       expect(state.proofResult()).not.toBeNull();
       saved = [second];
       deletion.next();

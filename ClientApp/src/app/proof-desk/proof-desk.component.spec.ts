@@ -267,7 +267,8 @@ describe('ProofDeskComponent output and checklist controls', () => {
     myJobs.click();
     await fixture.whenStable();
     expect(state.selectedProofIds()).toEqual([dinner.id]);
-    expect(toolbar.textContent).not.toContain('Delete Selected');
+    expect(toolbar.textContent).toContain('Delete Selected (1)');
+    expect(desk.querySelector('.history-row-actions')?.textContent).toContain('Settings');
     const clear = [...toolbar.querySelectorAll('button')].find((button) => button.textContent?.includes('Clear (1)'))!;
     clear.click();
     await fixture.whenStable();
@@ -460,6 +461,38 @@ describe('ProofDeskComponent output and checklist controls', () => {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
       else Reflect.deleteProperty(navigator, 'clipboard');
     }
+  });
+
+  it('toggles the highlighted checkbox with Space after arrow navigation from outside the sheet', async () => {
+    const patchProofItem = vi.fn(() => of(undefined));
+    const { fixture, state, desk } = createDesk({ patchProofItem, getProofs: () => of([]) });
+    state.activeProofId.set(proof.id);
+    state.proofResult.set(result);
+    await fixture.whenStable();
+
+    const press = (key: string, repeat = false) => {
+      const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event;
+    };
+
+    [...desk.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Clear Sheet')!.focus();
+    press('ArrowDown');
+    press('ArrowRight');
+    expect(document.activeElement).toBe(desk.querySelector('.shortcut-active-cell'));
+    expect(press(' ').defaultPrevented).toBe(true);
+    press(' ', true);
+    expect(patchProofItem).toHaveBeenCalledExactlyOnceWith(
+      state.apiEndpoint(), proof.id, expect.objectContaining({ itemId: 42, check2: true }),
+    );
+    await fixture.whenStable();
+
+    (document.activeElement as HTMLElement).blur();
+    press('ArrowDown');
+    expect(press(' ').defaultPrevented).toBe(true);
+    expect(patchProofItem).toHaveBeenLastCalledWith(
+      state.apiEndpoint(), proof.id, expect.objectContaining({ itemId: 43, check2: false }),
+    );
   });
 
   it('asks before resetting the saved proof', async () => {

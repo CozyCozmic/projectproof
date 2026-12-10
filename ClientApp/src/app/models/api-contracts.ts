@@ -60,6 +60,7 @@ export interface ProofSummary {
   projectName: string;
   proofNumber?: string;
   createdAtUtc: string;
+  submittingUserId?: string;
   createdByUser?: string;
   timeElapsedMs: number;
   status: 'Done' | 'In Progress';
@@ -175,10 +176,4 @@ export interface UserSettingsPayload {
   hideOtherUsersProofs: boolean;
   timezoneId: string;
   defaultProofMode: ProofMode;
-}
-export interface ProofSession {
-  microsoftSignInAvailable: boolean;
-  signedIn: boolean;
-  isAdmin: boolean;
-  requestToken: string | null;
 }

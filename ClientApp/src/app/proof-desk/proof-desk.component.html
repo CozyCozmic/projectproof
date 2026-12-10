@@ -107,11 +107,6 @@
         </div>
 
         <div class="header-actions">
-          @if (session()?.signedIn) {
-            <button type="button" class="toolbar-btn" (click)="signOut()">Sign out</button>
-          } @else if (session()?.microsoftSignInAvailable) {
-            <a class="toolbar-btn" [href]="microsoftSignInUrl()">Sign in with Microsoft</a>
-          }
           <!-- 1. Searchable Type-Ahead Active User Combobox -->
           <div class="custom-combobox header-user-box">
             <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
@@ -243,12 +238,18 @@
           @if (selectedFiles().length > 0) {<div class="staged-file-list" (click)="$event.stopPropagation()">@for (file of selectedFiles(); track $index) {<div class="staged-file-chip"><span class="staged-ext-badge">{{ getFileExtBadge(file.name) }}</span><span class="staged-file-name" [title]="file.name">{{ file.name }}</span><span class="staged-file-size">{{ (file.size / 1024 / 1024).toFixed(2) }} MB</span><button type="button" class="staged-remove-btn" title="Remove file" aria-label="Remove file" (click)="removeStagedFile($index, $event)">&times;</button></div>}</div>}
         </div>
 
-        <!-- Overload / Daily Token Limit Warning Banner -->
+        <!-- Upload warnings and daily token allowance -->
         @if (limitWarning(); as warn) {
           <div class="limit-warning-box">
             <span>{{ warn }}</span>
             <button type="button" class="dismiss-warn-btn" (click)="limitWarning.set(null)">&times;</button>
           </div>
+        }
+        @if (dailyTokenNotice(); as notice) {
+          <p class="daily-token-notice" [class.near]="notice.kind === 'near'" [class.reached]="notice.kind === 'reached'" role="status">
+            @if (notice.kind === 'unlimited') { <span aria-hidden="true">✓</span> }
+            {{ notice.text }}
+          </p>
         }
 
         <!-- Execution Action Button (Role & Daily Token-Limit Gated) -->
@@ -294,7 +295,10 @@
               (ngModelChange)="searchQuery.set($event)"
             />
           </div>
-          <ng-container *ngTemplateOutlet="historySortMenu" />
+          <div class="history-controls-row sidebar-history-controls">
+            <ng-container *ngTemplateOutlet="historySortMenu" />
+            <ng-container *ngTemplateOutlet="historyNeedsFixesButton" />
+          </div>
 
           <div class="history-list">
             @for (item of filteredHistory(); track item.id) {
@@ -315,7 +319,7 @@
                 </div>
               </button>
             } @empty {
-              <p class="empty-history-msg">No proofs in queue match your search.</p>
+              <p class="empty-history-msg">No proofs match your filters.</p>
             }
           </div>
         </div>
@@ -323,6 +327,28 @@
 
       <!-- RIGHT CONTENT AREA -->
       <main class="content-area">
+        <section class="recent-proofs" aria-labelledby="recent-proofs-heading">
+          <h2 id="recent-proofs-heading">Recently Viewed</h2>
+          <div class="recent-proof-chips">
+            @for (proof of recentProofs(); track proof.id) {
+              <button
+                type="button"
+                class="recent-proof-chip"
+                [attr.aria-current]="activeProofId() === proof.id ? 'true' : null"
+                [title]="proof.detail ? proof.title + ' · ' + proof.detail : proof.title"
+                (click)="state.openRecentProof(proof)"
+              >
+                <span class="recent-proof-title">{{ proof.title }}</span>
+                @if (proof.detail) {
+                  <span class="recent-proof-detail">{{ proof.detail }}</span>
+                }
+              </button>
+            } @empty {
+              <p class="recent-proofs-empty">No recently viewed</p>
+            }
+          </div>
+        </section>
+
         @if (!proofResult() && !isLoading()) {
           <section class="instructions">
             <p class="section-badge">How it works</p>
@@ -395,7 +421,7 @@
                 <ng-container *ngTemplateOutlet="searchableMenu; context: {
                   id: 'copy-sheet', label: 'Copy Sheet', description: 'Copy the whole sheet, including hidden rows.'
                 }" />
-                @if (canDeleteProofs()) {
+                @if (isAdmin()) {
                   <button type="button" class="toolbar-btn danger" data-tooltip="Delete this saved proof." (click)="deleteCurrentProof()">
                     Delete
                   </button>
@@ -877,7 +903,7 @@
           <button type="button" class="toolbar-btn" data-tooltip="Fetch the latest job status from the server." (click)="fetchBackendQueue()">
             Refresh Queue
           </button>
-          @if (canDeleteProofs()) {
+          @if (isAdmin()) {
             <button
               type="button"
               class="toolbar-btn danger"
@@ -953,7 +979,7 @@
                     <span class="status-badge progress">{{ job.stageLabel }}</span>
                   }
 
-                  @if (canDeleteProofs()) {
+                  @if (isAdmin()) {
                     <button
                       type="button"
                       class="toolbar-btn"
@@ -1040,10 +1066,11 @@
               description: 'Choose how many matching proofs to show.'
             }" />
             <ng-container *ngTemplateOutlet="historySortMenu" />
+            <ng-container *ngTemplateOutlet="historyNeedsFixesButton" />
             <ng-container *ngTemplateOutlet="searchableMenu; context: {
               id: 'history-export', label: 'Export', description: 'Download a history CSV or print a proof report.', disabled: !historyExportRows.length
             }" />
-            @if (canDeleteProofs() && selectedProofIds().length > 0) {
+            @if (isAdmin() && selectedProofIds().length > 0) {
               <button type="button" class="toolbar-btn danger" data-tooltip="Delete the selected saved proofs." (click)="deleteSelectedProofs()">
                 Delete Selected ({{ selectedProofIds().length }})
               </button>
@@ -1089,8 +1116,8 @@
                   </div>
                 </div>
                 <div class="queue-card-actions history-row-actions" (click)="$event.stopPropagation()">
-                  @if (canDeleteProofs()) {
-                    <button type="button" class="toolbar-btn" data-tooltip="Open ownership and job settings." (click)="openHistorySettings(item, $event)">
+                  @if (isAdmin()) {
+                    <button type="button" class="toolbar-btn" data-tooltip="Open job settings." (click)="openHistorySettings(item, $event)">
                       &#9881; Settings
                     </button>
                   }
@@ -1108,7 +1135,7 @@
 
 
       <!-- ADMIN JOB SETTINGS POP-UP MODAL -->
-      @if (editingQueueJob(); as targetJob) {
+      @if (isAdmin() && editingQueueJob(); as targetJob) {
         <div class="modal-backdrop" (click)="closeJobSettingsModal()">
           <div class="admin-modal-card" (click)="$event.stopPropagation()">
             <div class="panel-header">
@@ -1189,7 +1216,7 @@
                 class="toolbar-btn danger"
                 (click)="deleteEditingQueueJob()"
               >
-                Delete Job
+                {{ targetJob.id.startsWith('hist-') ? 'Delete Proof' : 'Delete Job' }}
               </button>
               <div style="display: flex; gap: 0.55rem;">
                 <button type="button" class="toolbar-btn" (click)="closeJobSettingsModal()">Cancel</button>
@@ -1454,6 +1481,7 @@
                 <li class="panel-sub">No classified corrections in this date range.</li>
               }
             </ul>
+            <p class="panel-sub">“Other corrections” are proof corrections that didn’t match a named category.</p>
             <p class="panel-sub">Categories are estimated from saved corrections. Items flagged as hallucinated are excluded.</p>
             <p class="panel-sub">Cost estimates use the selected {{ activePricingRates().label.split(' (')[0] }} rates.</p>
           </section>
@@ -1563,7 +1591,7 @@
             <button
               type="button"
               class="toolbar-btn primary"
-              [disabled]="!canDeleteProofs() || !newUserName().trim()"
+               [disabled]="!isAdmin() || !newUserName().trim()"
               (click)="addUser()"
             >
               + Add User
@@ -1607,7 +1635,7 @@
                         <button
                           type="button"
                             class="combobox-trigger-btn compact"
-                            [disabled]="!canDeleteProofs()"
+                           [disabled]="!isAdmin()"
                           [class.open]="openDropdownId() === 'user-role-' + u.id"
                           (click)="toggleDropdown('user-role-' + u.id)"
                         >
@@ -1645,7 +1673,7 @@
                         <button
                           type="button"
                           class="toolbar-btn"
-                          [disabled]="!canDeleteProofs()"
+                           [disabled]="!isAdmin()"
                           (click)="toggleUserAccess(u.id)"
                         >
                           {{ u.active ? 'Suspend' : 'Enable' }}
@@ -1653,7 +1681,7 @@
                         <button
                           type="button"
                           class="toolbar-btn danger"
-                          [disabled]="!canDeleteProofs()"
+                           [disabled]="!isAdmin()"
                           (click)="deleteUser(u.id)"
                         >
                           Delete
@@ -2148,8 +2176,15 @@
   <ng-template #historySortMenu>
     <ng-container *ngTemplateOutlet="searchableMenu; context: {
       id: 'history-sort', label: 'Sort: ' + historySortLabel(), name: 'Sort proof history',
-      description: 'Sort history by date or the percentage of corrections fixed.'
+      description: 'Sort history by date, percentage fixed, or number of fixes remaining.'
     }" />
+  </ng-template>
+
+  <ng-template #historyNeedsFixesButton>
+    <button type="button" class="toolbar-btn history-needs-fixes"
+      [attr.aria-pressed]="historyNeedsFixes()"
+      (click)="historyNeedsFixes.set(!historyNeedsFixes())"
+    >Needs fixes</button>
   </ng-template>
 
   <ng-template #historyCompletionBadge let-proof>

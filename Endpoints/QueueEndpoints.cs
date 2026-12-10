@@ -215,7 +215,7 @@ public static class QueueEndpoints
             });
 
             return Results.NoContent();
-        }).RequireProofAdmin();
+        }).DisableAntiforgery();
 
         app.MapDelete("/api/queue", async (AppDbContext db, IHubContext<ProofSyncHub> hubContext) =>
         {
@@ -232,6 +232,6 @@ public static class QueueEndpoints
             });
 
             return Results.NoContent();
-        }).RequireProofAdmin();
+        }).DisableAntiforgery();
     }
 }
