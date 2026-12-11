@@ -20,7 +20,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { ProofSummary, ReviewItem } from '../models/api-contracts';
-import { MenuOption } from '../proof-desk/proof-desk.constants';
+import { formatProofModeLabel, MenuOption, normalizeProofModeKey } from '../proof-desk/proof-desk.constants';
 import { ReorderMotionDirective } from '../proof-desk/reorder-motion.directive';
 import { isTypingInInput, resolveActiveShortcuts } from '../proof-desk/shortcuts.config';
 import { ExportService, SheetCopyFormat } from '../services/export.service';
@@ -37,6 +37,8 @@ type SheetMenu = 'sheet-export' | 'copy-sheet';
 })
 export class ProofDeskWorkspaceComponent implements OnInit, OnDestroy {
   readonly state = inject(ProofStateService);
+  readonly modeLabel = formatProofModeLabel;
+  readonly modeKey = normalizeProofModeKey;
   private exporter = inject(ExportService);
   private route = inject(ActivatedRoute);
   private elRef = inject(ElementRef);

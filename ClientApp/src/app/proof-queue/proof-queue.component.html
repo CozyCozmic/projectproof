@@ -139,7 +139,7 @@
                 @if (job.jobNumber) {
                   <span class="role-chip">Job #{{ job.jobNumber }}</span>
                 }
-                <span class="mode-status-tag">{{ job.mode }}</span>
+                <span class="mode-status-tag" [ngClass]="'mode-' + modeKey(job.mode)">{{ modeLabel(job.mode) }}</span>
                 @if (job.fileSizeMb && job.fileSizeMb !== '') {
                   <span class="file-size-badge">{{ job.fileSizeMb }} MB</span>
                 }
@@ -314,9 +314,9 @@
                 @if (item.jobNumber) {
                   <span class="role-chip">Job #{{ item.jobNumber }}</span>
                 }
-                @if (item.mode || item.proofMode) {
-                  <span class="mode-status-tag">{{ item.mode || item.proofMode }}</span>
-                }
+                <span class="mode-status-tag" [ngClass]="'mode-' + modeKey(item.mode || item.proofMode)">
+                  {{ modeLabel(item.mode || item.proofMode) }}
+                </span>
                 @if (item.fileSizeMb && item.fileSizeMb !== '') {
                   <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
                 }

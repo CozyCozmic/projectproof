@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ProofSummary } from '../models/api-contracts';
+import { formatProofModeLabel, normalizeProofModeKey } from '../proof-desk/proof-desk.constants';
 import { ReorderMotionDirective } from '../proof-desk/reorder-motion.directive';
 import { completionBadge, ProofStateService } from '../services/proof-state.service';
 import { ProofUploadLauncherComponent } from '../shared/proof-upload-launcher.component';
@@ -19,6 +20,8 @@ export class UserDashboardComponent {
   readonly state = inject(ProofStateService);
   readonly Math = Math;
   readonly completionBadge = completionBadge;
+  readonly modeLabel = formatProofModeLabel;
+  readonly modeKey = normalizeProofModeKey;
 
   readonly statusFilter = signal<MyProofsStatusFilter>('all');
   readonly searchText = signal<string>('');

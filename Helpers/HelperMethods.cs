@@ -64,6 +64,7 @@ public static class HelperMethods
             clientName = run.ClientName ?? "Unknown Client",
             projectName = run.ProjectName ?? "Untitled Proof",
             proofNumber = run.ProofNum?.ToString() ?? "1",
+            mode = string.IsNullOrWhiteSpace(run.ProofType) ? "standard" : run.ProofType,
             fileSizeMb = FormatBytesToMb(run.FileSizeBytes),
             createdAtUtc = AsUtc(run.CreatedAtUtc),
             submittingUserId = run.SubmittingUserId.ToString(),

@@ -248,6 +248,7 @@
             <tr>
               <th>PROOF</th>
               <th>CLIENT &amp; JOB</th>
+              <th>MODE</th>
               <th>DATE</th>
               <th>PROGRESS</th>
               <th>STATUS</th>
@@ -270,6 +271,11 @@
                 <td>
                   <span>{{ proof.clientName || 'Unknown Client' }}</span>
                   <span class="role-chip" style="margin-left: 0.35rem;">#{{ proof.jobNumber || 'N/A' }}</span>
+                </td>
+                <td>
+                  <span class="mode-status-tag" [ngClass]="'mode-' + modeKey(proof.mode || proof.proofMode)">
+                    {{ modeLabel(proof.mode || proof.proofMode) }}
+                  </span>
                 </td>
                 <td>{{ proof.createdAtUtc | date:'MMM d, y, h:mm a' }}</td>
                 <td class="my-proof-progress-cell">

@@ -624,4 +624,52 @@ describe('ProofStateService personal dashboard telemetry', () => {
       state.destroy();
     }
   });
+
+  it('enables prepress and initial proof modes, keeps compare disabled, and sends mode to enqueueProof', () => {
+    const enqueueProof = vi.fn().mockReturnValue(of({ id: 'db-q-91', queueId: 91, status: 'queued', stageLabel: 'Waiting', mode: 'prepress' }));
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ProofApiService,
+          useValue: {
+            enqueueProof,
+            getQueue: () => of([]),
+            getProofs: () => of([]),
+            getUserSettings: () => of({
+              notificationsEnabled: true,
+              soundEnabled: true,
+              theme: 'platinum-feel',
+              hideOtherUsersProofs: false,
+              timezoneId: 'UTC',
+              defaultProofMode: 'initial',
+            }),
+          },
+        },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    state.users.set([
+      { id: 'alex', name: 'Alex', role: 'Admin', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0 },
+    ]);
+    state.selectedUserId.set('alex');
+    state.loadUserSettings();
+    expect(state.defaultProofMode()).toBe('initial');
+    expect(state.selectedMode()).toBe('initial');
+
+    state.setMode('compare');
+    expect(state.selectedMode()).toBe('initial');
+
+    state.setMode('prepress');
+    expect(state.selectedMode()).toBe('prepress');
+
+    const file = new File(['%PDF-1.4'], 'client-menu.pdf', { type: 'application/pdf' });
+    state.selectedFiles.set([file]);
+    state.enqueueSelectedFiles();
+
+    expect(enqueueProof).toHaveBeenCalledWith(
+      state.apiEndpoint(),
+      expect.objectContaining({ file, mode: 'prepress' })
+    );
+  });
 });

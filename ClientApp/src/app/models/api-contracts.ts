@@ -59,6 +59,8 @@ export interface ProofSummary {
   clientName: string;
   projectName: string;
   proofNumber?: string;
+  mode?: ProofMode | string;
+  proofMode?: ProofMode | string;
   createdAtUtc: string;
   submittingUserId?: string;
   createdByUser?: string;
@@ -108,6 +110,7 @@ export interface UserTelemetrySummary {
 
 export interface ProofDetailResponse {
   id: string;
+  mode?: ProofMode | string;
   createdAtUtc: string;
   timeElapsedMs: number;
   inputTokens: number;

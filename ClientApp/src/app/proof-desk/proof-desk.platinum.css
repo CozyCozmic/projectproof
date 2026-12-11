@@ -353,9 +353,27 @@ app-proof-desk[data-theme^="platinum-"] .queue-live-badge {
   background: var(--platinum-action);
 }
 
-app-proof-desk[data-theme^="platinum-"] :is(.mode-status-tag:not(.experimental), .summary-pill.neutral) {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-status-tag:not(.experimental):not(.mode-prepress):not(.mode-initial):not(.mode-compare), .summary-pill.neutral) {
   background: var(--platinum-neutral);
   border-color: var(--platinum-border);
+  color: var(--platinum-ink);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mode-status-tag.mode-prepress {
+  background: var(--platinum-selection);
+  border-color: var(--platinum-action-border);
+  color: var(--platinum-action-text);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mode-status-tag.mode-initial {
+  background: var(--platinum-warning-bg);
+  border-color: var(--platinum-warning-border);
+  color: var(--platinum-warning);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mode-status-tag.mode-compare {
+  background: var(--platinum-subtle);
+  border-color: var(--platinum-control-border);
   color: var(--platinum-ink);
 }
 

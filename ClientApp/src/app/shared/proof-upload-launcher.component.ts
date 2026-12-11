@@ -1,6 +1,7 @@
 // PURPOSE: Reusable proof mode selector, multi-file dropzone, token notice, Run Proof button, and live stage tracker.
 import { CommonModule } from '@angular/common';
 import { Component, computed, EventEmitter, inject, Input, Output } from '@angular/core';
+import { PROOF_MODE_OPTIONS } from '../proof-desk/proof-desk.constants';
 import { ProofStateService } from '../services/proof-state.service';
 
 @Component({
@@ -11,23 +12,25 @@ import { ProofStateService } from '../services/proof-state.service';
     <div class="upload-launcher" [class.compact]="compact">
       <!-- 4 Proofing Mode Tabs -->
       <div class="mode-tabs-grid" role="tablist" aria-label="Proofing Mode">
-        <button
-          type="button"
-          class="mode-tab"
-          [class.active]="state.selectedMode() === 'standard'"
-          (click)="state.setMode('standard')"
-        >
-          Standard proof
-        </button>
-        <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out">
-          <span>Pre-press (client files)</span><span class="mode-disabled-pill">Disabled</span>
-        </button>
-        <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out">
-          <span>Compare menus</span><span class="mode-disabled-pill">Disabled</span>
-        </button>
-        <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out">
-          <span>Initial proofread</span><span class="mode-disabled-pill">Disabled</span>
-        </button>
+        @for (opt of modeOptions; track opt.value) {
+          <button
+            type="button"
+            class="mode-tab"
+            role="tab"
+            [class.active]="state.selectedMode() === opt.value"
+            [class.disabled-mode]="opt.disabled"
+            [disabled]="opt.disabled"
+            [attr.aria-selected]="state.selectedMode() === opt.value"
+            [attr.aria-disabled]="opt.disabled ? 'true' : null"
+            [title]="opt.disabled ? 'Disabled until built out' : opt.label"
+            (click)="state.setMode(opt.value)"
+          >
+            <span>{{ opt.label }}</span>
+            @if (opt.disabled) {
+              <span class="mode-disabled-pill">{{ opt.tag }}</span>
+            }
+          </button>
+        }
       </div>
 
       <!-- Interactive Multi-File Drop Zone -->
@@ -162,6 +165,7 @@ import { ProofStateService } from '../services/proof-state.service';
 })
 export class ProofUploadLauncherComponent {
   readonly state = inject(ProofStateService);
+  readonly modeOptions = PROOF_MODE_OPTIONS;
 
   @Input() compact = false;
   @Input() showLiveStepper = true;

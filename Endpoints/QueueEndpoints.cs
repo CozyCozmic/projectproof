@@ -86,7 +86,7 @@ public static class QueueEndpoints
                     id = $"db-q-{q.QueueId}",
                     fileName = string.IsNullOrWhiteSpace(q.OriginalFilename) ? $"Queue Job #{q.QueueId}" : q.OriginalFilename,
                     fileSizeMb,
-                    mode = "standard",
+                    mode = string.IsNullOrWhiteSpace(q.ProcessingMode) ? "standard" : q.ProcessingMode,
                     status,
                     stageLabel = q.RunStatus,
                     progressPct = status == "completed" ? 100 : status == "analyzing" ? 65 : 15,
@@ -113,7 +113,8 @@ public static class QueueEndpoints
             AppDbContext db,
             IHubContext<ProofSyncHub> hubContext,
             [FromForm] int? userId,
-            [FromForm] int? phase
+            [FromForm] int? phase,
+            [FromForm] string? mode
         ) =>
         {
             if (file is null || file.Length == 0)
@@ -128,6 +129,13 @@ public static class QueueEndpoints
 
             long fileSizeBytes = file.Length;
             string storageKey = await storage.SaveAsync(file);
+            string normalizedMode = mode?.Trim().ToLowerInvariant() switch
+            {
+                "prepress" => "prepress",
+                "initial" => "initial",
+                "compare" => "compare",
+                _ => "standard"
+            };
 
             var entry = new ProofQueue
             {
@@ -137,7 +145,8 @@ public static class QueueEndpoints
                 Filepath = storageKey,
                 OriginalFilename = HelperMethods.Truncate(file.FileName, 256) ?? "upload.pdf",
                 FileSizeBytes = fileSizeBytes,
-                ProcessingPhase = phase ?? 1
+                ProcessingPhase = phase ?? 1,
+                ProcessingMode = normalizedMode
             };
 
             db.ProofQueues.Add(entry);
@@ -149,6 +158,7 @@ public static class QueueEndpoints
                 id = $"db-q-{entry.QueueId}",
                 status = "queued",
                 stageLabel = "Waiting",
+                mode = entry.ProcessingMode,
                 fileSizeMb = HelperMethods.FormatBytesToMb(fileSizeBytes)
             });
 
@@ -158,6 +168,7 @@ public static class QueueEndpoints
                 queueId = entry.QueueId,
                 status = "queued",
                 stageLabel = "Waiting",
+                mode = entry.ProcessingMode,
                 fileSizeMb = HelperMethods.FormatBytesToMb(fileSizeBytes)
             });
         }).DisableAntiforgery();

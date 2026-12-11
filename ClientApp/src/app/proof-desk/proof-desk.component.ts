@@ -355,9 +355,9 @@ export class ProofDeskComponent implements OnInit, OnDestroy {
   }
 
   pickProofMode(mode: { value: 'standard' | 'prepress' | 'compare' | 'initial'; disabled: boolean }): void {
-    if (mode.disabled || mode.value !== 'standard') return;
-    this.defaultProofMode.set('standard');
-    this.state.setMode('standard');
+    if (mode.disabled) return;
+    this.defaultProofMode.set(mode.value);
+    this.state.setMode(mode.value);
     this.modeSearchQuery.set('');
     this.closeAllDropdowns();
   }

@@ -4,7 +4,7 @@ import { afterNextRender, Component, computed, ElementRef, HostListener, inject,
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { AppUser, ProofSummary } from '../models/api-contracts';
-import { HISTORY_SORT_LABELS, MenuOption } from '../proof-desk/proof-desk.constants';
+import { formatProofModeLabel, HISTORY_SORT_LABELS, MenuOption, normalizeProofModeKey } from '../proof-desk/proof-desk.constants';
 import { ReorderMotionDirective } from '../proof-desk/reorder-motion.directive';
 import { ExportService } from '../services/export.service';
 import { completionBadge, HistorySort, ProofStateService } from '../services/proof-state.service';
@@ -34,6 +34,8 @@ export class ProofQueueComponent {
   private queueHistoryHeading = viewChild<ElementRef<HTMLHeadingElement>>('queueHistoryHeading');
 
   readonly completionBadge = completionBadge;
+  readonly modeLabel = formatProofModeLabel;
+  readonly modeKey = normalizeProofModeKey;
   readonly historySortLabel = computed(() => HISTORY_SORT_LABELS[this.state.historySort()]);
   readonly historyFilterUser = this.state.queueHistoryFilterUser;
 

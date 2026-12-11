@@ -190,6 +190,7 @@ export class ProofStateService {
   // 4. ACTIVE PROOF & TEAM LIBRARY STATE
   // ==========================================================================
   activeProofId = signal<string | null>(null);
+  activeProofMode = signal<ProofMode>('standard');
   activeProofTimestamp = signal<string>('');
   proofResult = signal<ProofFormat | null>(null);
   rawJsonDump = signal<string | null>(null);
@@ -1051,7 +1052,13 @@ export class ProofStateService {
         this.savedTheme.set(normalizeTheme(settings.theme));
         this.hideOtherUsersProofs.set(settings.hideOtherUsersProofs ?? false);
         if (settings.timezoneId) this.setDashboardTimezone(settings.timezoneId);
-        if (settings.defaultProofMode) this.defaultProofMode.set(settings.defaultProofMode);
+        if (settings.defaultProofMode) {
+          const resolved = settings.defaultProofMode === 'prepress' || settings.defaultProofMode === 'initial'
+            ? settings.defaultProofMode
+            : 'standard';
+          this.defaultProofMode.set(resolved);
+          this.selectedMode.set(resolved);
+        }
         this.userSettingsReady.set(true);
       },
       error: () => {
@@ -1420,8 +1427,8 @@ export class ProofStateService {
   }
 
   setMode(mode: ProofMode): void {
-    if (mode !== 'standard') return;
-    this.selectedMode.set('standard');
+    if (mode !== 'standard' && mode !== 'prepress' && mode !== 'initial') return;
+    this.selectedMode.set(mode);
   }
 
   toggleFilter(filter: IssueFilter): void {
@@ -1646,12 +1653,14 @@ export class ProofStateService {
       this.setView('queue');
     }
 
+    const mode = this.selectedMode();
     files.forEach((file, idx) => {
       const tempId = tempJobs[idx].id;
       this.api
         .enqueueProof(this.apiEndpoint(), {
           file,
           phase,
+          mode,
           user: activeUser,
         })
         .subscribe({
@@ -1860,11 +1869,13 @@ export class ProofStateService {
   }
 
   private historyQueueJob(proof: ProofSummary): QueueJobItem {
+    const rawMode = (proof.mode || proof.proofMode || 'standard').trim().toLowerCase();
+    const mode: ProofMode = rawMode === 'prepress' || rawMode === 'initial' || rawMode === 'compare' ? rawMode : 'standard';
     return {
       id: `hist-${proof.id}`,
       fileName: `${proof.projectName || 'Menu Proof'} (Job #${proof.jobNumber})`,
       fileSizeMb: proof.fileSizeMb,
-      mode: 'standard',
+      mode,
       status: 'completed',
       stageLabel: proof.status === 'Done' ? 'All fixes done' : `${proof.fixedCount ?? 0}/${proof.totalCount ?? 0} fixed`,
       progressPct: 100,
@@ -1971,6 +1982,7 @@ export class ProofStateService {
 
   private resetSheet(): void {
     this.activeProofId.set(null);
+    this.activeProofMode.set('standard');
     this.activeProofTimestamp.set('');
     this.proofResult.set(null);
     this.rawJsonDump.set(null);
@@ -1983,7 +1995,11 @@ export class ProofStateService {
   readSavedProof(proofId: string, fallbackTimestamp = '') {
     return this.api.getProofById(this.apiEndpoint(), proofId).pipe(map((data) => {
       if (String(data.id) !== proofId) throw new Error('Unexpected saved proof ID');
+      const summary = this.proofHistory().find((p) => p.id === proofId);
+      const rawMode = String(data.mode ?? summary?.mode ?? summary?.proofMode ?? 'standard').trim().toLowerCase();
+      const mode: ProofMode = rawMode === 'prepress' || rawMode === 'initial' || rawMode === 'compare' ? rawMode : 'standard';
       return {
+        mode,
         result: this.normalizeProofResult(data.result),
         timestamp: this.ensureUtcIso(data.createdAtUtc || fallbackTimestamp),
         raw: JSON.stringify(data.result, null, 2),
@@ -2006,6 +2022,7 @@ export class ProofStateService {
         this.proofLoading.set(null);
         if (this.apiEndpoint() !== endpoint) return;
         this.activeProofId.set(proofId);
+        this.activeProofMode.set(data.mode);
         this.activeProofTimestamp.set(data.timestamp);
         this.proofResult.set(data.result);
         this.rawJsonDump.set(data.raw);

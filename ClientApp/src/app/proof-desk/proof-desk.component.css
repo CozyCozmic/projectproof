@@ -1961,12 +1961,34 @@ pre {
 }
 
 .mode-status-tag {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
   font-size: 0.68rem;
   font-weight: 700;
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
   background: rgba(139, 148, 158, 0.15);
   color: #c9d1d9;
+  border: 1px solid rgba(139, 148, 158, 0.3);
+}
+
+.mode-status-tag.mode-prepress {
+  background: rgba(56, 139, 253, 0.16);
+  color: #79c0ff;
+  border-color: rgba(88, 166, 255, 0.4);
+}
+
+.mode-status-tag.mode-initial {
+  background: rgba(210, 153, 34, 0.18);
+  color: #e3b341;
+  border-color: rgba(210, 153, 34, 0.42);
+}
+
+.mode-status-tag.mode-compare {
+  background: rgba(163, 113, 247, 0.18);
+  color: #d2a8ff;
+  border-color: rgba(163, 113, 247, 0.42);
 }
 
 .mode-status-tag.experimental {

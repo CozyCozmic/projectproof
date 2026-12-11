@@ -70,7 +70,12 @@
                 (click)="pickSwitcherProof(item)"
               >
                 <span class="option-primary-label">{{ item.projectName || 'Untitled Proof' }}</span>
-                <span class="role-chip">#{{ item.jobNumber || 'N/A' }}</span>
+                <span style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                  <span class="mode-status-tag" [ngClass]="'mode-' + modeKey(item.mode || item.proofMode)">
+                    {{ modeLabel(item.mode || item.proofMode) }}
+                  </span>
+                  <span class="role-chip">#{{ item.jobNumber || 'N/A' }}</span>
+                </span>
               </button>
             } @empty {
               <div class="combobox-empty">No saved proofs match "{{ switcherQuery() }}"</div>
@@ -155,6 +160,10 @@
             <span>Client <strong>{{ result.client }}</strong></span>
             <span class="meta-separator">&middot;</span>
             <span>Job <strong>#{{ result.job || 'N/A' }}</strong></span>
+            <span class="meta-separator">&middot;</span>
+            <span class="mode-status-tag" [ngClass]="'mode-' + modeKey(state.activeProofMode())">
+              {{ modeLabel(state.activeProofMode()) }}
+            </span>
             @if (state.activeProofTimestamp()) {
               <span class="meta-separator">&middot;</span>
               <span>Proofed {{ state.activeProofTimestamp() | date:'MMM d, y, h:mm a' }}</span>

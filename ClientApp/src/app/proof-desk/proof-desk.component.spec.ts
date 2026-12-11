@@ -281,14 +281,14 @@ describe('UserDashboardComponent & Focused ProofDeskWorkspaceComponent', () => {
     };
     const sam: AppUser = { ...alex, id: 'sam', name: 'Sam', role: 'Admin' };
     const alexOpen: ProofSummary = {
-      id: '21', jobNumber: '201', clientName: 'Bistro', projectName: 'Alex Open Menu',
+      id: '21', jobNumber: '201', clientName: 'Bistro', projectName: 'Alex Open Menu', mode: 'prepress',
       submittingUserId: 'alex', createdByUser: 'Alex', createdAtUtc: '2026-12-05T12:00:00Z',
       timeElapsedMs: 12000, status: 'In Progress', fixedCount: 1, totalCount: 4,
       mustFixCount: 3, consistencyCount: 1, clientEscalationCount: 1,
       inputTokens: 4000, outputTokens: 1000,
     };
     const alexDone: ProofSummary = {
-      id: '22', jobNumber: '202', clientName: 'Cafe', projectName: 'Alex Done Menu',
+      id: '22', jobNumber: '202', clientName: 'Cafe', projectName: 'Alex Done Menu', mode: 'initial',
       submittingUserId: 'alex', createdByUser: 'Alex', createdAtUtc: '2026-12-06T12:00:00Z',
       timeElapsedMs: 10000, status: 'Done', fixedCount: 2, totalCount: 2,
       mustFixCount: 2, consistencyCount: 0, clientEscalationCount: 0,
@@ -344,10 +344,12 @@ describe('UserDashboardComponent & Focused ProofDeskWorkspaceComponent', () => {
     // Fix completion: 3 / 6 = 50%
     expect(dashboard.textContent).toContain('50%');
     expect(dashboard.querySelectorAll('.svg-activity-bar')).toHaveLength(2);
-    // Only Alex's proofs appear in My Proofs table
+    // Only Alex's proofs appear in My Proofs table, with mode badges
     const myProofsText = dashboard.querySelector('.my-proofs-table')?.textContent ?? '';
     expect(myProofsText).toContain('Alex Open Menu');
+    expect(myProofsText).toContain('Pre-press');
     expect(myProofsText).toContain('Alex Done Menu');
+    expect(myProofsText).toContain('Initial proofread');
     expect(myProofsText).not.toContain('Sam Secret Menu');
 
     // Filter to Needs fixes and verify status badges do not wrap across lines
@@ -366,12 +368,70 @@ describe('UserDashboardComponent & Focused ProofDeskWorkspaceComponent', () => {
     await fixture.whenStable();
     expect(router.url).toBe(`/proof-desk/${alexOpen.id}`);
     expect(getProofById).toHaveBeenCalledWith(state.apiEndpoint(), alexOpen.id);
-    // Focused Proof Desk has no inline dropzone/history sidebar and opens + Upload Proof modal on click
+    // Focused Workbench displays proof mode badge, has no inline dropzone/history sidebar, and opens + Upload Proof modal
     const workspace = desk.querySelector('app-proof-desk-workspace')!;
+    expect(workspace.querySelector('.results-meta .mode-status-tag')?.textContent?.trim()).toBe('Pre-press');
     expect(workspace.querySelector('aside.sidebar')).toBeNull();
     workspace.querySelector<HTMLButtonElement>('.desk-upload-trigger')!.click();
     await fixture.whenStable();
     expect(workspace.querySelector('.desk-upload-modal app-proof-upload-launcher')).not.toBeNull();
+  });
+
+  it('enables Pre-press and Initial proofread mode buttons while keeping Compare menus disabled', async () => {
+    const enqueueProof = vi.fn().mockReturnValue(of({ id: 'db-q-55', queueId: 55, status: 'queued', stageLabel: 'Waiting', mode: 'initial' }));
+    TestBed.configureTestingModule({
+      imports: [ProofDeskComponent],
+      providers: [
+        provideRouter(routes),
+        {
+          provide: ProofApiService,
+          useValue: {
+            getProofs: () => of([]),
+            getQueue: () => of([]),
+            enqueueProof,
+          },
+        },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
+    vi.spyOn(state, 'init').mockImplementation(() => {});
+    vi.spyOn(state, 'destroy').mockImplementation(() => {});
+
+    const fixture = TestBed.createComponent(ProofDeskComponent);
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+
+    const launcher = (fixture.nativeElement as HTMLElement).querySelector('app-proof-upload-launcher')!;
+    const modeButtons = [...launcher.querySelectorAll<HTMLButtonElement>('.mode-tab')];
+    const findModeBtn = (label: string) => modeButtons.find((b) => b.textContent?.includes(label))!;
+
+    expect(findModeBtn('Standard proof').disabled).toBe(false);
+    expect(findModeBtn('Pre-press (client files)').disabled).toBe(false);
+    expect(findModeBtn('Initial proofread').disabled).toBe(false);
+    expect(findModeBtn('Compare menus').disabled).toBe(true);
+
+    findModeBtn('Pre-press (client files)').click();
+    await fixture.whenStable();
+    expect(state.selectedMode()).toBe('prepress');
+    expect(findModeBtn('Pre-press (client files)').classList).toContain('active');
+
+    findModeBtn('Initial proofread').click();
+    await fixture.whenStable();
+    expect(state.selectedMode()).toBe('initial');
+    expect(findModeBtn('Initial proofread').classList).toContain('active');
+
+    const file = new File(['%PDF-1.4'], 'initial-menu.pdf', { type: 'application/pdf' });
+    state.selectedFiles.set([file]);
+    await fixture.whenStable();
+    launcher.querySelector<HTMLButtonElement>('.run-proof-btn')!.click();
+    await fixture.whenStable();
+
+    expect(enqueueProof).toHaveBeenCalledWith(
+      state.apiEndpoint(),
+      expect.objectContaining({ file, mode: 'initial' })
+    );
   });
 });
 

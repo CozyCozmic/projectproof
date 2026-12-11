@@ -142,7 +142,9 @@ public class QueueBackgroundWorker : BackgroundService
                 ClientName = clientName.Length <= 50 ? clientName : clientName[..50],
                 ProjectName = projectName.Length <= 50 ? projectName : projectName[..50],
                 ProofNum = int.TryParse(proofData.proof, out var proofNum) ? proofNum : 1,
-                ProofType = "standard",
+                ProofType = queueEntry.ProcessingMode is "prepress" or "initial" or "compare"
+                    ? queueEntry.ProcessingMode
+                    : "standard",
                 Status = "Completed",
                 TimeElapsed = Math.Round((decimal)result.time_elapsed_ms, 2),
                 InputTokens = (int)result.input_tokens,
@@ -189,12 +191,14 @@ public class QueueBackgroundWorker : BackgroundService
                 id = $"db-q-{queueEntry.QueueId}",
                 status = "completed",
                 stageLabel = "Completed",
+                mode = proofRun.ProofType,
                 proofId = proofRun.RunId.ToString()
             }, cancellationToken);
 
             await _hubContext.Clients.All.SendAsync("ProofCompleted", new
             {
                 proofId = proofRun.RunId.ToString(),
+                mode = proofRun.ProofType,
                 jobNumber = proofRun.JobNum?.ToString(),
                 clientName = proofRun.ClientName,
                 projectName = proofRun.ProjectName,

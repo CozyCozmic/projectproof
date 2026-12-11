@@ -119,16 +119,18 @@ export class ProofApiService {
     payload: {
       file: File;
       phase: 1 | 2;
+      mode?: ProofMode;
       user?: AppUser | null;
     }
-  ): Observable<{ id: string; queueId: number; status: string; stageLabel: string; fileSizeMb?: string | null }> {
+  ): Observable<{ id: string; queueId: number; status: string; stageLabel: string; mode?: ProofMode; fileSizeMb?: string | null }> {
     const formData = new FormData();
     formData.append('file', payload.file);
     formData.append('phase', String(payload.phase));
+    formData.append('mode', payload.mode ?? 'standard');
     if (payload.user?.id) {
       formData.append('userId', payload.user.id);
     }
-    return this.http.post<{ id: string; queueId: number; status: string; stageLabel: string; fileSizeMb?: string | null }>(
+    return this.http.post<{ id: string; queueId: number; status: string; stageLabel: string; mode?: ProofMode; fileSizeMb?: string | null }>(
       `${this.base(apiEndpoint)}/api/queue`,
       formData
     );

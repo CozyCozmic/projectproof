@@ -110,6 +110,7 @@ public static class ProofEndpoints
             return Results.Ok(new
             {
                 id = run.RunId.ToString(),
+                mode = string.IsNullOrWhiteSpace(run.ProofType) ? "standard" : run.ProofType,
                 createdAtUtc = HelperMethods.AsUtc(run.CreatedAtUtc),
                 timeElapsedMs = (long)(run.TimeElapsed ?? 0),
                 inputTokens = run.InputTokens ?? 0,
