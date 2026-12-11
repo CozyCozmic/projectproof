@@ -96,7 +96,18 @@ import { ProofStateService } from '../services/proof-state.service';
         }
       </div>
 
-      <!-- Upload warnings and daily token allowance -->
+      <!-- Upload warnings, missing AI key notice, and daily token allowance -->
+      @if (!state.isAiReady()) {
+        <div class="limit-warning-box" role="status">
+          <span>No AI API key is configured yet. Configure a model API in Admin &rarr; AI Configuration to run proofs.</span>
+          @if (state.isAdmin()) {
+            <button type="button" class="toolbar-btn primary" (click)="openAiConfiguration()">
+              Configure AI
+            </button>
+          }
+        </div>
+      }
+
       @if (state.limitWarning(); as warn) {
         <div class="limit-warning-box">
           <span>{{ warn }}</span>
@@ -218,5 +229,11 @@ export class ProofUploadLauncherComponent {
   onSubmit(): void {
     this.state.enqueueSelectedFiles();
     this.submitted.emit();
+  }
+
+  openAiConfiguration(): void {
+    this.state.dashboardTab.set('ai');
+    this.state.setView('dashboard');
+    this.state.loadAiConfig();
   }
 }

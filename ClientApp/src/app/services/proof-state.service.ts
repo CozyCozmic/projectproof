@@ -16,6 +16,8 @@ import { finalize, firstValueFrom, lastValueFrom, map, Subscription } from 'rxjs
 import { ProofApiService } from './proof-api.service';
 import { ProofSyncService } from './proof-sync.service';
 import {
+  AiConfigResponse,
+  AiConnectionTestResult,
   AppUser,
   ChangelogCategory,
   ChangelogItem,
@@ -24,12 +26,17 @@ import {
   DashboardTab,
   GitCommitSummary,
   IssueFilter,
+  OpenRouterExchangeRequest,
   ProofFormat,
   ProofMode,
   ProofSummary,
   QueueJobItem,
   RemoteItemPatchEvent,
   ReviewItem,
+  TestAiConnectionRequest,
+  UpdateAiConfigRequest,
+  UpsertConnectionProfileRequest,
+  UpsertSchemaPresetRequest,
   UserRole,
   UserSettingsPayload,
   UserTelemetrySummary,
@@ -314,7 +321,33 @@ export class ProofStateService {
     (localStorage.getItem('pd_model_pricing_tier') as ClaudeModelPricingTier) || 'sonnet-4.6'
   );
 
+  aiConfig = signal<AiConfigResponse | null>(null);
+  aiConfigLoading = signal<boolean>(false);
+  aiConfigSaving = signal<boolean>(false);
+  aiConnectionTesting = signal<boolean>(false);
+  aiPromptSaving = signal<boolean>(false);
+  aiPresetSaving = signal<boolean>(false);
+  aiStatusBanner = signal<{ kind: 'success' | 'error' | 'info'; message: string } | null>(null);
+  aiLiveTestResult = signal<AiConnectionTestResult | null>(null);
+
+  isAiReady = computed(() => {
+    const cfg = this.aiConfig();
+    if (!cfg) return true;
+    return !cfg.requiresApiKey || cfg.hasApiKey;
+  });
+
   activePricingRates = computed(() => {
+    const cfg = this.aiConfig();
+    if (cfg) {
+      const inRate = Number(cfg.inputCostPerMillion ?? 0);
+      const outRate = Number(cfg.outputCostPerMillion ?? 0);
+      return {
+        label: `${cfg.modelId} ($${inRate.toFixed(2)} / $${outRate.toFixed(2)} per 1M)`,
+        inputPerM: inRate,
+        outputPerM: outRate,
+      };
+    }
+
     const tier = this.modelPricingTier();
     if (tier === 'haiku-4.5') {
       return { label: 'Claude Haiku ($0.80 / $4.00 per 1M)', inputPerM: 0.8, outputPerM: 4.0 };
@@ -880,6 +913,7 @@ export class ProofStateService {
       Notification.requestPermission().catch(() => {});
     }
     this.loadSettingsFromBackend();
+    this.loadAiConfig();
     this.loadUsersFromBackend();
     this.setDashboardRange('30d');
     this.loadHistory();
@@ -2379,8 +2413,322 @@ export class ProofStateService {
     const trimmed = url.trim() || defaultApiEndpoint();
     this.apiEndpoint.set(trimmed);
     this.loadUserSettings();
+    this.loadAiConfig();
     localStorage.setItem('pd_api_endpoint', trimmed);
     this.persistSettingsToBackend();
+  }
+
+  // ==========================================================================
+  // 12B. MULTI-MODEL AI CONFIGURATION, KEY VERIFICATION, PROMPTS & PRESETS
+  // ==========================================================================
+  loadAiConfig(): void {
+    if (typeof this.api.getAiConfig !== 'function') return;
+    this.aiConfigLoading.set(true);
+    this.api.getAiConfig(this.apiEndpoint()).subscribe({
+      next: (cfg) => {
+        this.aiConfig.set({
+          ...cfg,
+          lastVerifiedAtUtc: cfg.lastVerifiedAtUtc ? this.ensureUtcIso(cfg.lastVerifiedAtUtc) : null,
+        });
+        this.aiConfigLoading.set(false);
+      },
+      error: (err) => {
+        this.aiConfigLoading.set(false);
+        console.error('Failed to load AI configuration:', err);
+      },
+    });
+  }
+
+  saveAiConfig(payload: UpdateAiConfigRequest, verifyAfterSave = true): void {
+    if (!this.isAdmin() || typeof this.api.saveAiConfig !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.saveAiConfig(this.apiEndpoint(), payload).subscribe({
+      next: (cfg) => {
+        this.aiConfig.set({
+          ...cfg,
+          lastVerifiedAtUtc: cfg.lastVerifiedAtUtc ? this.ensureUtcIso(cfg.lastVerifiedAtUtc) : null,
+        });
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'success',
+          message: verifyAfterSave ? 'AI configuration saved. Verifying live connection…' : 'AI configuration saved on server.',
+        });
+        if (verifyAfterSave && (!cfg.requiresApiKey || cfg.hasApiKey)) {
+          this.testAiConnection({ useSavedKey: true });
+        }
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to save AI configuration.',
+        });
+      },
+    });
+  }
+
+  testAiConnection(payload: TestAiConnectionRequest = { useSavedKey: true }): void {
+    if (!this.isAdmin() || typeof this.api.testAiConnection !== 'function') return;
+    this.aiConnectionTesting.set(true);
+
+    this.api.testAiConnection(this.apiEndpoint(), payload).subscribe({
+      next: (res) => {
+        const normalized: AiConnectionTestResult = {
+          ...res,
+          checkedAtUtc: this.ensureUtcIso(res.checkedAtUtc),
+        };
+        this.aiLiveTestResult.set(normalized);
+        this.aiConnectionTesting.set(false);
+        this.aiStatusBanner.set({
+          kind: normalized.valid ? 'success' : 'error',
+          message: normalized.message,
+        });
+        if (payload.useSavedKey !== false) {
+          this.aiConfig.update((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  lastVerifiedAtUtc: normalized.checkedAtUtc,
+                  lastVerifyStatus: normalized.status,
+                  lastVerifyMessage: normalized.message,
+                  availableModels: normalized.models.length > 0 ? normalized.models : prev.availableModels,
+                }
+              : prev
+          );
+        }
+      },
+      error: (err) => {
+        this.aiConnectionTesting.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Could not reach AI verification endpoint.',
+        });
+      },
+    });
+  }
+
+  saveAiPrompt(mode: string, promptText: string, resetToDefault = false): void {
+    if (!this.isAdmin() || typeof this.api.saveAiPrompt !== 'function') return;
+    this.aiPromptSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.saveAiPrompt(this.apiEndpoint(), mode, { promptText, resetToDefault }).subscribe({
+      next: (prompts) => {
+        this.aiConfig.update((prev) => (prev ? { ...prev, prompts } : prev));
+        this.aiPromptSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'success',
+          message: resetToDefault
+            ? `Reset ${mode} prompt back to built-in default on server.`
+            : `Saved custom ${mode} prompt on server.`,
+        });
+      },
+      error: (err) => {
+        this.aiPromptSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to save prompt on server.',
+        });
+      },
+    });
+  }
+
+  upsertSchemaPreset(payload: UpsertSchemaPresetRequest): void {
+    if (!this.isAdmin() || typeof this.api.upsertSchemaPreset !== 'function') return;
+    this.aiPresetSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.upsertSchemaPreset(this.apiEndpoint(), payload).subscribe({
+      next: (cfg) => {
+        this.aiConfig.set({
+          ...cfg,
+          lastVerifiedAtUtc: cfg.lastVerifiedAtUtc ? this.ensureUtcIso(cfg.lastVerifiedAtUtc) : null,
+        });
+        this.aiPresetSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'success',
+          message: `Saved schema preset "${payload.name}" on server and set it active.`,
+        });
+      },
+      error: (err) => {
+        this.aiPresetSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to save schema preset.',
+        });
+      },
+    });
+  }
+
+  private applyAiConfigResponse(cfg: AiConfigResponse): AiConfigResponse {
+    const normalized: AiConfigResponse = {
+      ...cfg,
+      lastVerifiedAtUtc: cfg.lastVerifiedAtUtc ? this.ensureUtcIso(cfg.lastVerifiedAtUtc) : null,
+      connections: (cfg.connections ?? []).map((conn) => ({
+        ...conn,
+        lastVerifiedAtUtc: conn.lastVerifiedAtUtc ? this.ensureUtcIso(conn.lastVerifiedAtUtc) : null,
+      })),
+    };
+    this.aiConfig.set(normalized);
+    return normalized;
+  }
+
+  deleteSchemaPreset(id: string): void {
+    if (!this.isAdmin() || typeof this.api.deleteSchemaPreset !== 'function') return;
+    this.aiPresetSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.deleteSchemaPreset(this.apiEndpoint(), id).subscribe({
+      next: (cfg) => {
+        this.applyAiConfigResponse(cfg);
+        this.aiPresetSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'info',
+          message: 'Deleted custom schema preset.',
+        });
+      },
+      error: (err) => {
+        this.aiPresetSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Could not delete schema preset.',
+        });
+      },
+    });
+  }
+
+  upsertAiConnection(payload: UpsertConnectionProfileRequest): void {
+    if (!this.isAdmin() || typeof this.api.upsertAiConnection !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.upsertAiConnection(this.apiEndpoint(), payload).subscribe({
+      next: (cfg) => {
+        const applied = this.applyAiConfigResponse(cfg);
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'success',
+          message: `Saved connection profile "${payload.name}".`,
+        });
+        if (payload.activate !== false && (!applied.requiresApiKey || applied.hasApiKey)) {
+          this.testAiConnection({ useSavedKey: true });
+        }
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to save connection profile.',
+        });
+      },
+    });
+  }
+
+  activateAiConnection(id: string): void {
+    if (!this.isAdmin() || typeof this.api.activateAiConnection !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.activateAiConnection(this.apiEndpoint(), id).subscribe({
+      next: (cfg) => {
+        this.applyAiConfigResponse(cfg);
+        this.aiConfigSaving.set(false);
+        const activeName = cfg.connections?.find((c) => c.isActive)?.name || cfg.modelId;
+        this.aiStatusBanner.set({
+          kind: 'info',
+          message: `Switched active AI connection to "${activeName}".`,
+        });
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to switch connection profile.',
+        });
+      },
+    });
+  }
+
+  deleteAiConnection(id: string): void {
+    if (!this.isAdmin() || typeof this.api.deleteAiConnection !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.deleteAiConnection(this.apiEndpoint(), id).subscribe({
+      next: (cfg) => {
+        this.applyAiConfigResponse(cfg);
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'info',
+          message: 'Removed saved connection profile.',
+        });
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to delete connection profile.',
+        });
+      },
+    });
+  }
+
+  exchangeOpenRouterOAuth(payload: OpenRouterExchangeRequest): void {
+    if (!this.isAdmin() || typeof this.api.exchangeOpenRouterOAuthCode !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set({
+      kind: 'info',
+      message: 'Exchanging OpenRouter OAuth code for encrypted API key…',
+    });
+
+    this.api.exchangeOpenRouterOAuthCode(this.apiEndpoint(), payload).subscribe({
+      next: (cfg) => {
+        this.applyAiConfigResponse(cfg);
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'success',
+          message: 'Linked OpenRouter via OAuth! Discovered models are ready to test.',
+        });
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'OpenRouter OAuth linking failed.',
+        });
+      },
+    });
+  }
+
+  resetAiConfiguration(): void {
+    if (!this.isAdmin() || typeof this.api.resetAiConfig !== 'function') return;
+    this.aiConfigSaving.set(true);
+    this.aiStatusBanner.set(null);
+
+    this.api.resetAiConfig(this.apiEndpoint()).subscribe({
+      next: (cfg) => {
+        this.applyAiConfigResponse(cfg);
+        this.pipelinePhase.set(1);
+        this.maxTokensPerUser.set(250000);
+        localStorage.setItem('pd_pipeline_phase', '1');
+        localStorage.setItem('pd_max_tokens_user', '250000');
+        this.persistSettingsToBackend();
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'info',
+          message: 'Reset active connection, prompts, limits, and active schema to defaults.',
+        });
+      },
+      error: (err) => {
+        this.aiConfigSaving.set(false);
+        this.aiStatusBanner.set({
+          kind: 'error',
+          message: err?.error?.error || 'Failed to reset AI configuration.',
+        });
+      },
+    });
   }
 
   resetLocalDevSettings(): void {

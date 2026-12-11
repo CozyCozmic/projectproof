@@ -8,10 +8,12 @@
 export type ProofMode = 'standard' | 'prepress' | 'compare' | 'initial';
 export type IssueFilter = 'all' | 'mustFix' | 'consistency' | 'confirm' | 'done' | 'hallucinated';
 export type DashboardRange = 'week' | '7d' | 'month' | '30d' | 'all' | 'custom';
-export type DashboardTab = 'analytics' | 'users' | 'dev' | 'changelog';
+export type DashboardTab = 'analytics' | 'users' | 'ai' | 'dev' | 'changelog';
 export type UserRole = 'Admin' | 'Executive' | 'Proofreader' | 'Designer' | 'Viewer';
 export type QueueJobStatus = 'queued' | 'splitting' | 'analyzing' | 'completed' | 'failed';
 export type ClaudeModelPricingTier = 'haiku-4.5' | 'sonnet-4.6' | 'opus-4.6';
+export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'openai-compatible';
+export type AiVerifyStatus = 'valid' | 'invalid' | 'unverified' | 'no-key' | 'optional';
 export type ChangelogCategory = 'Feature' | 'Improvement' | 'Bug Fix' | 'Infrastructure';
 
 export interface AppUser {
@@ -211,4 +213,130 @@ export interface UserSettingsPayload {
   hideOtherUsersProofs: boolean;
   timezoneId: string;
   defaultProofMode: ProofMode;
+}
+
+export interface SchemaPresetRecord {
+  id: string;
+  name: string;
+  description: string;
+  isBuiltIn: boolean;
+  schemaJson: string;
+}
+
+export interface PromptModeInfo {
+  mode: string;
+  label: string;
+  effectivePrompt: string;
+  defaultPrompt: string;
+  isCustomized: boolean;
+}
+
+export interface AiConnectionProfile {
+  id: string;
+  name: string;
+  provider: AiProvider;
+  baseUrl: string;
+  modelId: string;
+  authType: 'api-key' | 'oauth-pkce' | 'none' | string;
+  hasApiKey: boolean;
+  apiKeyMask: string;
+  requiresApiKey: boolean;
+  maxOutputTokens: number;
+  temperature: number | null;
+  inputCostPerMillion: number;
+  outputCostPerMillion: number;
+  lastVerifiedAtUtc: string | null;
+  lastVerifyStatus: AiVerifyStatus;
+  lastVerifyMessage: string;
+  availableModels: string[];
+  isActive: boolean;
+}
+
+export interface AiConfigResponse {
+  activeConnectionId?: string;
+  provider: AiProvider;
+  baseUrl: string;
+  modelId: string;
+  hasApiKey: boolean;
+  apiKeyMask: string;
+  requiresApiKey: boolean;
+  maxOutputTokens: number;
+  temperature: number | null;
+  inputCostPerMillion: number;
+  outputCostPerMillion: number;
+  lastVerifiedAtUtc: string | null;
+  lastVerifyStatus: AiVerifyStatus;
+  lastVerifyMessage: string;
+  availableModels: string[];
+  connections?: AiConnectionProfile[];
+  activeSchemaPresetId: string;
+  activeSchemaJson: string;
+  prompts: PromptModeInfo[];
+  schemaPresets: SchemaPresetRecord[];
+}
+
+export interface UpdateAiConfigRequest {
+  provider: AiProvider;
+  baseUrl: string;
+  modelId: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  maxOutputTokens: number;
+  temperature: number | null;
+  inputCostPerMillion: number;
+  outputCostPerMillion: number;
+  activeSchemaPresetId?: string;
+  activeSchemaJson?: string;
+  connectionId?: string;
+  connectionName?: string;
+}
+
+export interface UpsertConnectionProfileRequest {
+  id?: string;
+  name: string;
+  provider: AiProvider;
+  baseUrl: string;
+  modelId: string;
+  apiKey?: string;
+  maxOutputTokens: number;
+  temperature: number | null;
+  inputCostPerMillion: number;
+  outputCostPerMillion: number;
+  activate?: boolean;
+}
+
+export interface OpenRouterExchangeRequest {
+  code: string;
+  codeVerifier: string;
+  codeChallengeMethod?: string;
+  connectionName?: string;
+}
+
+export interface TestAiConnectionRequest {
+  provider?: AiProvider;
+  baseUrl?: string;
+  modelId?: string;
+  apiKey?: string;
+  useSavedKey?: boolean;
+}
+
+export interface AiConnectionTestResult {
+  valid: boolean;
+  status: AiVerifyStatus;
+  message: string;
+  checkedAtUtc: string;
+  latencyMs: number;
+  models: string[];
+}
+
+export interface UpdatePromptRequest {
+  promptText?: string;
+  resetToDefault?: boolean;
+}
+
+export interface UpsertSchemaPresetRequest {
+  id?: string;
+  name: string;
+  description?: string;
+  schemaJson: string;
 }

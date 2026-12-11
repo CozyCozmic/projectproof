@@ -672,4 +672,249 @@ describe('ProofStateService personal dashboard telemetry', () => {
       expect.objectContaining({ file, mode: 'prepress' })
     );
   });
+
+  it('loads AI config, tracks readiness without a key, tests connection, saves prompts, and manages schema presets', () => {
+    const baseCfg = {
+      provider: 'anthropic' as const,
+      baseUrl: 'https://api.anthropic.com',
+      modelId: 'claude-sonnet-4-6',
+      hasApiKey: false,
+      apiKeyMask: '',
+      requiresApiKey: true,
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 3,
+      outputCostPerMillion: 15,
+      lastVerifiedAtUtc: null,
+      lastVerifyStatus: 'no-key' as const,
+      lastVerifyMessage: 'No API key configured yet.',
+      availableModels: [],
+      activeSchemaPresetId: 'standard-proof',
+      activeSchemaJson: '{"type":"object"}',
+      prompts: [
+        { mode: 'standard', label: 'Standard Proof', effectivePrompt: 'Default rules', defaultPrompt: 'Default rules', isCustomized: false },
+      ],
+      schemaPresets: [
+        { id: 'standard-proof', name: 'Standard Menu Proof', description: 'Default', isBuiltIn: true, schemaJson: '{"type":"object"}' },
+      ],
+    };
+
+    const getAiConfig = vi.fn().mockReturnValue(of(baseCfg));
+    const saveAiConfig = vi.fn().mockReturnValue(of({
+      ...baseCfg,
+      provider: 'openai' as const,
+      baseUrl: 'https://api.openai.com/v1',
+      modelId: 'gpt-4.1',
+      hasApiKey: true,
+      apiKeyMask: 'sk-t...1234',
+      inputCostPerMillion: 2,
+      outputCostPerMillion: 8,
+      lastVerifyStatus: 'unverified' as const,
+    }));
+    const testAiConnection = vi.fn().mockReturnValue(of({
+      valid: true,
+      status: 'valid' as const,
+      message: 'Connected · 5 model(s) discovered.',
+      checkedAtUtc: '2026-12-11T12:00:00Z',
+      latencyMs: 120,
+      models: ['gpt-4.1', 'gpt-4o'],
+    }));
+    const saveAiPrompt = vi.fn().mockReturnValue(of([
+      { mode: 'standard', label: 'Standard Proof', effectivePrompt: 'Custom prompt', defaultPrompt: 'Default rules', isCustomized: true },
+    ]));
+    const upsertSchemaPreset = vi.fn().mockReturnValue(of({
+      ...baseCfg,
+      activeSchemaPresetId: 'custom-compact',
+      schemaPresets: [
+        ...baseCfg.schemaPresets,
+        { id: 'custom-compact', name: 'Custom Compact', description: 'Compact', isBuiltIn: false, schemaJson: '{"type":"object"}' },
+      ],
+    }));
+    const deleteSchemaPreset = vi.fn().mockReturnValue(of(baseCfg));
+
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ProofApiService,
+          useValue: { getAiConfig, saveAiConfig, testAiConnection, saveAiPrompt, upsertSchemaPreset, deleteSchemaPreset },
+        },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+
+    const state = TestBed.inject(ProofStateService);
+    state.users.set([
+      { id: 'sam', name: 'Sam', role: 'Admin', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0 },
+    ]);
+    state.selectedUserId.set('sam');
+
+    state.loadAiConfig();
+    expect(state.isAiReady()).toBe(false);
+
+    state.saveAiConfig({
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      modelId: 'gpt-4.1',
+      apiKey: 'sk-test-1234',
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 2,
+      outputCostPerMillion: 8,
+    }, true);
+
+    expect(saveAiConfig).toHaveBeenCalled();
+    expect(testAiConnection).toHaveBeenCalled();
+    expect(state.isAiReady()).toBe(true);
+    expect(state.activePricingRates().label).toContain('gpt-4.1');
+    expect(state.activePricingRates().inputPerM).toBe(2);
+
+    state.saveAiPrompt('standard', 'Custom prompt', false);
+    expect(saveAiPrompt).toHaveBeenCalledWith(state.apiEndpoint(), 'standard', { promptText: 'Custom prompt', resetToDefault: false });
+    expect(state.aiConfig()?.prompts[0].isCustomized).toBe(true);
+
+    state.upsertSchemaPreset({ name: 'Custom Compact', description: 'Compact', schemaJson: '{"type":"object"}' });
+    expect(upsertSchemaPreset).toHaveBeenCalled();
+    expect(state.aiConfig()?.activeSchemaPresetId).toBe('custom-compact');
+
+    state.deleteSchemaPreset('custom-compact');
+    expect(deleteSchemaPreset).toHaveBeenCalledWith(state.apiEndpoint(), 'custom-compact');
+  });
+
+  it('switches connection profiles, exchanges OpenRouter OAuth code, and resets active AI settings without wiping other profiles', () => {
+    const primaryConn = {
+      id: 'default',
+      name: 'Primary Connection',
+      provider: 'anthropic' as const,
+      baseUrl: 'https://api.anthropic.com',
+      modelId: 'claude-sonnet-5-5',
+      authType: 'api-key',
+      hasApiKey: true,
+      apiKeyMask: 'sk-a...1111',
+      requiresApiKey: true,
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 3,
+      outputCostPerMillion: 15,
+      lastVerifiedAtUtc: null,
+      lastVerifyStatus: 'valid' as const,
+      lastVerifyMessage: 'Connected',
+      availableModels: ['claude-sonnet-5-5'],
+      isActive: true,
+    };
+    const openAiConn = {
+      ...primaryConn,
+      id: 'openai-test',
+      name: 'OpenAI Test',
+      provider: 'openai' as const,
+      baseUrl: 'https://api.openai.com/v1',
+      modelId: 'gpt-4.1',
+      apiKeyMask: 'sk-o...2222',
+      isActive: false,
+    };
+    const baseCfg = {
+      activeConnectionId: 'default',
+      provider: 'anthropic' as const,
+      baseUrl: 'https://api.anthropic.com',
+      modelId: 'claude-sonnet-5-5',
+      hasApiKey: true,
+      apiKeyMask: 'sk-a...1111',
+      requiresApiKey: true,
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 3,
+      outputCostPerMillion: 15,
+      lastVerifiedAtUtc: null,
+      lastVerifyStatus: 'valid' as const,
+      lastVerifyMessage: 'Connected',
+      availableModels: ['claude-sonnet-5-5'],
+      connections: [primaryConn],
+      activeSchemaPresetId: 'standard-proof',
+      activeSchemaJson: '{"type":"object"}',
+      prompts: [],
+      schemaPresets: [],
+    };
+
+    const upsertAiConnection = vi.fn().mockReturnValue(of({
+      ...baseCfg,
+      activeConnectionId: 'openai-test',
+      provider: 'openai' as const,
+      modelId: 'gpt-4.1',
+      connections: [{ ...primaryConn, isActive: false }, { ...openAiConn, isActive: true }],
+    }));
+    const activateAiConnection = vi.fn().mockReturnValue(of(baseCfg));
+    const deleteAiConnection = vi.fn().mockReturnValue(of(baseCfg));
+    const exchangeOpenRouterOAuthCode = vi.fn().mockReturnValue(of({
+      ...baseCfg,
+      activeConnectionId: 'openrouter-oauth',
+      provider: 'openai-compatible' as const,
+      baseUrl: 'https://openrouter.ai/api/v1',
+      modelId: 'openai/gpt-4.1',
+      connections: [
+        { ...primaryConn, isActive: false },
+        { ...primaryConn, id: 'openrouter-oauth', name: 'OpenRouter (OAuth)', authType: 'oauth-pkce', isActive: true },
+      ],
+    }));
+    const resetAiConfig = vi.fn().mockReturnValue(of({
+      ...baseCfg,
+      hasApiKey: false,
+      apiKeyMask: '',
+      lastVerifyStatus: 'no-key' as const,
+      connections: [{ ...primaryConn, hasApiKey: false, apiKeyMask: '' }, openAiConn],
+    }));
+    const saveSettings = vi.fn().mockReturnValue(of(undefined));
+
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ProofApiService,
+          useValue: {
+            upsertAiConnection,
+            activateAiConnection,
+            deleteAiConnection,
+            exchangeOpenRouterOAuthCode,
+            resetAiConfig,
+            testAiConnection: () => of({ valid: true, status: 'valid', message: 'OK', checkedAtUtc: '2026-12-11T12:00:00Z', latencyMs: 10, models: [] }),
+            saveSettings,
+          },
+        },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+
+    const state = TestBed.inject(ProofStateService);
+    state.users.set([
+      { id: 'sam', name: 'Sam', role: 'Admin', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0 },
+    ]);
+    state.selectedUserId.set('sam');
+    state.pipelinePhase.set(2);
+    state.maxTokensPerUser.set(50000);
+
+    state.upsertAiConnection({
+      name: 'OpenAI Test',
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      modelId: 'gpt-4.1',
+      apiKey: 'sk-openai-2222',
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 2,
+      outputCostPerMillion: 8,
+    });
+    expect(state.aiConfig()?.activeConnectionId).toBe('openai-test');
+
+    state.activateAiConnection('default');
+    expect(activateAiConnection).toHaveBeenCalledWith(state.apiEndpoint(), 'default');
+
+    state.exchangeOpenRouterOAuth({ code: 'auth-code', codeVerifier: 'verifier', codeChallengeMethod: 'S256' });
+    expect(state.aiConfig()?.activeConnectionId).toBe('openrouter-oauth');
+
+    state.deleteAiConnection('openai-test');
+    expect(deleteAiConnection).toHaveBeenCalledWith(state.apiEndpoint(), 'openai-test');
+
+    state.resetAiConfiguration();
+    expect(resetAiConfig).toHaveBeenCalled();
+    expect(state.pipelinePhase()).toBe(1);
+    expect(state.maxTokensPerUser()).toBe(250000);
+    expect(state.aiConfig()?.connections?.length).toBe(2);
+  });
 });

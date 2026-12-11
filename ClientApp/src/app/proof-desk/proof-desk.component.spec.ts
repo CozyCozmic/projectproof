@@ -878,4 +878,164 @@ describe('ProofDeskComponent output and checklist controls', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders AI Configuration tab in Admin and wires Refresh Key, Save Prompt, and Schema Presets', async () => {
+    const adminUser: AppUser = {
+      id: 'sam', name: 'Sam', role: 'Admin', active: true,
+      createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
+    };
+    const aiConfigPayload = {
+      activeConnectionId: 'default',
+      provider: 'anthropic' as const,
+      baseUrl: 'https://api.anthropic.com',
+      modelId: 'claude-sonnet-5-5',
+      hasApiKey: true,
+      apiKeyMask: 'sk-a...9999',
+      requiresApiKey: true,
+      maxOutputTokens: 16384,
+      temperature: null,
+      inputCostPerMillion: 3,
+      outputCostPerMillion: 15,
+      lastVerifiedAtUtc: null,
+      lastVerifyStatus: 'valid' as const,
+      lastVerifyMessage: 'Connected to Anthropic API',
+      availableModels: [
+        'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-4-6',
+        'claude-opus-4-7', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101',
+        'claude-sonnet-4-5', 'claude-sonnet-4-6', 'claude-sonnet-5-5',
+      ],
+      connections: [
+        {
+          id: 'default', name: 'Primary Connection', provider: 'anthropic' as const,
+          baseUrl: 'https://api.anthropic.com', modelId: 'claude-sonnet-5-5', authType: 'api-key',
+          hasApiKey: true, apiKeyMask: 'sk-a...9999', requiresApiKey: true, maxOutputTokens: 16384,
+          temperature: null, inputCostPerMillion: 3, outputCostPerMillion: 15, lastVerifiedAtUtc: null,
+          lastVerifyStatus: 'valid' as const, lastVerifyMessage: 'Connected', availableModels: ['claude-sonnet-5-5'],
+          isActive: true,
+        },
+        {
+          id: 'openai-test', name: 'OpenAI Test', provider: 'openai' as const,
+          baseUrl: 'https://api.openai.com/v1', modelId: 'gpt-4.1', authType: 'api-key',
+          hasApiKey: true, apiKeyMask: 'sk-o...1234', requiresApiKey: true, maxOutputTokens: 16384,
+          temperature: null, inputCostPerMillion: 2, outputCostPerMillion: 8, lastVerifiedAtUtc: null,
+          lastVerifyStatus: 'valid' as const, lastVerifyMessage: 'Connected', availableModels: ['gpt-4.1'],
+          isActive: false,
+        },
+      ],
+      activeSchemaPresetId: 'standard-proof',
+      activeSchemaJson: '{\n  "type": "object"\n}',
+      prompts: [
+        { mode: 'standard', label: 'Standard Proof', effectivePrompt: 'Standard rules text', defaultPrompt: 'Standard rules text', isCustomized: false },
+      ],
+      schemaPresets: [
+        { id: 'standard-proof', name: 'Standard Menu Proof', description: 'Full schema', isBuiltIn: true, schemaJson: '{\n  "type": "object"\n}' },
+        { id: 'compact-local', name: 'Compact / Local Models', description: 'Relaxed schema', isBuiltIn: true, schemaJson: '{\n  "type": "object",\n  "additionalProperties": true\n}' },
+      ],
+    };
+    const getAiConfig = vi.fn().mockReturnValue(of(aiConfigPayload));
+    const testAiConnection = vi.fn().mockReturnValue(of({
+      valid: true, status: 'valid' as const, message: 'Verified live',
+      checkedAtUtc: '2026-12-11T12:00:00Z', latencyMs: 42, models: ['claude-sonnet-5-5'],
+    }));
+    const saveAiPrompt = vi.fn().mockReturnValue(of([
+      { ...aiConfigPayload.prompts[0], effectivePrompt: 'Edited rules', isCustomized: true },
+    ]));
+    const saveAiConfig = vi.fn().mockReturnValue(of({
+      ...aiConfigPayload, activeSchemaPresetId: 'compact-local',
+    }));
+    const activateAiConnection = vi.fn().mockReturnValue(of(aiConfigPayload));
+    const resetAiConfig = vi.fn().mockReturnValue(of(aiConfigPayload));
+
+    TestBed.configureTestingModule({
+      imports: [ProofDeskComponent],
+      providers: [
+        provideRouter(routes),
+        {
+          provide: ProofApiService,
+          useValue: {
+            getProofs: () => of([]),
+            getQueue: () => of([]),
+            getUsers: () => of([adminUser]),
+            getAiConfig,
+            testAiConnection,
+            saveAiPrompt,
+            saveAiConfig,
+            activateAiConnection,
+            resetAiConfig,
+            saveSettings: () => of(undefined),
+          },
+        },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
+      ],
+    });
+
+    const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
+    vi.spyOn(state, 'init').mockImplementation(() => {});
+    vi.spyOn(state, 'destroy').mockImplementation(() => {});
+    state.users.set([adminUser]);
+    state.selectedUserId.set(adminUser.id);
+
+    const fixture = TestBed.createComponent(ProofDeskComponent);
+    await router.navigateByUrl('/admin');
+    await fixture.whenStable();
+
+    const desk: HTMLElement = fixture.nativeElement;
+    const aiTabBtn = [...desk.querySelectorAll<HTMLButtonElement>('.subnav-tab')].find((b) =>
+      b.textContent?.includes('AI Configuration'))!;
+    aiTabBtn.click();
+    await fixture.whenStable();
+
+    expect(getAiConfig).toHaveBeenCalled();
+    expect(desk.textContent).toContain('Model Provider & API Connection');
+    expect(desk.textContent).toContain('Model System Prompts');
+    expect(desk.textContent).toContain('Output Schema & Presets');
+    // Verify Show/Hide button was removed and all models (beyond 10) including claude-sonnet-5-5 render.
+    expect([...desk.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Show')).toBe(false);
+    expect(desk.querySelector<HTMLInputElement>('#ai-api-key')?.type).toBe('password');
+    expect(desk.textContent).toContain('claude-sonnet-5-5');
+    expect(desk.textContent).toContain('Link OpenRouter (OAuth)');
+
+    const openAiProfileBtn = [...desk.querySelectorAll<HTMLButtonElement>('.ai-connection-select-btn')].find((b) =>
+      b.textContent?.includes('OpenAI Test'))!;
+    openAiProfileBtn.click();
+    await fixture.whenStable();
+    expect(activateAiConnection).toHaveBeenCalledWith(state.apiEndpoint(), 'openai-test');
+
+    const refreshBtn = [...desk.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Refresh Key'))!;
+    refreshBtn.click();
+    await fixture.whenStable();
+    expect(testAiConnection).toHaveBeenCalled();
+
+    const savePromptBtn = [...desk.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Save Prompt on Server'))!;
+    savePromptBtn.click();
+    await fixture.whenStable();
+    expect(saveAiPrompt).toHaveBeenCalledWith(state.apiEndpoint(), 'standard', {
+      promptText: 'Standard rules text',
+      resetToDefault: false,
+    });
+
+    const loadPresetBtn = [...desk.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.trim() === 'Load Preset')!;
+    loadPresetBtn.click();
+    await fixture.whenStable();
+    expect(saveAiConfig).toHaveBeenCalledWith(
+      state.apiEndpoint(),
+      expect.objectContaining({ activeSchemaPresetId: 'compact-local' })
+    );
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const resetBtn = [...desk.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('Reset Configuration'))!;
+      resetBtn.click();
+      await fixture.whenStable();
+      expect(confirmSpy).toHaveBeenCalled();
+      expect(resetAiConfig).toHaveBeenCalled();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });

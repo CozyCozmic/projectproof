@@ -1,5 +1,5 @@
 // PURPOSE: Configures the ProofDesk web host, API modules, and background services.
-using Anthropic;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using projectproof.Data;
@@ -9,12 +9,6 @@ using projectproof.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var API_Key = builder.Configuration["ANTHROPIC_API_KEY"];
-if (string.IsNullOrWhiteSpace(API_Key))
-{
-    throw new NullReferenceException("ANTHROPIC_API_KEY is empty.");
-}
-
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.ReferenceHandler =
@@ -23,13 +17,13 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
-if (!string.IsNullOrWhiteSpace(API_Key))
-{
-    Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", API_Key);
-}
+var dataProtectionDir = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "DataProtectionKeys");
+Directory.CreateDirectory(dataProtectionDir);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionDir));
 
-// Register services + Dani's background queue worker + SignalR
-builder.Services.AddSingleton(new AnthropicClient { ApiKey = API_Key });
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<AiConfigurationService>();
 builder.Services.AddSingleton<UploadedProofStorage>();
 builder.Services.AddScoped<ProofProcessor>();
 builder.Services.AddHostedService<QueueBackgroundWorker>();
@@ -63,6 +57,8 @@ app.MapProofEndpoints();
 app.MapQueueEndpoints();
 //register all dev and user settings endpoints
 app.MapSettingsEndpoints();
+//register AI configuration, key verification, prompts, and schema preset endpoints
+app.MapAiConfigEndpoints();
 //register main /user/ endpoints.
 app.MapUserEndpoints();
 //register all /api/changelog endpoints

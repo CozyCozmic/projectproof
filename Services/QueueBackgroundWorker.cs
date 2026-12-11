@@ -125,13 +125,18 @@ public class QueueBackgroundWorker : BackgroundService
             string clientName = string.IsNullOrWhiteSpace(proofData.client) ? "Unknown Client" : proofData.client;
             string projectName = string.IsNullOrWhiteSpace(proofData.project) ? fileName : proofData.project;
 
+            var mustFixItems = proofData.mustFix ?? [];
+            var consistencyItems = proofData.consistency ?? [];
+            var clientReviewItems = proofData.clientReview ?? [];
+            var coverPageItems = proofData.coverPage ?? [];
+
             string verifiedTermsJson = JsonSerializer.Serialize(new
             {
                 checkedSummary = proofData.Checked ?? "",
                 whyMap = new
                 {
-                    mustFix = proofData.mustFix.Select(m => m.why ?? "").ToList(),
-                    consistency = proofData.consistency.Select(c => c.why ?? "").ToList()
+                    mustFix = mustFixItems.Select(m => m.why ?? "").ToList(),
+                    consistency = consistencyItems.Select(c => c.why ?? "").ToList()
                 }
             });
 
@@ -154,10 +159,10 @@ public class QueueBackgroundWorker : BackgroundService
                 CreatedAtUtc = DateTime.UtcNow
             };
 
-            AddReviewItems(proofRun, "mustFix", proofData.mustFix);
-            AddReviewItems(proofRun, "consistency", proofData.consistency);
-            AddTextItems(proofRun, "clientReview", proofData.clientReview);
-            AddTextItems(proofRun, "coverPage", proofData.coverPage);
+            AddReviewItems(proofRun, "mustFix", mustFixItems);
+            AddReviewItems(proofRun, "consistency", consistencyItems);
+            AddTextItems(proofRun, "clientReview", clientReviewItems);
+            AddTextItems(proofRun, "coverPage", coverPageItems);
 
             // The attempt must still own the job before it can insert a proof. A retry and
             // completion compete for the same queue row, and the proof and status commit together.

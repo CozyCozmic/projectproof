@@ -21,6 +21,17 @@
       <button
         type="button"
         class="subnav-tab"
+        [class.active]="state.dashboardTab() === 'ai'"
+        (click)="state.dashboardTab.set('ai'); state.loadAiConfig()"
+      >
+        AI Configuration
+        @if (!state.isAiReady()) {
+          <span class="unread-changelog-dot" title="No AI API key configured"></span>
+        }
+      </button>
+      <button
+        type="button"
+        class="subnav-tab"
         [class.active]="state.dashboardTab() === 'dev'"
         (click)="state.dashboardTab.set('dev')"
       >
@@ -454,15 +465,398 @@
     </div>
   }
 
-  <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
-  @if (state.dashboardTab() === 'dev' && state.isAdmin()) {
+  <!-- TAB C: AI CONFIGURATION (ANY MODEL PROVIDER, SECURE KEY, PROMPTS & SCHEMA PRESETS) -->
+  @if (state.dashboardTab() === 'ai' && state.isAdmin()) {
+    @if (state.aiStatusBanner(); as banner) {
+      <div
+        class="ai-status-banner"
+        [class.success]="banner.kind === 'success'"
+        [class.error]="banner.kind === 'error'"
+        role="status"
+        animate.enter="proof-item-enter"
+      >
+        <span>{{ banner.message }}</span>
+        <button type="button" class="dismiss-warn-btn" (click)="state.aiStatusBanner.set(null)">&times;</button>
+      </div>
+    }
+
     <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
       <div class="panel-header">
         <div>
-          <h3>Developer Settings &amp; Usage Limiters</h3>
-          <span class="panel-sub">Configure ingestion pipeline mode, cost rates, batch/daily token caps, and stall thresholds</span>
+          <h3>Model Provider &amp; API Connection</h3>
+          <span class="panel-sub">
+            Connect any AI model API (Anthropic, OpenAI, Google Gemini, OpenRouter, Ollama, LM Studio, or custom). Keep multiple encrypted connection profiles or link OpenRouter via OAuth.
+          </span>
         </div>
-        <span class="debug-badge">Admin / Dev</span>
+        <div class="ai-header-status-group">
+          <span
+            class="ai-verify-badge"
+            [class.valid]="state.aiConfig()?.lastVerifyStatus === 'valid'"
+            [class.invalid]="state.aiConfig()?.lastVerifyStatus === 'invalid'"
+            [class.missing]="state.aiConfig()?.lastVerifyStatus === 'no-key'"
+          >
+            {{ aiVerifyBadgeLabel() }}
+          </span>
+          <button
+            type="button"
+            class="toolbar-btn"
+            [disabled]="state.aiConnectionTesting()"
+            (click)="refreshAiKeyValidity()"
+            title="Check live API connection and verify whether the stored or entered API key is valid"
+          >
+            {{ state.aiConnectionTesting() ? 'Checking…' : '&#8635; Refresh Key' }}
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn"
+            [disabled]="state.aiConfigSaving()"
+            (click)="startOpenRouterOAuth()"
+            title="Sign in with OpenRouter OAuth PKCE to test OpenAI, Claude, Gemini, and open-weight models"
+          >
+            Link OpenRouter (OAuth)
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn danger"
+            [disabled]="state.aiConfigSaving()"
+            (click)="resetAllAiSettings()"
+            title="Reset active connection, custom prompts, limits, and active schema back to defaults"
+          >
+            Reset Configuration
+          </button>
+        </div>
+      </div>
+
+      @if (state.aiConfig()?.lastVerifyMessage || state.aiConfig()?.lastVerifiedAtUtc) {
+        <div class="ai-verify-meta">
+          @if (state.aiConfig()?.lastVerifyMessage) {
+            <span>{{ state.aiConfig()!.lastVerifyMessage }}</span>
+          }
+          @if (state.aiConfig()?.lastVerifiedAtUtc) {
+            <span class="panel-sub">
+              &middot; Last checked {{ state.aiConfig()!.lastVerifiedAtUtc | date:'MMM d, h:mm:ss a' }}
+            </span>
+          }
+        </div>
+      }
+
+      <!-- SAVED CONNECTION PROFILES (SWITCH OR TEST MULTIPLE KEYS SAFELY) -->
+      @if ((state.aiConfig()?.connections?.length ?? 0) > 0) {
+        <div class="ai-connections-bar">
+          <div class="ai-connections-header">
+            <span class="search-field-label" style="margin: 0;">Saved Connection Profiles ({{ state.aiConfig()!.connections!.length }})</span>
+            <button
+              type="button"
+              class="toolbar-btn"
+              (click)="showNewConnectionForm.set(!showNewConnectionForm())"
+            >
+              {{ showNewConnectionForm() ? 'Cancel' : '+ Save as New Profile' }}
+            </button>
+          </div>
+
+          <div class="ai-connections-list">
+            @for (conn of state.aiConfig()!.connections!; track conn.id) {
+              <div class="ai-connection-pill" [class.active]="conn.isActive">
+                <button
+                  type="button"
+                  class="ai-connection-select-btn"
+                  (click)="activateConnectionProfile(conn)"
+                >
+                  <span class="ai-connection-name">{{ conn.name }}</span>
+                  <span class="panel-sub">
+                    {{ conn.provider }} &middot; {{ conn.modelId }}
+                    @if (conn.authType === 'oauth-pkce') {
+                      &middot; OAuth
+                    }
+                    @if (conn.hasApiKey) {
+                      &middot; {{ conn.apiKeyMask }}
+                    }
+                  </span>
+                </button>
+                @if ((state.aiConfig()?.connections?.length ?? 0) > 1) {
+                  <button
+                    type="button"
+                    class="staged-remove-btn"
+                    title="Delete connection profile"
+                    aria-label="Delete connection profile"
+                    [disabled]="state.aiConfigSaving()"
+                    (click)="deleteConnectionProfile(conn)"
+                  >&times;</button>
+                }
+              </div>
+            }
+          </div>
+
+          @if (showNewConnectionForm()) {
+            <div class="ai-new-preset-box">
+              <input
+                type="text"
+                class="dev-text-input"
+                style="flex: 1; min-width: 200px;"
+                placeholder="Profile name (e.g. OpenAI Test Key)"
+                [ngModel]="newConnectionName()"
+                (ngModelChange)="newConnectionName.set($event)"
+              />
+              <button
+                type="button"
+                class="toolbar-btn primary"
+                [disabled]="state.aiConfigSaving() || !newConnectionName().trim()"
+                (click)="createNewConnectionProfile()"
+              >
+                Create &amp; Activate
+              </button>
+            </div>
+          }
+        </div>
+      }
+
+      <div class="dev-settings-grid">
+        <div class="dev-setting-card featured">
+          <div class="dev-setting-info">
+            <strong>AI Provider Protocol</strong>
+            <p>Choose the API protocol used by your model provider, or use OpenAI-Compatible for local and proxy endpoints.</p>
+          </div>
+          <div class="segmented-toggle" role="group" aria-label="AI Provider">
+            @for (opt of providerOptions; track opt.id) {
+              <button
+                type="button"
+                class="seg-btn"
+                [class.active]="aiProvider() === opt.id"
+                (click)="selectAiProvider(opt.id)"
+              >
+                {{ opt.label }}
+              </button>
+            }
+          </div>
+        </div>
+
+        @if (aiProvider() === 'openai-compatible') {
+          <div class="dev-setting-card">
+            <div class="dev-setting-info">
+              <strong>Quick Endpoint Presets</strong>
+              <p>Pre-fill Base URL and defaults for local runners or third-party routers.</p>
+            </div>
+            <div class="ai-chip-row">
+              @for (preset of compatiblePresets; track preset.label) {
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  (click)="applyCompatiblePreset(preset)"
+                >
+                  {{ preset.label }}
+                </button>
+              }
+            </div>
+          </div>
+        }
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <label for="ai-base-url"><strong>API Base URL</strong></label>
+            <p>Target server base URL (e.g. <code>https://api.openai.com/v1</code>, <code>http://localhost:11434/v1</code>).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              id="ai-base-url"
+              type="text"
+              class="dev-text-input ai-wide-input"
+              placeholder="https://api.anthropic.com"
+              [ngModel]="aiBaseUrl()"
+              (ngModelChange)="aiBaseUrl.set($event)"
+            />
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <label for="ai-model-id"><strong>Model ID</strong></label>
+            <p>
+              Enter any model identifier supported by the connected endpoint, or filter/pick from {{ allAvailableModels().length }} discovered &amp; suggested models.
+            </p>
+            @if (allAvailableModels().length > 0) {
+              <div class="ai-model-picker-controls">
+                <input
+                  type="text"
+                  class="dev-text-input ai-model-filter-input"
+                  aria-label="Filter discovered models"
+                  placeholder="Filter models (e.g. sonnet-5-5, gpt-4.1)…"
+                  [ngModel]="modelFilterQuery()"
+                  (ngModelChange)="modelFilterQuery.set($event)"
+                />
+              </div>
+              <div class="ai-chip-row ai-model-chip-scroll" style="margin-top: 0.5rem;">
+                @for (m of filteredModels(); track m) {
+                  <button
+                    type="button"
+                    class="ai-model-chip"
+                    [class.active]="aiModelId() === m"
+                    (click)="aiModelId.set(m)"
+                  >
+                    {{ m }}
+                  </button>
+                } @empty {
+                  <span class="panel-sub">No discovered models match "{{ modelFilterQuery() }}".</span>
+                }
+              </div>
+            }
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              id="ai-model-id"
+              type="text"
+              class="dev-text-input ai-wide-input"
+              placeholder="claude-sonnet-4-6"
+              [ngModel]="aiModelId()"
+              (ngModelChange)="aiModelId.set($event)"
+            />
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <label for="ai-api-key"><strong>API Key (Encrypted on Server)</strong></label>
+            <p>
+              @if (state.aiConfig()?.hasApiKey) {
+                Stored securely on server: <code>{{ state.aiConfig()!.apiKeyMask }}</code>. Leave blank to keep the existing key, or enter a new key to replace it.
+              } @else if (aiProvider() === 'openai-compatible') {
+                Optional for local servers (Ollama / LM Studio). Enter a key or link OpenRouter via OAuth.
+              } @else {
+                No API key stored yet. Enter a key and click Save &amp; Connect.
+              }
+            </p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              id="ai-api-key"
+              type="password"
+              class="dev-text-input ai-wide-input"
+              autocomplete="off"
+              [placeholder]="state.aiConfig()?.hasApiKey ? '•••••••••••••••• (stored)' : 'Paste API key…'"
+              [ngModel]="aiApiKeyInput()"
+              (ngModelChange)="aiApiKeyInput.set($event)"
+            />
+            @if (state.aiConfig()?.hasApiKey) {
+              <button
+                type="button"
+                class="toolbar-btn danger"
+                [disabled]="state.aiConfigSaving()"
+                (click)="clearSavedApiKey()"
+              >
+                Clear Key
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Token Generation Limits</strong>
+            <p>Configure maximum output tokens per proof run and optional sampling temperature (leave blank for provider default).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <label class="ai-inline-field">
+              <span class="panel-sub">Max Output</span>
+              <input
+                type="number"
+                min="256"
+                max="128000"
+                step="1024"
+                class="dev-text-input"
+                style="width: 115px;"
+                [ngModel]="aiMaxOutputTokens()"
+                (ngModelChange)="aiMaxOutputTokens.set($event)"
+              />
+            </label>
+            <label class="ai-inline-field">
+              <span class="panel-sub">Temp</span>
+              <input
+                type="number"
+                min="0"
+                max="2"
+                step="0.1"
+                placeholder="auto"
+                class="dev-text-input"
+                style="width: 90px;"
+                [ngModel]="aiTemperature()"
+                (ngModelChange)="aiTemperature.set($event)"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Cost Estimator Rates ($ USD / 1M Tokens)</strong>
+            <p>Used on the Analytics dashboard and CSV exports to estimate spend for your active model.</p>
+            <div class="ai-chip-row" style="margin-top: 0.5rem;">
+              @for (rate of pricingQuickPresets; track rate.label) {
+                <button
+                  type="button"
+                  class="ai-model-chip"
+                  [class.active]="aiInputCostPerMillion() === rate.inCost && aiOutputCostPerMillion() === rate.outCost"
+                  (click)="applyPricingPreset(rate.inCost, rate.outCost)"
+                >
+                  {{ rate.label }}
+                </button>
+              }
+            </div>
+          </div>
+          <div class="dev-endpoint-controls">
+            <label class="ai-inline-field">
+              <span class="panel-sub">Input $</span>
+              <input
+                type="number"
+                min="0"
+                step="0.05"
+                class="dev-text-input"
+                style="width: 95px;"
+                [ngModel]="aiInputCostPerMillion()"
+                (ngModelChange)="aiInputCostPerMillion.set($event)"
+              />
+            </label>
+            <label class="ai-inline-field">
+              <span class="panel-sub">Output $</span>
+              <input
+                type="number"
+                min="0"
+                step="0.05"
+                class="dev-text-input"
+                style="width: 95px;"
+                [ngModel]="aiOutputCostPerMillion()"
+                (ngModelChange)="aiOutputCostPerMillion.set($event)"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="ai-save-bar">
+          <button
+            type="button"
+            class="toolbar-btn"
+            [disabled]="state.aiConfigSaving()"
+            (click)="saveAiConnection(false)"
+          >
+            Save Settings
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn primary"
+            [disabled]="state.aiConfigSaving() || state.aiConnectionTesting()"
+            (click)="saveAiConnection(true)"
+          >
+            {{ state.aiConfigSaving() ? 'Saving…' : 'Save &amp; Connect' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- INGESTION & TOKEN LIMITERS -->
+    <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Pipeline &amp; Token Allowance</h3>
+          <span class="panel-sub">Control how PDFs are sent to the AI model and set daily per-user token limits</span>
+        </div>
       </div>
 
       <div class="dev-settings-grid">
@@ -475,7 +869,7 @@
               </span>
             </div>
             <p>
-              Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
+              Switch between sending the raw PDF directly (Phase 1, supported by Claude/Gemini/OpenAI) or using local PdfPig text extraction + rendered page images (Phase 2, works with all vision models and reduces tokens).
             </p>
           </div>
 
@@ -501,37 +895,213 @@
 
         <div class="dev-setting-card">
           <div class="dev-setting-info">
-            <strong>Claude Pricing Model (Cost Estimator)</strong>
-            <p>Select which Anthropic token rate card is used to calculate estimated USD spend on the Analytics dashboard.</p>
+            <strong>Daily AI Token Cap per User</strong>
+            <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
           </div>
-          <div class="segmented-toggle" role="group" aria-label="Claude Pricing Model">
-            <button
-              type="button"
-              class="seg-btn"
-              [class.active]="state.modelPricingTier() === 'haiku-4.5'"
-              (click)="state.setModelPricingTier('haiku-4.5')"
-            >
-              Haiku
-            </button>
-            <button
-              type="button"
-              class="seg-btn"
-              [class.active]="state.modelPricingTier() === 'sonnet-4.6'"
-              (click)="state.setModelPricingTier('sonnet-4.6')"
-            >
-              Sonnet
-            </button>
-            <button
-              type="button"
-              class="seg-btn"
-              [class.active]="state.modelPricingTier() === 'opus-4.6'"
-              (click)="state.setModelPricingTier('opus-4.6')"
-            >
-              Opus
-            </button>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              step="10000"
+              class="dev-text-input"
+              style="width: 130px;"
+              [ngModel]="state.maxTokensPerUser()"
+              (ngModelChange)="state.updateMaxTokensPerUser($event)"
+            />
+            <span class="panel-sub">tokens / day</span>
           </div>
         </div>
+      </div>
+    </div>
 
+    <!-- CUSTOMIZABLE MODEL PROMPTS -->
+    <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Model System Prompts</h3>
+          <span class="panel-sub">Customize the instructions sent to the AI model for each proofing mode and save them on the server</span>
+        </div>
+        @if (selectedPromptInfo(); as pInfo) {
+          <span class="mode-status-tag" [class.experimental]="pInfo.isCustomized">
+            {{ pInfo.isCustomized ? 'Customized (Server)' : 'Built-in Default' }}
+          </span>
+        }
+      </div>
+
+      <div class="segmented-toggle" role="tablist" aria-label="Prompt Mode" style="margin-bottom: 0.85rem;">
+        @for (p of state.aiConfig()?.prompts ?? []; track p.mode) {
+          <button
+            type="button"
+            role="tab"
+            class="seg-btn"
+            [class.active]="selectedPromptMode() === p.mode"
+            (click)="selectPromptMode(p.mode)"
+          >
+            {{ p.label }}{{ p.isCustomized ? ' *' : '' }}
+          </button>
+        }
+      </div>
+
+      <textarea
+        class="changelog-textarea ai-code-textarea"
+        rows="12"
+        aria-label="Model system prompt"
+        [ngModel]="promptDraft()"
+        (ngModelChange)="promptDraft.set($event)"
+      ></textarea>
+
+      <div class="ai-save-bar" style="margin-top: 0.75rem;">
+        <button
+          type="button"
+          class="toolbar-btn danger"
+          [disabled]="state.aiPromptSaving() || !selectedPromptInfo()?.isCustomized"
+          (click)="resetSelectedPrompt()"
+        >
+          Reset to Default
+        </button>
+        <button
+          type="button"
+          class="toolbar-btn primary"
+          [disabled]="state.aiPromptSaving() || !promptDraft().trim()"
+          (click)="saveSelectedPrompt()"
+        >
+          {{ state.aiPromptSaving() ? 'Saving…' : 'Save Prompt on Server' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- SCHEMA PRESETS & JSON SCHEMA EDITOR -->
+    <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Output Schema &amp; Presets</h3>
+          <span class="panel-sub">Load a built-in or custom JSON schema preset, or edit and save your own schema on the server</span>
+        </div>
+        <span class="debug-badge">Active: {{ activeSchemaPresetId() }}</span>
+      </div>
+
+      <div class="schema-presets-grid">
+        @for (preset of state.aiConfig()?.schemaPresets ?? []; track preset.id) {
+          <div
+            class="schema-preset-card"
+            [class.active]="activeSchemaPresetId() === preset.id"
+          >
+            <div class="schema-preset-top">
+              <strong>{{ preset.name }}</strong>
+              <span class="mode-status-tag">{{ preset.isBuiltIn ? 'Built-in' : 'Custom' }}</span>
+            </div>
+            <p class="panel-sub">{{ preset.description || 'Custom JSON output schema preset.' }}</p>
+            <div class="schema-preset-actions">
+              <button
+                type="button"
+                class="toolbar-btn"
+                [class.primary]="activeSchemaPresetId() === preset.id"
+                [disabled]="state.aiConfigSaving()"
+                (click)="loadSchemaPreset(preset)"
+              >
+                {{ activeSchemaPresetId() === preset.id ? 'Loaded' : 'Load Preset' }}
+              </button>
+              @if (!preset.isBuiltIn) {
+                <button
+                  type="button"
+                  class="toolbar-btn danger"
+                  [disabled]="state.aiPresetSaving()"
+                  (click)="deleteCustomPreset(preset)"
+                >
+                  Delete
+                </button>
+              }
+            </div>
+          </div>
+        }
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <div class="panel-header" style="margin-bottom: 0.5rem;">
+          <strong>Active JSON Schema Definition</strong>
+          @if (schemaValidationError(); as jsonErr) {
+            <span class="ai-json-error">{{ jsonErr }}</span>
+          } @else {
+            <span class="ai-json-ok">Valid JSON Schema</span>
+          }
+        </div>
+        <textarea
+          class="changelog-textarea ai-code-textarea"
+          rows="12"
+          aria-label="Active output JSON schema"
+          [ngModel]="schemaDraft()"
+          (ngModelChange)="schemaDraft.set($event)"
+        ></textarea>
+      </div>
+
+      @if (showNewPresetForm()) {
+        <div class="ai-new-preset-box">
+          <input
+            type="text"
+            class="dev-text-input"
+            placeholder="Preset name (e.g. Beverage Menu Compact)"
+            [ngModel]="newPresetName()"
+            (ngModelChange)="newPresetName.set($event)"
+          />
+          <input
+            type="text"
+            class="dev-text-input"
+            style="flex: 1;"
+            placeholder="Short description (optional)"
+            [ngModel]="newPresetDescription()"
+            (ngModelChange)="newPresetDescription.set($event)"
+          />
+          <button
+            type="button"
+            class="toolbar-btn"
+            (click)="showNewPresetForm.set(false)"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="toolbar-btn primary"
+            [disabled]="state.aiPresetSaving() || !newPresetName().trim() || !!schemaValidationError()"
+            (click)="saveAsNewPreset()"
+          >
+            Save Preset
+          </button>
+        </div>
+      }
+
+      <div class="ai-save-bar" style="margin-top: 0.75rem;">
+        <button
+          type="button"
+          class="toolbar-btn"
+          [disabled]="!!schemaValidationError()"
+          (click)="showNewPresetForm.set(!showNewPresetForm())"
+        >
+          + Save as New Preset
+        </button>
+        <button
+          type="button"
+          class="toolbar-btn primary"
+          [disabled]="state.aiConfigSaving() || !!schemaValidationError()"
+          (click)="applyActiveSchema()"
+        >
+          Apply Active Schema
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- TAB D: DEVELOPER SETTINGS & OVERLOAD LIMITERS -->
+  @if (state.dashboardTab() === 'dev' && state.isAdmin()) {
+    <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Developer Settings &amp; Usage Limiters</h3>
+          <span class="panel-sub">Configure batch upload guardrails, stall thresholds, debug drawers, and backend API target (model settings live under AI Configuration)</span>
+        </div>
+        <span class="debug-badge">Admin / Dev</span>
+      </div>
+
+      <div class="dev-settings-grid">
         <div class="dev-setting-card">
           <div class="dev-setting-info">
             <strong>Max PDFs per Batch Queue</strong>
@@ -591,25 +1161,6 @@
 
         <div class="dev-setting-card">
           <div class="dev-setting-info">
-            <strong>Daily Claude Token Cap per User</strong>
-            <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
-          </div>
-          <div class="dev-endpoint-controls">
-            <input
-              type="number"
-              min="0"
-              step="10000"
-              class="dev-text-input"
-              style="width: 130px;"
-              [ngModel]="state.maxTokensPerUser()"
-              (ngModelChange)="state.updateMaxTokensPerUser($event)"
-            />
-            <span class="panel-sub">tokens / day</span>
-          </div>
-        </div>
-
-        <div class="dev-setting-card">
-          <div class="dev-setting-info">
             <strong>Stalled Queue Job Threshold</strong>
             <p>Flag active or waiting queue jobs as STALLED if they remain unfinished longer than this many minutes (0 = disabled).</p>
           </div>
@@ -630,7 +1181,7 @@
         <div class="dev-setting-card">
           <div class="dev-setting-info">
             <strong>Developer / Raw JSON Drawer</strong>
-            <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
+            <p>Show the collapsible raw AI model response payload at the bottom of corrections sheets.</p>
           </div>
           <label class="switch-control">
             <input
@@ -645,7 +1196,7 @@
         <div class="dev-setting-card">
           <div class="dev-setting-info">
             <strong>Auto-check "Client" on Confirmation Items</strong>
-            <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
+            <p>Automatically tick the blue CLIENT checkbox when the AI flags an item as needing client approval.</p>
           </div>
           <label class="switch-control">
             <input

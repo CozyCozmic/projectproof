@@ -10,17 +10,26 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import {
+  AiConfigResponse,
+  AiConnectionTestResult,
   AppSettingsPayload,
   AppUser,
   ChangelogItem,
   ChangelogUpsertPayload,
   GitCommitSummary,
+  OpenRouterExchangeRequest,
   PatchItemRequest,
   ProofDetailResponse,
   ProofMode,
   ProofSummary,
+  PromptModeInfo,
   QueueJobItem,
   ReassignProofOwnerRequest,
+  TestAiConnectionRequest,
+  UpdateAiConfigRequest,
+  UpdatePromptRequest,
+  UpsertConnectionProfileRequest,
+  UpsertSchemaPresetRequest,
   UserRole,
   UserSettingsPayload,
   UserTelemetrySummary,
@@ -238,5 +247,64 @@ export class ProofApiService {
     if (from) params = params.set('from', from);
     if (to) params = params.set('to', to);
     return this.http.get<UserTelemetrySummary>(`${this.base(apiEndpoint)}/api/users/${encodeURIComponent(userId)}/telemetry`, { params });
+  }
+
+  // ==========================================================================
+  // 6. AI CONFIGURATION, KEY VERIFICATION, PROMPTS & SCHEMA PRESETS
+  // ==========================================================================
+
+  /** GET /api/ai-config — Loads provider, masked key status, prompts, and schema presets. */
+  getAiConfig(apiEndpoint: string): Observable<AiConfigResponse> {
+    return this.http.get<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config`);
+  }
+
+  /** PUT /api/ai-config — Saves model API connection, encrypted key, pricing, and active schema. */
+  saveAiConfig(apiEndpoint: string, payload: UpdateAiConfigRequest): Observable<AiConfigResponse> {
+    return this.http.put<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config`, payload);
+  }
+
+  /** POST /api/ai-config/test — Verifies live connection and API key validity. */
+  testAiConnection(apiEndpoint: string, payload: TestAiConnectionRequest): Observable<AiConnectionTestResult> {
+    return this.http.post<AiConnectionTestResult>(`${this.base(apiEndpoint)}/api/ai-config/test`, payload);
+  }
+
+  /** PUT /api/ai-config/prompts/{mode} — Saves or resets a mode's system prompt on the server. */
+  saveAiPrompt(apiEndpoint: string, mode: string, payload: UpdatePromptRequest): Observable<PromptModeInfo[]> {
+    return this.http.put<PromptModeInfo[]>(`${this.base(apiEndpoint)}/api/ai-config/prompts/${encodeURIComponent(mode)}`, payload);
+  }
+
+  /** POST /api/ai-config/presets — Creates or updates a custom JSON schema preset on the server. */
+  upsertSchemaPreset(apiEndpoint: string, payload: UpsertSchemaPresetRequest): Observable<AiConfigResponse> {
+    return this.http.post<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/presets`, payload);
+  }
+
+  /** DELETE /api/ai-config/presets/{id} — Deletes a custom JSON schema preset from the server. */
+  deleteSchemaPreset(apiEndpoint: string, id: string): Observable<AiConfigResponse> {
+    return this.http.delete<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/presets/${encodeURIComponent(id)}`);
+  }
+
+  /** POST /api/ai-config/connections — Creates or updates a saved connection profile. */
+  upsertAiConnection(apiEndpoint: string, payload: UpsertConnectionProfileRequest): Observable<AiConfigResponse> {
+    return this.http.post<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/connections`, payload);
+  }
+
+  /** POST /api/ai-config/connections/{id}/activate — Switches the active AI connection profile. */
+  activateAiConnection(apiEndpoint: string, id: string): Observable<AiConfigResponse> {
+    return this.http.post<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/connections/${encodeURIComponent(id)}/activate`, {});
+  }
+
+  /** DELETE /api/ai-config/connections/{id} — Deletes a saved connection profile. */
+  deleteAiConnection(apiEndpoint: string, id: string): Observable<AiConfigResponse> {
+    return this.http.delete<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/connections/${encodeURIComponent(id)}`);
+  }
+
+  /** POST /api/ai-config/oauth/openrouter/exchange — Exchanges an OpenRouter OAuth PKCE code for a stored key. */
+  exchangeOpenRouterOAuthCode(apiEndpoint: string, payload: OpenRouterExchangeRequest): Observable<AiConfigResponse> {
+    return this.http.post<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/oauth/openrouter/exchange`, payload);
+  }
+
+  /** POST /api/ai-config/reset — Resets active connection, prompts, limits, and active schema to defaults. */
+  resetAiConfig(apiEndpoint: string): Observable<AiConfigResponse> {
+    return this.http.post<AiConfigResponse>(`${this.base(apiEndpoint)}/api/ai-config/reset`, {});
   }
 }

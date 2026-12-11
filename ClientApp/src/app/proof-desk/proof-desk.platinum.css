@@ -592,3 +592,50 @@ app-proof-desk[data-theme^="platinum-"] .mini-progress-fill.breakdown-warning {
 app-proof-desk[data-theme^="platinum-"] .mini-progress-fill.breakdown-info {
   background: var(--platinum-action);
 }
+
+app-proof-desk[data-theme^="platinum-"] :is(.schema-preset-card, .ai-new-preset-box, .ai-model-chip, .ai-connections-bar, .ai-connection-pill) {
+  background: var(--platinum-surface);
+  border-color: var(--platinum-border);
+  color: var(--platinum-ink);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-model-chip:hover {
+  background: var(--platinum-selection);
+  border-color: var(--platinum-action-border);
+  color: var(--platinum-action-text);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-connection-name {
+  color: var(--platinum-ink);
+}
+
+app-proof-desk[data-theme^="platinum-"] :is(.schema-preset-card.active, .ai-connection-pill.active) {
+  background: var(--platinum-subtle);
+  border-color: var(--platinum-action-border);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-model-chip.active {
+  background: var(--platinum-action);
+  border-color: var(--platinum-action);
+  color: var(--platinum-on-fill);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-verify-badge {
+  background: var(--platinum-subtle);
+  border-color: var(--platinum-border);
+  color: var(--platinum-muted);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-verify-badge.valid {
+  color: var(--platinum-success-fill);
+  border-color: var(--platinum-success-fill);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-verify-badge.invalid,
+app-proof-desk[data-theme^="platinum-"] .ai-json-error {
+  color: var(--platinum-danger-fill);
+}
+
+app-proof-desk[data-theme^="platinum-"] .ai-json-ok {
+  color: var(--platinum-success-fill);
+}
