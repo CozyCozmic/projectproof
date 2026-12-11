@@ -6,7 +6,7 @@
   font-style: normal;
   font-weight: 1 1000;
   font-display: swap;
-  src: url("@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2") format("woff2");
+  src: url("/fonts/google-sans-flex-latin-wght-normal.woff2") format("woff2");
 }
 
 @font-face {
@@ -14,7 +14,7 @@
   font-style: normal;
   font-weight: 300 700;
   font-display: swap;
-  src: url("@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2") format("woff2");
+  src: url("/fonts/fira-code-latin-wght-normal.woff2") format("woff2");
 }
 
 /* Use the default theme before Angular renders; the viewport scrollbar is outside the desk. */
