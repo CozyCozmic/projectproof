@@ -24,7 +24,7 @@ public sealed class AiConfigurationService
         ("standard", "Standard Proof", "Rules_Standard_Optimized.txt"),
         ("prepress", "Pre-Press", "Rules_PrePress.txt"),
         ("initial", "Initial Proofread", "Rules_InitialProofread.txt"),
-        ("compare", "Compare Menus", "Rules_Standard_Optimized.txt")
+        ("compare", "Compare Menus", "Rules_Compare.txt")
     ];
 
     private readonly string _configPath;

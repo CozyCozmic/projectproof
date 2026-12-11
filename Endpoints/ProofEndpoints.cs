@@ -17,9 +17,9 @@ public static class ProofEndpoints
     {
         //main pipeline endpoint, first point of entry for normal queue process
 
-        app.MapPost("/api/proof", async (
+        app.MapPost("/api/proof", async(
             IFormFile file,
-            //ProofProcessor processor,
+            IFormFile? file2, //if using compare, expect a 2nd file in the input
             [FromForm] int? user_id,
             [FromForm] int? phase,
             [FromForm] string? mode,
@@ -46,7 +46,12 @@ public static class ProofEndpoints
             {
                 return Results.Conflict("You already have an active queue request. Please wait.");
             }
-
+            
+            if (mode == "compare")
+            {
+                file = PDFMerger.Merge(file, file2!);
+            }
+            var filename = Path.GetFileName(file.FileName);
             string storage_key = await storage.SaveAsync(file, cancellationToken);
             //create new entry to queue
             var queue_entry = new ProofQueue
