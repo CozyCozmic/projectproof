@@ -180,7 +180,7 @@ describe('ProofStateService workspace queue', () => {
       upload.next({ id: job.id, stageLabel: 'Waiting' });
       upload.complete();
       expect(state.loadingStageIndex()).toBe(1);
-      expect(state.statusMessage()).toBe('Waiting — menu.pdf');
+      expect(state.statusMessage()).toBe('Waiting: menu.pdf');
       expect(state.actionError()).toBe('');
 
       getQueue.mockReturnValueOnce(stalePoll);
@@ -196,7 +196,7 @@ describe('ProofStateService workspace queue', () => {
       state.fetchBackendQueue();
       state.setView('workspace');
       expect(state.loadingStageIndex()).toBe(3);
-      expect(state.statusMessage()).toBe('Running — menu.pdf');
+      expect(state.statusMessage()).toBe('Running: menu.pdf');
 
       const completed = { ...job, status: 'completed' as const, proofId: '10', stageLabel: 'Completed' };
       jobs = [completed, unrelated];
@@ -511,6 +511,115 @@ describe('ProofStateService history and sheet removal', () => {
       proofDeleted$.next(second.id);
       expect(state.proofResult()).toBeNull();
       expect(state.proofHistory()).toEqual([]);
+    } finally {
+      state.destroy();
+    }
+  });
+});
+
+describe('ProofStateService personal dashboard telemetry', () => {
+  it('computes personal stats and refreshes user telemetry on user switch and SignalR events', () => {
+    const alexProof: ProofSummary = {
+      id: '31', jobNumber: '301', clientName: 'Client A', projectName: 'Alex Menu',
+      submittingUserId: 'alex', createdByUser: 'Alex', createdAtUtc: '2026-12-08T12:00:00Z',
+      timeElapsedMs: 1000, status: 'In Progress', fixedCount: 2, totalCount: 4,
+      mustFixCount: 3, consistencyCount: 1, clientEscalationCount: 1,
+      inputTokens: 3000, outputTokens: 1000,
+    };
+    const samProof: ProofSummary = {
+      id: '32', jobNumber: '302', clientName: 'Client B', projectName: 'Sam Menu',
+      submittingUserId: 'sam', createdByUser: 'Sam', createdAtUtc: '2026-12-08T14:00:00Z',
+      timeElapsedMs: 1000, status: 'Done', fixedCount: 2, totalCount: 2,
+      mustFixCount: 2, consistencyCount: 0, clientEscalationCount: 0,
+      inputTokens: 12000, outputTokens: 4000,
+    };
+    let proofs = [alexProof, samProof];
+    const proofCompleted$ = new Subject<any>();
+    const proofDeleted$ = new Subject<string>();
+    const analyticsUpdated$ = new Subject<any>();
+    const getUserTelemetry = vi.fn((_ep: string, userId: string) => of({
+      userId,
+      userProofsCount: userId === 'alex' ? 1 : 1,
+      companyProofsCount: proofs.length,
+      userTotalItems: userId === 'alex' ? 4 : 2,
+      userFixedItems: userId === 'alex' ? 2 : 2,
+      userFixCompletionPct: userId === 'alex' ? 50 : 100,
+      userInputTokens: userId === 'alex' ? 3000 : 12000,
+      userOutputTokens: userId === 'alex' ? 1000 : 4000,
+      userTotalTokens: userId === 'alex' ? 4000 : 16000,
+      companyInputTokens: 15000,
+      companyOutputTokens: 5000,
+      companyTotalTokens: 20000,
+      userTokenSharePct: userId === 'alex' ? 20 : 80,
+      mustFixCount: userId === 'alex' ? 3 : 2,
+      consistencyCount: userId === 'alex' ? 1 : 0,
+      sendToClientCount: userId === 'alex' ? 1 : 0,
+      hallucinatedCount: 0,
+      dailyActivity: [],
+    }));
+
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ProofApiService,
+          useValue: {
+            getSettings: () => of(null),
+            getUsers: () => of([
+              { id: 'admin', name: 'Admin', role: 'Admin', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0 },
+              { id: 'alex', name: 'Alex', role: 'Proofreader', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 1, inputTokens: 3000, outputTokens: 1000, itemsChecked: 2 },
+              { id: 'sam', name: 'Sam', role: 'Executive', active: true, createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 1, inputTokens: 12000, outputTokens: 4000, itemsChecked: 2 },
+            ]),
+            getUserSettings: () => of({ notificationsEnabled: true, soundEnabled: true, theme: 'platinum-feel', hideOtherUsersProofs: false, timezoneId: 'UTC', defaultProofMode: 'standard' }),
+            getUserTelemetry,
+            getProofs: () => of(proofs),
+            getQueue: () => of([]),
+            getChangelog: () => of([]),
+          },
+        },
+        {
+          provide: ProofSyncService,
+          useValue: {
+            connect: vi.fn().mockResolvedValue(undefined),
+            disconnect: vi.fn().mockResolvedValue(undefined),
+            connected$: new BehaviorSubject(true),
+            itemPatched$: new Subject(),
+            queueUpdated$: new Subject(),
+            proofCompleted$,
+            proofDeleted$,
+            analyticsUpdated$,
+          },
+        },
+      ],
+    });
+
+    const state = TestBed.inject(ProofStateService);
+    try {
+      state.selectedUserId.set('alex');
+      state.userTelemetryRange.set('all');
+      state.init();
+      expect(state.canViewDashboard()).toBe(false);
+      expect(state.myProofs().map((p) => p.id)).toEqual(['31']);
+      expect(state.myDashboardStats()).toMatchObject({
+        proofsCount: 1,
+        fixedItems: 2,
+        totalItems: 4,
+        fixCompletionPct: 50,
+        userTokens: 4000,
+        companyTokens: 20000,
+        tokenSharePct: 20,
+        mustFixCount: 3,
+        consistencyCount: 1,
+        sendToClientCount: 1,
+      });
+
+      const callsBefore = getUserTelemetry.mock.calls.length;
+      proofCompleted$.next({ proofId: '33', projectName: 'New Menu' });
+      expect(getUserTelemetry.mock.calls.length).toBeGreaterThan(callsBefore);
+
+      state.selectUser('sam');
+      expect(state.canViewDashboard()).toBe(true);
+      expect(state.myProofs().map((p) => p.id)).toEqual(['32']);
+      expect(state.myDashboardStats().tokenSharePct).toBe(80);
     } finally {
       state.destroy();
     }

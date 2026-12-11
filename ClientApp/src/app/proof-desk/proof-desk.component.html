@@ -1,11 +1,10 @@
 <!-- ==========================================================================
      FILE: src/app/proof-desk/proof-desk.component.html
-     PURPOSE: Main Proof Desk UI Template
-              - Header with User Combobox, Settings, "What's New", Queue & Dashboard
-              - View 1: Workspace (Dropzone, Queue Sidebar & Corrections Sheet)
-              - View 2: Expanded Proof Queue (4-Step Tracker, Stall Detection & Modal)
-              - View 3: Admin Dashboard (Analytics, Users, Dev Settings & Changelog)
-              - User Settings & Global Release Notes Modals
+     PURPOSE: Persistent Proof Desk App Shell
+              - Left Sidebar Navigation (Dashboard, Proof Desk, Queue/History, Admin, Shortcuts, What's New, User Settings)
+              - Top Header with Brand & Active User Combobox
+              - Routed Views via <router-outlet>
+              - User Settings, Shortcuts & Release Notes Modals
 =========================================================================== -->
 <div class="proof-desk-container">
   @if (sidebarCollapsed()) {
@@ -31,10 +30,19 @@
           <button
             type="button"
             class="sidebar-nav-btn"
+            [class.active-nav]="activeView() === 'home'"
+            (click)="setView('home')"
+          >
+            <span>Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            class="sidebar-nav-btn"
             [class.active-nav]="activeView() === 'workspace'"
             (click)="setView('workspace')"
           >
-            <span>ProofDesk</span>
+            <span>Workbench</span>
           </button>
 
           <button
@@ -43,7 +51,7 @@
             [class.active-nav]="activeView() === 'queue'"
             (click)="setView('queue')"
           >
-            <span>Proof Queue</span>
+            <span>Queue/History</span>
             @if (activeQueueCount() > 0) {
               <span class="queue-live-badge">{{ activeQueueCount() }}</span>
             }
@@ -56,7 +64,7 @@
               [class.active-nav]="activeView() === 'dashboard'"
               (click)="setView('dashboard')"
             >
-              <span>Dashboard</span>
+              <span>Admin</span>
             </button>
           }
         </div>
@@ -91,7 +99,7 @@
           (click)="openUserSettingsModal()"
           title="Personal notification, sound & display settings"
         >
-          <span>Settings</span>
+          <span>User Settings</span>
         </button>
       </div>
     </nav>
@@ -105,12 +113,12 @@
             <h1 class="app-title">Proof Desk<span class="title-dot">.</span></h1>
           </div>
           <p class="app-subtitle">
-            Drop a menu proof. Claude reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
+            Drop a menu proof. An agent reads every page and writes a numbered corrections sheet your designer can work through. Every proof is saved here for the whole team.
           </p>
         </div>
 
         <div class="header-actions">
-          <!-- 1. Searchable Type-Ahead Active User Combobox -->
+          <!-- Searchable Type-Ahead Active User Combobox -->
           <div class="custom-combobox header-user-box">
             <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'header-user'">
               <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -123,7 +131,7 @@
                 aria-label="Search or select active user"
                 [placeholder]="
                   activeUsers().length === 0
-                    ? 'No users (Add in Dashboard)'
+                    ? 'No users (Add in Admin)'
                     : currentUser()
                       ? currentUser()!.name + ' (' + currentUser()!.role + ')'
                       : 'Type name to select user...'
@@ -161,7 +169,7 @@
                 } @empty {
                   <div class="combobox-empty">
                     @if (activeUsers().length === 0) {
-                      No active users — add one in Dashboard
+                      No active users — add one in Admin
                     } @else {
                       No team member matches "{{ userSearchQuery() }}"
                     }
@@ -170,1892 +178,21 @@
               </div>
             }
           </div>
-
-
         </div>
       </header>
+
       @if (actionError(); as error) {
         <div class="queue-error-banner action-error" role="alert">
           <span>{{ error }}</span>
           <button type="button" class="toolbar-btn" (click)="actionError.set('')">Dismiss</button>
         </div>
       }
-  <!-- ======================================================================
-       VIEW 1: MAIN PROOFING WORKSPACE
-  ======================================================================= -->
-  @if (activeView() === 'workspace') {
-    <div class="main-content-layout" animate.enter="proof-page-enter">
-      <!-- LEFT SIDEBAR -->
-      <aside class="sidebar">
-        <!-- 4 Proofing Mode Tabs -->
-        <div class="mode-tabs-grid" role="tablist" aria-label="Proofing Mode">
-          <button
-            type="button"
-            class="mode-tab"
-            [class.active]="selectedMode() === 'standard'"
-            (click)="setMode('standard')"
-          >
-            Standard proof
-          </button>
-          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Pre-press (client files)</span><span class="mode-disabled-pill">Disabled</span></button>
-          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Compare menus</span><span class="mode-disabled-pill">Disabled</span></button>
-          <button type="button" class="mode-tab disabled-mode" disabled aria-disabled="true" title="Disabled until built out"><span>Initial proofread</span><span class="mode-disabled-pill">Disabled</span></button>
-        </div>
 
-        <!-- Interactive Multi-File Drop Zone -->
-        <div
-          class="upload-card"
-          [class.dragging]="isDragging()"
-          (dragover)="isDragging.set(true)"
-          (dragleave)="isDragging.set(false)"
-          (drop)="isDragging.set(false)"
-        >
-          <input
-            type="file"
-            multiple
-            (change)="onFileSelected($event)"
-            accept=".pdf,application/pdf,image/png,image/jpeg"
-            [disabled]="!canRunProofs()"
-          />
-
-          <div class="drop-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <path d="M9 15l2 2 4-4"></path>
-            </svg>
-          </div>
-
-          @if (selectedFiles().length === 1) {
-            <h2 class="selected-filename">{{ selectedFiles()[0].name }}</h2>
-            <p class="selected-meta">{{ (selectedFiles()[0].size / 1024 / 1024).toFixed(2) }} MB &middot; Click to change</p>
-          <div class="staged-batch-bar" (click)="$event.stopPropagation()"><span>{{ selectedFiles().length }} / {{ maxPdfsPerBatch() }} files &middot; {{ stagedTotalSizeMb() }} MB total</span><button type="button" class="staged-clear-btn" (click)="clearStagedFiles($event)">Clear</button></div>
-          } @else if (selectedFiles().length > 1) {
-            <h2 class="selected-filename">{{ selectedFiles().length }} files ready to queue</h2>
-            <p class="selected-meta">Click Run Proof to process sequentially</p>
-          <div class="staged-batch-bar" (click)="$event.stopPropagation()"><span>{{ selectedFiles().length }} / {{ maxPdfsPerBatch() }} files &middot; {{ stagedTotalSizeMb() }} MB total</span><button type="button" class="staged-clear-btn" (click)="clearStagedFiles($event)">Clear</button></div>
-          } @else {
-            <h2>Drop a menu proof here</h2>
-            <p>PDF from InDesign, or JPG/PNG page images &middot; Max {{ maxPdfsPerBatch() }} PDFs per batch</p>
-          }
-          @if (selectedFiles().length > 0) {<div class="staged-file-list" (click)="$event.stopPropagation()">@for (file of selectedFiles(); track $index) {<div class="staged-file-chip"><span class="staged-ext-badge">{{ getFileExtBadge(file.name) }}</span><span class="staged-file-name" [title]="file.name">{{ file.name }}</span><span class="staged-file-size">{{ (file.size / 1024 / 1024).toFixed(2) }} MB</span><button type="button" class="staged-remove-btn" title="Remove file" aria-label="Remove file" (click)="removeStagedFile($index, $event)">&times;</button></div>}</div>}
-        </div>
-
-        <!-- Upload warnings and daily token allowance -->
-        @if (limitWarning(); as warn) {
-          <div class="limit-warning-box">
-            <span>{{ warn }}</span>
-            <button type="button" class="dismiss-warn-btn" (click)="limitWarning.set(null)">&times;</button>
-          </div>
-        }
-        @if (dailyTokenNotice(); as notice) {
-          <p class="daily-token-notice" [class.near]="notice.kind === 'near'" [class.reached]="notice.kind === 'reached'" role="status">
-            @if (notice.kind === 'unlimited') { <span aria-hidden="true">✓</span> }
-            {{ notice.text }}
-          </p>
-        }
-
-        <!-- Execution Action Button (Role & Daily Token-Limit Gated) -->
-        <button
-          class="run-proof-btn"
-          (click)="onSubmitProof()"
-          [disabled]="selectedFiles().length === 0 || !canRunProofs() || isCurrentUserOverTokenLimit()"
-          [title]="!canRunProofs() ? 'Only Admins and Proofreaders can run new proofs' : ''"
-        >
-          @if (!canRunProofs()) {
-            Run Proof (Proofreader+ Only)
-          } @else if (isCurrentUserOverTokenLimit()) {
-            Daily Token Limit Reached
-          } @else if (selectedFiles().length > 1) {
-            Queue {{ selectedFiles().length }} Proofs
-          } @else {
-            Run Proof
-          }
-        </button>
-
-        <!-- Proof Queue & Team Library Sidebar Card -->
-        <div class="history-card">
-          <div class="history-header-row sidebar-history-header"><div class="sidebar-history-title-group"><h3>Proof History</h3><span class="proof-count-label">{{ filteredHistory().length }}</span></div><button type="button" class="expand-queue-btn sidebar-scope-toggle" [class.active]="historyScope() === 'user' || hideOtherUsersProofs()" (click)="(historyScope() === 'user' || hideOtherUsersProofs()) ? loadTeamHistory() : loadUserHistory()" title="Toggle between All Proofs and My Proofs">{{ (historyScope() === 'user' || hideOtherUsersProofs()) ? 'My Proofs' : 'All Proofs' }}</button></div>
-
-          @if (isLoading()) {
-            <div class="sidebar-live-status">
-              <span class="pulse-dot"></span>
-              <span>{{ statusMessage() }}</span>
-            </div>
-          }
-
-          <label for="search" class="search-field-label">Search the queue</label>
-          <div class="search-wrapper">
-            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
-              type="text"
-              id="search"
-              placeholder="Job #, client, project or user"
-              [ngModel]="searchQuery()"
-              (ngModelChange)="searchQuery.set($event)"
-            />
-          </div>
-          <div class="history-controls-row sidebar-history-controls">
-            <ng-container *ngTemplateOutlet="historySortMenu" />
-            <ng-container *ngTemplateOutlet="historyNeedsFixesButton" />
-          </div>
-
-           <div class="history-list" [appReorderMotion]="animationsEnabled()">
-            @for (item of filteredHistory(); track item.id) {
-              <button
-                type="button"
-                class="history-item-btn"
-                data-motion-item
-                animate.enter="proof-item-enter"
-                [class.selected]="activeProofId() === item.id"
-                (click)="selectHistoryItem(item)"
-              >
-                <div class="history-item-title">{{ item.projectName || 'Untitled Proof' }}</div>
-                <div class="history-item-sub">
-                  <span class="history-job-line">{{ item.clientName || 'Unknown Client' }} &middot; Job #{{ item.jobNumber || 'N/A' }}</span>
-                  <span class="file-size-badge">{{ (item.fileSizeMb && item.fileSizeMb !== '�' && item.fileSizeMb !== '—') ? item.fileSizeMb + ' MB' : '0.00 MB' }}</span>
-                </div>
-                <div class="history-item-meta">
-                  <span>{{ item.createdAtUtc | date:'MMM d, y' }} &middot; {{ item.createdByUser || 'Team' }}</span>
-                  <ng-container *ngTemplateOutlet="historyCompletionBadge; context: { $implicit: item }" />
-                </div>
-              </button>
-            } @empty {
-              <p class="empty-history-msg">No proofs match your filters.</p>
-            }
-          </div>
-        </div>
-      </aside>
-
-      <!-- RIGHT CONTENT AREA -->
-      <main class="content-area">
-        <section class="recent-proofs" aria-labelledby="recent-proofs-heading">
-          <h2 id="recent-proofs-heading">Recently Viewed</h2>
-          <div class="recent-proof-chips" [appReorderMotion]="animationsEnabled()">
-            @for (proof of recentProofs(); track proof.id) {
-              <button
-                type="button"
-                class="recent-proof-chip"
-                data-motion-item
-                animate.enter="proof-item-enter"
-                [attr.aria-current]="activeProofId() === proof.id ? 'true' : null"
-                [title]="proof.detail ? proof.title + ' · ' + proof.detail : proof.title"
-                (click)="state.openRecentProof(proof)"
-              >
-                <span class="recent-proof-title">{{ proof.title }}</span>
-                @if (proof.detail) {
-                  <span class="recent-proof-detail">{{ proof.detail }}</span>
-                }
-              </button>
-            } @empty {
-              <p class="recent-proofs-empty">No recently viewed</p>
-            }
-          </div>
-        </section>
-
-        @if (!proofResult() && !isLoading()) {
-          <section class="instructions" animate.enter="proof-item-enter">
-            <img class="workspace-brand-logo" src="cleveland-menu-logo.png" width="220" height="93" alt="Cleveland Menu">
-            <p class="section-badge">How it works</p>
-            <h2 tabindex="-1">Menu proofing, the way a menu editor reads</h2>
-            <div class="divider"></div>
-
-            <ol class="instructions-list">
-              <li>
-                <strong>Select your name in the top right</strong>, then drop one or more PageProof PDFs on the left. Spreads are split into left and right pages automatically.
-              </li>
-              <li>
-                <strong>Claude checks</strong> spelling of dishes, brands, wines and spirits, accents (purée, rosé, crudité), stray spaces and colons, bad line breaks, masks that hide too much, missing prices and "?" placeholders, plus consistency across sections.
-              </li>
-              <li>
-                <strong>Hover &amp; click any red Problem or green Correction</strong> in the table to copy it straight to your clipboard, or click <strong>Export InDesign (.jsx)</strong> to batch-apply fixes automatically.
-              </li>
-              <li>
-                <strong>Your designer works the sheet:</strong> each fix is numbered and has 3 team status checkboxes (Done, Hallucinated, Send to Client) everyone sees.
-              </li>
-            </ol>
-          </section>
-        }
-
-        @if (isLoading()) {
-          <div class="spinner-container" role="status" animate.enter="proof-item-enter">
-            <div class="spinner" aria-hidden="true">
-              <img src="cleveland-menu-mark.png" width="34" height="34" alt="">
-            </div>
-            <p class="status-text">{{ statusMessage() }}</p>
-            @if (loadingStageIndex() >= 0) {
-              <div class="live-stage-pills" aria-label="Proof progress">
-                @for (stage of ['Uploading', 'Queued', 'Splitting Pages', 'Claude Review', 'Ready']; track stage) {
-                  <span class="stage-pill" [class.active]="loadingStageIndex() === $index"
-                    [class.done]="loadingStageIndex() > $index"
-                    [attr.aria-current]="loadingStageIndex() === $index ? 'step' : null">
-                    {{ stage }}
-                  </span>
-                }
-              </div>
-            }
-          </div>
-        }
-
-        @if (proofResult(); as result) {
-          <div #proofSheet class="results" animate.enter="proof-page-enter">
-            <header class="results-header">
-              <p class="sheet-eyebrow">CORRECTIONS SHEET</p>
-              <div class="header-job-info">
-                <h2>{{ result.project || 'Untitled Project' }} &mdash; Proof {{ result.proof || '1' }}</h2>
-              </div>
-              <div class="results-meta">
-                <span>Client <strong>{{ result.client }}</strong></span>
-                <span class="meta-separator">&middot;</span>
-                <span>Job <strong>#{{ result.job || 'N/A' }}</strong></span>
-                @if (activeProofTimestamp()) {
-                  <span class="meta-separator">&middot;</span>
-                  <span>Proofed {{ activeProofTimestamp() | date:'MMM d, y, h:mm a' }}</span>
-                }
-              </div>
-
-              <!-- Action Toolbar Buttons -->
-              <div class="sheet-toolbar">
-                <ng-container *ngTemplateOutlet="searchableMenu; context: {
-                  id: 'sheet-export', label: 'Export', description: 'Export this corrections sheet as a PDF, InDesign script, or CSV.'
-                }" />
-                <button type="button" class="toolbar-btn" data-tooltip="Close this sheet and return to How it works. The proof stays in History." (click)="clearSheet()">
-                  Clear Sheet
-                </button>
-                <button type="button" class="toolbar-btn" data-tooltip="Copy a client approval email with flagged items and review notes." (click)="copyClientEmail()">
-                  {{ clientEmailCopied() ? 'Client Email Copied!' : 'Copy Client Email' }}
-                </button>
-                <ng-container *ngTemplateOutlet="searchableMenu; context: {
-                  id: 'copy-sheet', label: 'Copy Sheet', description: 'Copy the whole sheet, including hidden rows.'
-                }" />
-                @if (isAdmin()) {
-                  <button type="button" class="toolbar-btn danger" data-tooltip="Delete this saved proof." (click)="deleteCurrentProof()">
-                    Delete
-                  </button>
-                }
-              </div>
-
-              <!-- Interactive Summary Filter Pills -->
-              <div class="filter-pills-bar">
-                <button
-                  type="button"
-                  class="summary-pill danger"
-                  data-tooltip="Show only corrections that would print incorrectly."
-                  [class.active]="activeFilter() === 'mustFix'"
-                  (click)="toggleFilter('mustFix')"
-                >
-                  {{ result.mustFix.length }} must fix
-                </button>
-                <button
-                  type="button"
-                  class="summary-pill warning"
-                  data-tooltip="Show only recommended consistency corrections."
-                  [class.active]="activeFilter() === 'consistency'"
-                  (click)="toggleFilter('consistency')"
-                >
-                  {{ result.consistency.length }} consistency
-                </button>
-                <button
-                  type="button"
-                  class="summary-pill info"
-                  data-tooltip="Show corrections flagged for client approval."
-                  [class.active]="activeFilter() === 'confirm'"
-                  (click)="toggleFilter('confirm')"
-                >
-                  {{ needClientOkCount() }} send to client
-                </button>
-                <button
-                  type="button"
-                  class="summary-pill info"
-                  [class.active]="activeFilter() === 'done'"
-                  data-tooltip="Show the corrections already marked Done."
-                  (click)="toggleFilter('done')"
-                >
-                  {{ fixedIssuesCount() }} done
-                </button>
-                <button
-                  type="button"
-                  class="summary-pill neutral"
-                  data-tooltip="Show corrections flagged as AI mistakes."
-                  [class.active]="activeFilter() === 'hallucinated'"
-                  (click)="toggleFilter('hallucinated')"
-                >
-                  {{ hallucinatedIssuesCount() }} hallucinated
-                </button>
-              </div>
-              <div class="checklist-toolbar">
-                <button type="button" class="toolbar-btn" [attr.aria-pressed]="hideResolved()"
-                  [attr.data-tooltip]="hideResolved() ? 'Show rows marked Done again.' : 'Hide rows marked Done; the proof total stays the same.'"
-                  (click)="toggleHideResolved()">
-                  {{ hideResolved() ? 'Show resolved items' : 'Hide resolved items' }}
-                </button>
-                <span class="fixed-counter-text" role="status">{{ fixedIssuesCount() }} / {{ totalIssuesCount() }} fixed</span>
-                <progress aria-label="Corrections fixed" [value]="fixedIssuesCount()" [max]="totalIssuesCount() || 1"></progress>
-                @if (canEditCheckboxes()) {
-                  <button type="button" class="toolbar-btn danger" [disabled]="!canResetCheckboxes()"
-                    data-tooltip="Clear Done, Hallucinated, and Send to Client on this whole proof."
-                    (click)="resetCheckboxes()">
-                    {{ isResettingCheckboxes() ? 'Resetting…' : 'Reset all checkboxes' }}
-                  </button>
-                }
-                <span class="sheet-export-feedback" role="status">{{ jsxExportFeedback() }}</span>
-              </div>
-              <span class="copy-feedback" role="status">{{ copiedCellKey() ? 'Copied!' : '' }}</span>
-            </header>
-
-            <!-- 1. MUST FIX TABLE -->
-            @if (activeFilter() !== 'consistency') {
-              <section class="table-section">
-                <div class="table-section-header">
-                  <span class="accent-bar danger"></span>
-                  <h3>Must fix (would print wrong)</h3>
-                </div>
-
-                @if (sectionHasVisibleRows(result.mustFix)) {
-                  <div class="table-wrapper">
-                    <table class="corrections-table">
-                      <thead>
-                        <tr>
-                          <th class="col-check" title="Designer marked done">DONE</th>
-                          <th class="col-check" title="Flagged as AI hallucination">HALLUC.</th>
-                          <th class="col-check" title="Send question to client">CLIENT</th>
-                          <th class="col-num">#</th>
-                          <th class="col-where">WHERE</th>
-                          <th class="col-problem">PROBLEM</th>
-                          <th class="col-correction">CORRECTION</th>
-                          <th class="col-why">WHY</th>
-                          <th class="col-copy">COPY</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        @for (item of result.mustFix; track activeProofId() + ':' + (item.id ?? $index)) {
-                          @if (matchesRowFilter(item)) {
-                            <tr [class.row-resolved]="item.check1" animate.enter="proof-item-enter">
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-done"
-                                  [checked]="item.check1"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
-                                  (change)="toggleCheckbox('mustFix', $index, 'check1')"
-                                  aria-label="Done"
-                                  data-tooltip="Mark this correction as fixed."
-                                />
-                              </td>
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-hallucinated"
-                                  [checked]="item.check2"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
-                                  (change)="toggleCheckbox('mustFix', $index, 'check2')"
-                                  aria-label="Hallucinated"
-                                  data-tooltip="Flag this correction as an AI mistake."
-                                />
-                              </td>
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-client"
-                                  [checked]="item.check3"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('mustFix', $index)"
-                                  (change)="toggleCheckbox('mustFix', $index, 'check3')"
-                                  aria-label="Send to client"
-                                  data-tooltip="Flag this correction for client approval."
-                                />
-                              </td>
-                              <td class="col-num">{{ $index + 1 }}</td>
-                              <td class="col-where">
-                                <div class="where-text">{{ item.where }}</div>
-                                @if (item.confirm || item.check3) {
-                                  <span class="client-ok-badge">ASK CLIENT</span>
-                                }
-                              </td>
-                              <td class="col-problem">
-                                <button
-                                  type="button"
-                                  class="copyable-snippet problem-quote"
-                                  title="Click to copy problem text"
-                                  (click)="copySnippet(item.problem, 'mf-p-' + $index)"
-                                >
-                                  {{ item.problem }}
-                                  @if (copiedCellKey() === 'mf-p-' + $index) {
-                                    <span class="copied-tag">Copied</span>
-                                  }
-                                </button>
-                              </td>
-                              <td class="col-correction">
-                                <button
-                                  type="button"
-                                  class="copyable-snippet correction-quote"
-                                  title="Click to copy correction text"
-                                  (click)="copySnippet(item.correction, 'mf-c-' + $index)"
-                                >
-                                  {{ item.correction }}
-                                  @if (copiedCellKey() === 'mf-c-' + $index) {
-                                    <span class="copied-tag">Copied</span>
-                                  }
-                                </button>
-                              </td>
-                              <td class="col-why">{{ item.why }}</td>
-                              <td class="col-copy">
-                                <button type="button" class="toolbar-btn copy-row-btn"
-                                  [attr.aria-label]="'Copy Must Fix row ' + ($index + 1)"
-                                  data-tooltip="Copy this correction with its location and proof details."
-                                  (click)="copyCorrection('mustFix', $index)">
-                                  {{ copiedCellKey() === 'mustFix-row-' + $index ? 'Copied!' : 'Copy' }}
-                                </button>
-                              </td>
-                            </tr>
-                          }
-                        }
-                      </tbody>
-                    </table>
-                  </div>
-                } @else if (!result.mustFix.length) {
-                  <p class="empty-state-text">No must-fix corrections found.</p>
-                } @else {
-                  <ng-container *ngTemplateOutlet="noVisibleCorrections" />
-                }
-              </section>
-            }
-
-            <!-- 2. CONSISTENCY TABLE -->
-            @if (activeFilter() !== 'mustFix') {
-              <section class="table-section">
-                <div class="table-section-header">
-                  <span class="accent-bar warning"></span>
-                  <h3>Consistency (recommended)</h3>
-                </div>
-
-                @if (sectionHasVisibleRows(result.consistency)) {
-                  <div class="table-wrapper">
-                    <table class="corrections-table">
-                      <thead>
-                        <tr>
-                          <th class="col-check" title="Designer marked done">DONE</th>
-                          <th class="col-check" title="Flagged as AI hallucination">HALLUC.</th>
-                          <th class="col-check" title="Send question to client">CLIENT</th>
-                          <th class="col-num">#</th>
-                          <th class="col-where">WHERE</th>
-                          <th class="col-problem">PROBLEM</th>
-                          <th class="col-correction">CORRECTION</th>
-                          <th class="col-why">WHY</th>
-                          <th class="col-copy">COPY</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        @for (item of result.consistency; track activeProofId() + ':' + (item.id ?? $index)) {
-                          @if (matchesRowFilter(item)) {
-                            <tr [class.row-resolved]="item.check1" animate.enter="proof-item-enter">
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-done"
-                                  [checked]="item.check1"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
-                                  (change)="toggleCheckbox('consistency', $index, 'check1')"
-                                  aria-label="Done"
-                                  data-tooltip="Mark this correction as fixed."
-                                />
-                              </td>
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-hallucinated"
-                                  [checked]="item.check2"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
-                                  (change)="toggleCheckbox('consistency', $index, 'check2')"
-                                  aria-label="Hallucinated"
-                                  data-tooltip="Flag this correction as an AI mistake."
-                                />
-                              </td>
-                              <td class="col-check">
-                                <input
-                                  type="checkbox"
-                                  class="team-checkbox check-client"
-                                  [checked]="item.check3"
-                                  [disabled]="!canEditCheckboxes() || isItemSaving('consistency', $index)"
-                                  (change)="toggleCheckbox('consistency', $index, 'check3')"
-                                  aria-label="Send to client"
-                                  data-tooltip="Flag this correction for client approval."
-                                />
-                              </td>
-                              <td class="col-num">{{ $index + 1 }}</td>
-                              <td class="col-where">
-                                <div class="where-text">{{ item.where }}</div>
-                                @if (item.confirm || item.check3) {
-                                  <span class="client-ok-badge">ASK CLIENT</span>
-                                }
-                              </td>
-                              <td class="col-problem">
-                                <button
-                                  type="button"
-                                  class="copyable-snippet problem-quote"
-                                  title="Click to copy problem text"
-                                  (click)="copySnippet(item.problem, 'co-p-' + $index)"
-                                >
-                                  {{ item.problem }}
-                                  @if (copiedCellKey() === 'co-p-' + $index) {
-                                    <span class="copied-tag">Copied</span>
-                                  }
-                                </button>
-                              </td>
-                              <td class="col-correction">
-                                <button
-                                  type="button"
-                                  class="copyable-snippet correction-quote"
-                                  title="Click to copy correction text"
-                                  (click)="copySnippet(item.correction, 'co-c-' + $index)"
-                                >
-                                  {{ item.correction }}
-                                  @if (copiedCellKey() === 'co-c-' + $index) {
-                                    <span class="copied-tag">Copied</span>
-                                  }
-                                </button>
-                              </td>
-                              <td class="col-why">{{ item.why }}</td>
-                              <td class="col-copy">
-                                <button type="button" class="toolbar-btn copy-row-btn"
-                                  [attr.aria-label]="'Copy Consistency row ' + ($index + 1)"
-                                  data-tooltip="Copy this correction with its location and proof details."
-                                  (click)="copyCorrection('consistency', $index)">
-                                  {{ copiedCellKey() === 'consistency-row-' + $index ? 'Copied!' : 'Copy' }}
-                                </button>
-                              </td>
-                            </tr>
-                          }
-                        }
-                      </tbody>
-                    </table>
-                  </div>
-                } @else if (!result.consistency.length) {
-                  <p class="empty-state-text">No consistency issues found.</p>
-                } @else {
-                  <ng-container *ngTemplateOutlet="noVisibleCorrections" />
-                }
-              </section>
-            }
-
-            <!-- 3. FOR CLIENT REVIEW -->
-            <section class="notes-section">
-              <div class="table-section-header">
-                <span class="accent-bar info"></span>
-                <h3>For client review</h3>
-              </div>
-              @if (result.clientReview.length > 0) {
-                <ul class="bullet-list-card">
-                  @for (note of result.clientReview; track $index) {
-                    <li>{{ note }}</li>
-                  }
-                </ul>
-              } @else {
-                <p class="empty-state-text">No client review notes.</p>
-              }
-            </section>
-
-            <!-- 4. PROOF COVER PAGE -->
-            <section class="notes-section">
-              <div class="table-section-header">
-                <span class="accent-bar neutral"></span>
-                <h3>Proof cover page (doesn't print)</h3>
-              </div>
-              @if (result.coverPage.length > 0) {
-                <ul class="bullet-list-card">
-                  @for (note of result.coverPage; track $index) {
-                    <li>{{ note }}</li>
-                  }
-                </ul>
-              } @else {
-                <p class="empty-state-text">No cover page issues found.</p>
-              }
-            </section>
-
-            <!-- 5. VERIFIED TERMS -->
-            @if (result.checked) {
-              <section class="notes-section">
-                <div class="table-section-header">
-                  <span class="accent-bar success"></span>
-                  <h3>Verified names &amp; accents</h3>
-                </div>
-                <div class="verified-terms-box">{{ result.checked }}</div>
-              </section>
-            }
-          </div>
-        }
-
-        <!-- ADMIN-ONLY DEBUG DRAWER -->
-        @if (rawJsonDump() && enableRawDrawer() && isAdmin()) {
-          <section class="raw-dump">
-            <div class="raw-dump-header">
-              <button type="button" class="debug-toggle-btn" (click)="toggleRawOutput()">
-                <span>Developer / Raw Output</span>
-              </button>
-              <span class="debug-badge">Admin</span>
-            </div>
-            @if (showRawOutput()) {
-              <pre>{{ rawJsonDump() }}</pre>
-            }
-          </section>
-        }
-      </main>
-    </div>
-  }
-
-  <!-- ======================================================================
-       VIEW 2: EXPANDED PROOF QUEUE & ACTIVE RUNS (STALL DETECTOR + CLEAR QUEUE)
-  ======================================================================= -->
-  @if (activeView() === 'queue') {
-    <section class="queue-screen" animate.enter="proof-page-enter">
-      <div class="dashboard-toolbar">
-        <div class="range-pills">
-          <button
-            type="button"
-            class="range-pill"
-            data-tooltip="Show active and failed queue jobs. Saved proofs are listed in History."
-            [class.active]="queueFilterStatus() === 'all'"
-            (click)="queueFilterStatus.set('all')"
-          >
-            All Jobs ({{ queueJobs().length }})
-          </button>
-          <button
-            type="button"
-            class="range-pill"
-            data-tooltip="Show jobs waiting for or running on the worker."
-            [class.active]="queueFilterStatus() === 'active'"
-            (click)="queueFilterStatus.set('active')"
-          >
-            In Progress ({{ activeQueueCount() }})
-          </button>
-          <button
-            type="button"
-            class="range-pill"
-            data-tooltip="Show completed jobs retained in the worker queue."
-            [class.active]="queueFilterStatus() === 'completed'"
-            (click)="queueFilterStatus.set('completed')"
-          >
-            Completed
-          </button>
-          <button
-            type="button"
-            class="range-pill"
-            data-tooltip="Show failed jobs that may need a retry."
-            [class.active]="queueFilterStatus() === 'failed'"
-            (click)="queueFilterStatus.set('failed')"
-          >
-            Failed
-          </button>
-        </div>
-
-        <div class="date-controls">
-          <!-- Searchable Queue User Filter Combobox -->
-          <div class="custom-combobox queue-user-box">
-            <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'queue-user'">
-              <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <input
-                type="text"
-                class="combobox-input"
-                aria-label="Filter queue by user"
-                data-tooltip="Filter the worker queue by the job’s submitter."
-                [placeholder]="selectedQueueFilterDisplay()"
-                [ngModel]="queueUserSearchQuery()"
-                (ngModelChange)="onQueueUserSearch($event)"
-                (focus)="openDropdown('queue-user')"
-                (keydown)="onQueueUserKeydown($event)"
-              />
-              <button
-                type="button"
-                class="combobox-caret-btn"
-                tabindex="-1"
-                aria-label="Toggle user filter list"
-                (click)="toggleDropdown('queue-user')"
-              >
-                &#9662;
-              </button>
-            </div>
-
-            @if (openDropdownId() === 'queue-user') {
-              <div class="combobox-menu" role="listbox">
-                @for (opt of filteredQueueFilterOptions(); track opt.value) {
-                  <button
-                    type="button"
-                    class="combobox-option"
-                    [class.selected]="queueFilterUser() === opt.value"
-                    [class.highlighted]="highlightedQueueUserIdx() === $index"
-                    (mouseenter)="highlightedQueueUserIdx.set($index)"
-                    (click)="pickQueueFilterUser(opt.value)"
-                  >
-                    <span class="option-primary-label">{{ opt.label }}</span>
-                    <span class="role-chip" [class.removed-chip]="opt.removed">{{ opt.roleTag }}</span>
-                  </button>
-                } @empty {
-                  <div class="combobox-empty">No user matches "{{ queueUserSearchQuery() }}"</div>
-                }
-              </div>
-            }
-          </div>
-
-          <input
-            type="text"
-            class="dev-text-input"
-            aria-label="Search queue and history"
-            data-tooltip="Search for a job by file, job number, or client."
-            placeholder="Filter file, job #, client..."
-            [ngModel]="searchQuery()"
-            (ngModelChange)="searchQuery.set($event)"
-          />
-          <button type="button" class="toolbar-btn" data-tooltip="Fetch the latest job status from the server." (click)="fetchBackendQueue()">
-            Refresh Queue
-          </button>
-          @if (isAdmin()) {
-            <button
-              type="button"
-              class="toolbar-btn danger"
-              data-tooltip="Admin: halt and remove queued and active jobs."
-              (click)="clearAllQueueJobs()"
-            >
-              Clear Queue
-            </button>
-          }
-          <button type="button" class="toolbar-btn primary" data-tooltip="Return to the corrections workspace." (click)="setView('workspace')">
-            &larr; Back to Corrections
-          </button>
-        </div>
-      </div>
-
-      <div class="queue-section-block">
-        <div class="queue-section-header">
-          <h3>{{ queueFilterStatus() === 'completed' ? 'Completed Queue Jobs' : 'Active Queue' }} ({{ activeQueueJobs().length }})</h3>
-        </div>
-        <div class="queue-cards-list" [appReorderMotion]="animationsEnabled()">
-          @for (job of activeQueueJobs(); track job.id) {
-            <div
-              class="toptal-queue-card"
-              data-motion-item
-              animate.enter="proof-item-enter"
-              [class.failed-card]="job.status === 'failed' || getJobStalledMinutes(job) !== null"
-            >
-              <div class="queue-card-top">
-                <div>
-                  <div class="queue-title-row">
-                    <strong>{{ job.projectName || job.fileName }}</strong>
-                    @if (job.jobNumber) {
-                      <span class="role-chip">Job #{{ job.jobNumber }}</span>
-                    }
-                    <span class="mode-status-tag">{{ job.mode }}</span>
-                    @if (job.fileSizeMb && job.fileSizeMb !== '�') {
-                      <span class="file-size-badge">{{ job.fileSizeMb }} MB</span>
-                    }
-                    @if (getJobStalledMinutes(job); as stalledMins) {
-                      <span class="status-badge suspended" title="Job has been in queue without completing past threshold">
-                        STALLED ({{ stalledMins }}m)
-                      </span>
-                    } @else if (['queued', 'splitting', 'analyzing'].includes(job.status)) {
-                      <span class="status-badge done" title="Actively queued / within healthy runtime window">
-                        ACTIVE ({{ getJobElapsedLabel(job) }})
-                      </span>
-                    }
-                    @if (isRemovedOrInactiveUser(job.submittedBy)) {
-                      <span class="status-badge suspended" title="Original user was removed or suspended">
-                        OWNER REMOVED
-                      </span>
-                    }
-                  </div>
-                  <div class="queue-sub-meta">
-                    {{ job.fileName }}
-                    @if (job.fileSizeMb && job.fileSizeMb !== '�') {
-                      ({{ job.fileSizeMb }} MB)
-                    }
-                    &middot; Submitted by <strong>{{ job.submittedBy }}</strong> &middot; {{ job.createdAtUtc | date:'MMM d, h:mm a' }}
-                  </div>
-                </div>
-
-                <div class="queue-card-actions">
-                  @if (job.status === 'completed' && job.proofId) {
-                    <button type="button" class="toolbar-btn primary" data-tooltip="Open the saved corrections for this job."
-                      (click)="openCompletedQueueProof(job)">View Proof</button>
-                  } @else if (isQueueJobRetryable(job)) {
-                     <button type="button" class="toolbar-btn danger"
-                       data-tooltip="Send this job back to the worker queue."
-                       [disabled]="!canRunProofs() || retryingQueueIds().has(job.id)"
-                       (click)="retryQueueJob(job.id)">
-                       {{ retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
-                     </button>
-                  } @else {
-                    <span class="status-badge progress">{{ job.stageLabel }}</span>
-                  }
-
-                  @if (isAdmin()) {
-                    <button
-                      type="button"
-                      class="toolbar-btn"
-                      data-tooltip="Inspect queue health, reassign the owner, or delete the job."
-                      (click)="openJobSettingsModal(job)"
-                    >
-                      &#9881; Job Settings
-                    </button>
-                  }
-                </div>
-              </div>
-
-              <div class="toptal-stepper">
-                <div class="step-node" [class.done]="true">
-                  <span class="step-circle">&#10003;</span>
-                  <span class="step-text">Queued</span>
-                </div>
-                <div class="step-line" [class.done]="job.status !== 'queued'"></div>
-
-                <div
-                  class="step-node"
-                  [class.active]="job.status === 'splitting'"
-                  [class.done]="['analyzing', 'completed'].includes(job.status)"
-                >
-                  <span class="step-circle">2</span>
-                  <span class="step-text">Splitting Pages</span>
-                </div>
-                <div class="step-line" [class.done]="['analyzing', 'completed'].includes(job.status)"></div>
-
-                <div
-                  class="step-node"
-                  [class.active]="job.status === 'analyzing'"
-                  [class.done]="job.status === 'completed'"
-                  [class.error]="job.status === 'failed'"
-                >
-                  <span class="step-circle">3</span>
-                  <span class="step-text">Claude Review</span>
-                </div>
-                <div class="step-line" [class.done]="job.status === 'completed'"></div>
-
-                <div class="step-node" [class.done]="job.status === 'completed'" [class.error]="job.status === 'failed'">
-                  <span class="step-circle">{{ job.status === 'failed' ? '!' : '4' }}</span>
-                  <span class="step-text">{{ job.status === 'failed' ? 'Failed' : 'Ready' }}</span>
-                </div>
-              </div>
-
-              @if (job.errorMessage) {
-                <div class="queue-error-banner">{{ job.errorMessage }}</div>
-              }
-            </div>
-          } @empty {
-            <div class="dashboard-panel">
-              <p class="empty-state-text">
-                No queue jobs match the selected filter.
-              </p>
-            </div>
-          }
-        </div>
-      </div>
-
-      <div class="queue-section-block">
-        <div class="queue-section-header queue-history-header">
-          <h3 #queueHistoryHeading tabindex="-1">History ({{ visibleHistoryJobs.length }})</h3>
-          <div class="history-controls-row">
-            <button type="button" class="toolbar-btn" data-tooltip="Select all jobs in the visible history list." (click)="selectAllVisibleHistory()">Select All</button>
-            <button type="button" class="toolbar-btn" data-tooltip="Select your jobs in the visible history list." (click)="selectMyHistoryJobs()">My Jobs</button>
-            @if (selectedProofIds().length > 0) {
-              <button type="button" class="toolbar-btn" data-tooltip="Clear the selection without deleting any proofs." (click)="clearHistorySelection()">Clear ({{ selectedProofIds().length }})</button>
-            }
-            <ng-container *ngTemplateOutlet="searchableMenu; context: {
-              id: 'history-user', label: historyFilterUser() || 'All Users', name: 'History user',
-              description: 'Show saved proofs submitted by a specific user.'
-            }" />
-            <ng-container *ngTemplateOutlet="searchableMenu; context: {
-              id: 'history-type', label: historyFilterMode || 'All Job Types', name: 'History job type',
-              description: 'Show saved proofs of a specific job type.'
-            }" />
-            <ng-container *ngTemplateOutlet="searchableMenu; context: {
-              id: 'history-client', label: historyFilterClient || 'All Clients', name: 'History client',
-              description: 'Show saved proofs for a specific client.'
-            }" />
-            <ng-container *ngTemplateOutlet="searchableMenu; context: {
-              id: 'history-size', label: 'Show: ' + (historyPageSize() || 'All'), name: 'History page size',
-              description: 'Choose how many matching proofs to show.'
-            }" />
-            <ng-container *ngTemplateOutlet="historySortMenu" />
-            <ng-container *ngTemplateOutlet="historyNeedsFixesButton" />
-            <ng-container *ngTemplateOutlet="searchableMenu; context: {
-              id: 'history-export', label: 'Export', description: 'Download a history CSV or print a proof report.', disabled: !historyExportRows.length
-            }" />
-            @if (isAdmin() && selectedProofIds().length > 0) {
-              <button type="button" class="toolbar-btn danger" data-tooltip="Delete the selected saved proofs." (click)="deleteSelectedProofs()">
-                Delete Selected ({{ selectedProofIds().length }})
-              </button>
-            }
-          </div>
-        </div>
-        <div class="history-list" [appReorderMotion]="animationsEnabled()">
-          @for (item of visibleHistoryJobs; track item.id) {
-            <div
-              class="history-card selectable-history-card"
-              data-motion-item
-              animate.enter="proof-item-enter"
-              [class.selected-history-card]="selectedProofIds().includes(item.id)"
-              (click)="toggleProofSelection(item.id)"
-            >
-              <div class="history-header-row queue-history-row">
-                <div class="history-card-main">
-                  <div class="queue-title-row">
-                    <strong>{{ item.projectName || item.fileName || 'Untitled Proof' }}</strong>
-                    @if (item.jobNumber) {
-                      <span class="role-chip">Job #{{ item.jobNumber }}</span>
-                    }
-                    @if (item.mode || item.proofMode) {
-                      <span class="mode-status-tag">{{ item.mode || item.proofMode }}</span>
-                    }
-                    @if (item.fileSizeMb && item.fileSizeMb !== '�') {
-                      <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
-                    }
-                    <ng-container *ngTemplateOutlet="historyCompletionBadge; context: { $implicit: item }" />
-                  </div>
-                  <div class="queue-sub-meta">
-                    @if (item.fileName && item.fileName !== item.projectName) {
-                      <span>{{ item.fileName }} &middot; </span>
-                    }
-                    <span>{{ item.clientName }}</span>
-                    &middot; Submitted by <strong>{{ item.createdByUser }}</strong>
-                    @if (item.createdAtUtc) {
-                      &middot; {{ item.createdAtUtc | date:'MMM d, y, h:mm a' }}
-                    }
-                    @if (getHistoryDurationLabel(item); as durLabel) {
-                      &middot; Completed in <strong>{{ durLabel }}</strong>
-                    } @else if (item.completedAtUtc) {
-                      &middot; Completed {{ item.completedAtUtc | date:'h:mm a' }}
-                    }
-                  </div>
-                </div>
-                <div class="queue-card-actions history-row-actions" (click)="$event.stopPropagation()">
-                  @if (isAdmin()) {
-                    <button type="button" class="toolbar-btn" data-tooltip="Open job settings." (click)="openHistorySettings(item, $event)">
-                      &#9881; Settings
-                    </button>
-                  }
-                  <button type="button" class="toolbar-btn primary" data-tooltip="Open this proof’s corrections in the workspace." (click)="openHistoryInWorkspace(item, $event)">
-                    View Proof &rarr;
-                  </button>
-                </div>
-              </div>
-            </div>
-          } @empty {
-            <div class="empty-queue-note">No proof history entries match the current filter.</div>
-          }
-        </div>
-      </div>
-
-
-      <!-- ADMIN JOB SETTINGS POP-UP MODAL -->
-      @if (isAdmin() && editingQueueJob(); as targetJob) {
-        <div class="modal-backdrop" (click)="closeJobSettingsModal()">
-          <div class="admin-modal-card" animate.enter="proof-dialog-enter" (click)="$event.stopPropagation()">
-            <div class="panel-header">
-              <div>
-                <h3>Job Settings &amp; Ownership</h3>
-                <span class="panel-sub">{{ targetJob.projectName || targetJob.fileName }}</span>
-              </div>
-              <button type="button" class="dismiss-warn-btn" (click)="closeJobSettingsModal()">&times;</button>
-            </div>
-
-            <div class="modal-body">
-              <div class="modal-meta-grid">
-                <div><span class="kpi-label">JOB NUMBER</span><strong>#{{ targetJob.jobNumber || 'Pending' }}</strong></div>
-                <div><span class="kpi-label">CURRENT OWNER</span><strong>{{ targetJob.submittedBy }}</strong></div>
-                <div>
-                  <span class="kpi-label">QUEUE HEALTH</span>
-                  @if (getJobStalledMinutes(targetJob); as stalledMins) {
-                     <strong class="job-health-stalled">Stalled ({{ stalledMins }}m)</strong>
-                  } @else {
-                     <strong class="job-health-normal">{{ targetJob.stageLabel }} ({{ getJobElapsedLabel(targetJob) }})</strong>
-                  }
-                </div>
-              </div>
-
-              <label class="search-field-label" style="margin-top: 1rem;">Reassign Job Owner To</label>
-              <div class="custom-combobox full-width">
-                <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'reassign-user'">
-                  <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="11" cy="11" r="8"></circle>
-                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                  </svg>
-                  <input
-                    type="text"
-                    class="combobox-input"
-                    aria-label="Search new job owner"
-                    [placeholder]="selectedReassignUserDisplay()"
-                    [ngModel]="reassignSearchQuery()"
-                    (ngModelChange)="onReassignSearch($event)"
-                    (focus)="openDropdown('reassign-user')"
-                    (keydown)="onReassignKeydown($event)"
-                  />
-                  <button
-                    type="button"
-                    class="combobox-caret-btn"
-                    tabindex="-1"
-                    aria-label="Toggle active users"
-                    (click)="toggleDropdown('reassign-user')"
-                  >
-                    &#9662;
-                  </button>
-                </div>
-
-                @if (openDropdownId() === 'reassign-user') {
-                  <div class="combobox-menu" role="listbox">
-                    @for (u of filteredReassignUsers(); track u.id) {
-                      <button
-                        type="button"
-                        class="combobox-option"
-                        [class.selected]="reassignTargetUserId() === u.id"
-                        [class.highlighted]="highlightedReassignIdx() === $index"
-                        (mouseenter)="highlightedReassignIdx.set($index)"
-                        (click)="pickReassignUser(u)"
-                      >
-                        <span class="option-primary-label">{{ u.name }}</span>
-                        <span class="role-chip">{{ u.role }}</span>
-                      </button>
-                    } @empty {
-                      <div class="combobox-empty">No active user matches "{{ reassignSearchQuery() }}"</div>
-                    }
-                  </div>
-                }
-              </div>
-            </div>
-
-            <div class="modal-footer" style="justify-content: space-between;">
-              <button
-                type="button"
-                class="toolbar-btn danger"
-                (click)="deleteEditingQueueJob()"
-              >
-                {{ targetJob.id.startsWith('hist-') ? 'Delete Proof' : 'Delete Job' }}
-              </button>
-              <div style="display: flex; gap: 0.55rem;">
-                <button type="button" class="toolbar-btn" (click)="closeJobSettingsModal()">Cancel</button>
-                <button
-                  type="button"
-                  class="toolbar-btn primary"
-                  [disabled]="!reassignTargetUserId()"
-                  (click)="confirmJobOwnerReassignment()"
-                >
-                  Save Owner Change
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-    </section>
-  }
-
-  <!-- ======================================================================
-       VIEW 3: ADMIN DASHBOARD (ANALYTICS | USERS | DEV SETTINGS | CHANGELOG)
-  ======================================================================= -->
-  @if (activeView() === 'dashboard' && canViewDashboard()) {
-    <section class="admin-dashboard" animate.enter="proof-page-enter">
-      <div class="dashboard-subnav" role="tablist" aria-label="Dashboard Sections">
-        <button
-          type="button"
-          class="subnav-tab"
-          [class.active]="dashboardTab() === 'analytics'"
-          (click)="dashboardTab.set('analytics')"
-        >
-          Analytics &amp; Telemetry
-        </button>
-        <button
-          type="button"
-          class="subnav-tab"
-          [class.active]="dashboardTab() === 'users'"
-          (click)="dashboardTab.set('users')"
-        >
-          Users &amp; Access ({{ users().length }})
-        </button>
-        @if (isAdmin()) {
-          <button
-            type="button"
-            class="subnav-tab"
-            [class.active]="dashboardTab() === 'dev'"
-            (click)="dashboardTab.set('dev')"
-          >
-            Dev Settings
-          </button>
-        }
-        @if (isAdmin()) {
-          <button
-            type="button"
-            class="subnav-tab"
-            [class.active]="dashboardTab() === 'changelog'"
-            (click)="dashboardTab.set('changelog'); loadGitCommitsForDraft()"
-          >
-            Changelog ({{ changelogEntries().length }})
-          </button>
-        }
-      </div>
-
-      <!-- TAB A: ANALYTICS & USER TELEMETRY -->
-      @if (dashboardTab() === 'analytics') {
-        <!-- 5-Minute + Live SignalR Auto-Refresh Bar -->
-        <div class="analytics-sync-bar" animate.enter="proof-item-enter">
-          <div class="analytics-sync-status">
-            <span class="sync-dot" [class.live]="analyticsLiveSync()"></span>
-            <span>
-              Auto-refresh: <strong>Every {{ analyticsAutoRefreshMinutes() }}m</strong>
-              &middot; Live Sync: <strong>{{ analyticsLiveSync() ? 'ON' : 'OFF' }}</strong>
-            </span>
-            @if (lastAnalyticsRefreshUtc()) {
-              <span class="panel-sub">&middot; Last synced {{ lastAnalyticsRefreshUtc() | date:'h:mm:ss a' }}</span>
-            }
-          </div>
-          <div class="analytics-sync-actions">
-            <button
-              type="button"
-              class="toolbar-btn"
-              (click)="toggleAnalyticsLiveSync()"
-            >
-              {{ analyticsLiveSync() ? 'Pause Live Sync' : 'Resume Live Sync' }}
-            </button>
-            <button
-              type="button"
-              class="toolbar-btn"
-              (click)="refreshAnalyticsNow()"
-            >
-              &#8635; Sync Now
-            </button>
-          </div>
-        </div>
-
-        <div class="dashboard-toolbar">
-          <div class="range-pills">
-            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'week'" (click)="setDashboardRange('week')">This week</button>
-            <button type="button" class="range-pill" [class.active]="dashboardRange() === '7d'" (click)="setDashboardRange('7d')">Last 7 days</button>
-            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'month'" (click)="setDashboardRange('month')">This month</button>
-            <button type="button" class="range-pill" [class.active]="dashboardRange() === '30d'" (click)="setDashboardRange('30d')">Last 30 days</button>
-            <button type="button" class="range-pill" [class.active]="dashboardRange() === 'all'" (click)="setDashboardRange('all')">All time</button>
-          </div>
-
-          <div class="date-controls">
-            <label>From <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event); setDashboardRange('custom')" /></label>
-            <label>to <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event); setDashboardRange('custom')" /></label>
-            <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
-          </div>
-        </div>
-
-        <div class="kpi-grid" animate.enter="proof-item-enter">
-          <div class="kpi-card">
-            <span class="kpi-label">PROOFS RUN</span>
-            <div class="kpi-value">{{ dashboardStats().totalProofs }}</div>
-            <span class="kpi-sub">avg {{ dashboardStats().avgIssues }} issues per proof</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">REGISTERED USERS</span>
-            <div class="kpi-value">{{ dashboardStats().peopleCount }}</div>
-            <span class="kpi-sub">{{ activeUsers().length }} active in dropdown</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">TOKENS &amp; EST. COST</span>
-            <div class="kpi-value">{{ dashboardStats().totalTokens | number }}</div>
-            <span class="kpi-sub">
-              Est. <strong>{{ dashboardStats().estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong> ({{ activePricingRates().label.split(' (')[0] }})
-            </span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">TICKED OFF</span>
-            <div class="kpi-value">{{ dashboardStats().tickedPct }}%</div>
-            <span class="kpi-sub">{{ dashboardStats().totalFixed }} of {{ dashboardStats().totalIssues }} corrections</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">FLAGGED HALLUCINATED</span>
-            <div class="kpi-value">{{ dashboardStats().hallucinatedCount }}</div>
-            <span class="kpi-sub">{{ dashboardStats().hallucinatedPct }}% of corrections</span>
-          </div>
-        </div>
-
-        <div class="dashboard-panel" animate.enter="proof-item-enter">
-          <div class="panel-header daily-proof-header">
-            <div>
-              <h3>Proof runs by day</h3>
-              <span class="panel-sub">{{ timezoneId() }} · Date processing finished</span>
-            </div>
-            <div class="panel-sub processing-summary">
-              <span>Avg. processing
-                <strong>{{ dashboardStats().averageProcessingSeconds === null ? '—' : (dashboardStats().averageProcessingSeconds | number:'1.0-1') + 's / proof' }}</strong>
-              </span>
-              <span [title]="activePricingRates().label">Est. cost
-                <strong>{{ dashboardStats().averageCostUsd === null ? '—' : (dashboardStats().averageCostUsd | currency:'USD':'symbol':'1.2-4') + ' / proof' }}</strong>
-              </span>
-            </div>
-          </div>
-          <div class="bar-chart-container" role="region" aria-label="Daily proof counts" tabindex="0"
-            [appReorderMotion]="animationsEnabled()">
-            @for (bar of dashboardDailyProofs(); track bar.day) {
-              <div class="bar-col" data-motion-item animate.enter="proof-item-enter">
-                <strong class="bar-count">{{ bar.count }}</strong>
-                <div
-                  class="bar-fill"
-                  [style.height.px]="Math.max(2, 96 * bar.count / dashboardMaxDailyProofs())"
-                  aria-hidden="true"
-                ></div>
-                <time class="bar-label" [attr.datetime]="bar.day" [title]="bar.day">{{ (bar.day + 'T00:00:00Z') | date:'MMM d':'UTC' }}</time>
-              </div>
-            } @empty {
-              <p class="empty-state-text">No proof runs in this date range.</p>
-            }
-          </div>
-        </div>
-
-        <div class="dashboard-insights-grid" animate.enter="proof-item-enter">
-          <section class="dashboard-panel" aria-labelledby="attention-heading">
-            <div class="panel-header">
-              <div>
-                <h3 id="attention-heading">Needs Attention</h3>
-                <span class="panel-sub">Unresolved work across all dates</span>
-              </div>
-            </div>
-            @let attention = dashboardAttention();
-            <div class="attention-group">
-              <h4>Open proofs ({{ attention.openProofs.length }})</h4>
-              <ul class="attention-list">
-                @for (proof of attention.openProofs; track proof.id) {
-                  <li>
-                    <button type="button" class="attention-proof" (click)="openHistoryInWorkspace(proof)">
-                      <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
-                      <span>{{ proof.fixedCount ?? 0 }}/{{ proof.totalCount }} done · {{ getAttentionAge(proof.createdAtUtc) }}</span>
-                    </button>
-                  </li>
-                } @empty {
-                  <li class="panel-sub">No open proofs.</li>
-                }
-              </ul>
-            </div>
-            <div class="attention-group">
-              <h4>Client escalations pending ({{ attention.escalatedProofs.length }})</h4>
-              <ul class="attention-list">
-                @for (proof of attention.escalatedProofs; track proof.id) {
-                  <li>
-                    <button type="button" class="attention-proof" (click)="openHistoryInWorkspace(proof)">
-                      <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
-                      <span>{{ proof.clientEscalationCount }} marked Send to Client · {{ getAttentionAge(proof.createdAtUtc) }}</span>
-                    </button>
-                  </li>
-                } @empty {
-                  <li class="panel-sub">No pending client escalations.</li>
-                }
-              </ul>
-            </div>
-            <div class="attention-group">
-              <h4>Failed or stuck jobs ({{ attention.queueJobs.length }})</h4>
-              <ul class="attention-list">
-                @for (job of attention.queueJobs; track job.id) {
-                  <li class="attention-job">
-                    <div>
-                      <strong>{{ job.fileName }}</strong>
-                      <div class="panel-sub">
-                        @if (job.status === 'failed') {
-                          {{ job.errorMessage || job.stageLabel }}
-                        } @else if (isQueueJobRetryable(job)) {
-                          Processing deadline expired
-                        } @else {
-                          {{ job.stageLabel }} · Possible stall ({{ getJobStalledMinutes(job) }} min elapsed)
-                        }
-                      </div>
-                    </div>
-                    @if (isQueueJobRetryable(job)) {
-                      <button type="button" class="toolbar-btn danger" [attr.aria-label]="'Retry ' + job.fileName"
-                        [disabled]="!canRunProofs() || retryingQueueIds().has(job.id)"
-                        (click)="retryQueueJob(job.id, false)">
-                        {{ retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
-                      </button>
-                    }
-                  </li>
-                } @empty {
-                  <li class="panel-sub">No failed or stuck jobs.</li>
-                }
-              </ul>
-            </div>
-          </section>
-
-          <section class="dashboard-panel" aria-labelledby="breakdown-heading">
-            <div class="panel-header">
-              <div>
-                <h3 id="breakdown-heading">Correction &amp; Model Breakdown</h3>
-                <span class="panel-sub">Top issue categories · Selected dates</span>
-              </div>
-            </div>
-            @let categories = dashboardIssueCategories();
-            <ul class="issue-breakdown">
-              @for (category of categories; track category.label) {
-                <li>
-                  <div class="issue-breakdown-label"><span>{{ category.label }}</span><strong>{{ category.count }}</strong></div>
-                  <div class="mini-progress-track" aria-hidden="true">
-                    <div class="mini-progress-fill" [style.width.%]="100 * category.count / categories[0].count"></div>
-                  </div>
-                </li>
-              } @empty {
-                <li class="panel-sub">No classified corrections in this date range.</li>
-              }
-            </ul>
-            <p class="panel-sub">“Other corrections” are proof corrections that didn’t match a named category.</p>
-            <p class="panel-sub">Categories are estimated from saved corrections. Items flagged as hallucinated are excluded.</p>
-            <p class="panel-sub">Cost estimates use the selected {{ activePricingRates().label.split(' (')[0] }} rates.</p>
-          </section>
-        </div>
-
-        <div class="dashboard-panel">
-          <div class="panel-header">
-            <h3>User Activity &amp; Token Telemetry</h3>
-            <span class="panel-sub">Usage for the selected dates. Items ticked are credited to the proof’s uploader. Select a user to view their proofs.</span>
-          </div>
-          <table class="person-table">
-            <thead>
-              <tr>
-                <th>USER</th>
-                <th>ROLE</th>
-                <th>PROOFS</th>
-                <th>TOKENS USED</th>
-                <th>EST. COST</th>
-                <th>ITEMS TICKED</th>
-                <th>LAST ACTIVE</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of personLeaderboard(); track row.person) {
-                <tr>
-                  <td>
-                    <button
-                      type="button"
-                      class="person-proofs-link"
-                      [attr.aria-label]="'View proofs for ' + row.person"
-                      (click)="openUserProofs(row.person)"
-                    >{{ row.person }}</button>
-                  </td>
-                  <td><span class="role-chip">{{ row.role }}</span></td>
-                  <td class="person-bar-cell">
-                    <span>{{ row.proofs }}</span>
-                    <div class="mini-progress-track">
-                      <div class="mini-progress-fill" [style.width.%]="row.barPct"></div>
-                    </div>
-                  </td>
-                  <td>{{ row.tokens | number }}</td>
-                  <td><strong>{{ row.estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong></td>
-                  <td>{{ row.fixed }}</td>
-                  <td>{{ row.lastUpload | date:'MMM d, h:mm a' }}</td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="7" class="empty-state-text">
-                    No user telemetry yet. Add users in the <strong>Users &amp; Access</strong> tab.
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
-
-      <!-- TAB B: USERS & ACCESS MANAGEMENT -->
-      @if (dashboardTab() === 'users') {
-        <div class="dashboard-panel" animate.enter="proof-item-enter">
-          <div class="panel-header">
-            <div>
-              <h3>Create Team User</h3>
-              <span class="panel-sub">Users added here immediately appear in the top-bar user dropdown</span>
-            </div>
-            <span class="debug-badge">Admin Control</span>
-          </div>
-
-          <div class="add-user-bar">
-            <input
-              type="text"
-              class="dev-text-input user-name-input"
-              placeholder="Full name (e.g. Alex Hrytsyuk)"
-              [ngModel]="newUserName()"
-              (ngModelChange)="newUserName.set($event)"
-              (keyup.enter)="addUser()"
-            />
-
-            <div class="custom-combobox role-select-box">
-              <button
-                type="button"
-                class="combobox-trigger-btn"
-                [class.open]="openDropdownId() === 'new-user-role'"
-                (click)="toggleDropdown('new-user-role')"
-              >
-                <span class="role-chip">{{ newUserRole() }}</span>
-                <span class="combobox-caret">&#9662;</span>
-              </button>
-
-              @if (openDropdownId() === 'new-user-role') {
-                <div class="combobox-menu" role="listbox">
-                  @for (r of availableRoles; track r) {
-                    <button
-                      type="button"
-                      class="combobox-option"
-                      [class.selected]="newUserRole() === r"
-                      (click)="pickNewUserRole(r)"
-                    >
-                      <span class="option-primary-label">{{ r }}</span>
-                      <span class="role-chip">{{ r }}</span>
-                    </button>
-                  }
-                </div>
-              }
-            </div>
-
-            <button
-              type="button"
-              class="toolbar-btn primary"
-               [disabled]="!isAdmin() || !newUserName().trim()"
-              (click)="addUser()"
-            >
-              + Add User
-            </button>
-          </div>
-        </div>
-
-        <div class="dashboard-panel">
-          <div class="panel-header">
-            <div>
-              <h3>Registered Users &amp; Access</h3>
-              <span class="panel-sub">Manage roles, suspend dropdown visibility, or remove accounts</span>
-            </div>
-            <span class="panel-sub">{{ users().length }} total &middot; {{ activeUsers().length }} active</span>
-          </div>
-
-          @if (users().length > 0) {
-            <table class="person-table">
-              <thead>
-                <tr>
-                  <th>NAME</th>
-                  <th>ROLE</th>
-                  <th>ACCESS STATUS</th>
-                  <th>PROOFS</th>
-                  <th>TOKENS (IN / OUT)</th>
-                  <th>LAST ACTIVE</th>
-                  <th style="text-align: right;">ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (u of users(); track u.id) {
-                  <tr [class.user-suspended-row]="!u.active">
-                    <td>
-                      <strong>{{ u.name }}</strong>
-                      @if (currentUser()?.id === u.id) {
-                        <span class="client-ok-badge" style="margin-left: 0.4rem;">ACTIVE SESSION</span>
-                      }
-                    </td>
-                    <td>
-                      <div class="custom-combobox role-select-box compact">
-                        <button
-                          type="button"
-                            class="combobox-trigger-btn compact"
-                           [disabled]="!isAdmin()"
-                          [class.open]="openDropdownId() === 'user-role-' + u.id"
-                          (click)="toggleDropdown('user-role-' + u.id)"
-                        >
-                          <span class="role-chip">{{ u.role }}</span>
-                          <span class="combobox-caret">&#9662;</span>
-                        </button>
-
-                        @if (openDropdownId() === 'user-role-' + u.id) {
-                          <div class="combobox-menu" role="listbox">
-                            @for (r of availableRoles; track r) {
-                              <button
-                                type="button"
-                                class="combobox-option"
-                                [class.selected]="u.role === r"
-                                (click)="pickExistingUserRole(u.id, r)"
-                              >
-                                <span class="option-primary-label">{{ r }}</span>
-                                <span class="role-chip">{{ r }}</span>
-                              </button>
-                            }
-                          </div>
-                        }
-                      </div>
-                    </td>
-                    <td>
-                      <span class="status-badge" [class.done]="u.active" [class.suspended]="!u.active">
-                        {{ u.active ? 'ENABLED' : 'SUSPENDED' }}
-                      </span>
-                    </td>
-                    <td>{{ u.proofsRun }}</td>
-                    <td>{{ u.inputTokens | number }} / {{ u.outputTokens | number }}</td>
-                    <td>{{ (u.lastActiveUtc || u.createdAtUtc) | date:'MMM d, y, h:mm a' }}</td>
-                    <td style="text-align: right;">
-                      <div class="user-row-actions">
-                        <button
-                          type="button"
-                          class="toolbar-btn"
-                           [disabled]="!isAdmin()"
-                          (click)="toggleUserAccess(u.id)"
-                        >
-                          {{ u.active ? 'Suspend' : 'Enable' }}
-                        </button>
-                        <button
-                          type="button"
-                          class="toolbar-btn danger"
-                           [disabled]="!isAdmin()"
-                          (click)="deleteUser(u.id)"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <p class="empty-state-text">
-              No users configured yet. Add your first team member above to populate the user selector dropdown.
-            </p>
-          }
-        </div>
-      }
-
-      <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
-      @if (dashboardTab() === 'dev' && isAdmin()) {
-        <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
-          <div class="panel-header">
-            <div>
-              <h3>Developer Settings &amp; Usage Limiters</h3>
-              <span class="panel-sub">Configure ingestion pipeline mode, cost rates, batch/daily token caps, and stall thresholds</span>
-            </div>
-            <span class="debug-badge">Admin / Dev</span>
-          </div>
-
-          <div class="dev-settings-grid">
-            <div class="dev-setting-card featured">
-              <div class="dev-setting-info">
-                <div class="dev-setting-title-row">
-                  <strong>Ingestion Engine Mode</strong>
-                  <span class="mode-status-tag" [class.experimental]="pipelinePhase() === 2">
-                    {{ pipelinePhase() === 2 ? 'Experimental (Phase 2)' : 'Standard (Phase 1)' }}
-                  </span>
-                </div>
-                <p>
-                  Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
-                </p>
-              </div>
-
-              <div class="segmented-toggle" role="group" aria-label="Ingestion Engine Mode">
-                <button
-                  type="button"
-                  class="seg-btn"
-                  [class.active]="pipelinePhase() === 1"
-                  (click)="setPipelinePhase(1)"
-                >
-                  Standard PDF
-                </button>
-                <button
-                  type="button"
-                  class="seg-btn"
-                  [class.active]="pipelinePhase() === 2"
-                  (click)="setPipelinePhase(2)"
-                >
-                  High-Performance (Token Saver)
-                </button>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Claude Pricing Model (Cost Estimator)</strong>
-                <p>Select which Anthropic token rate card is used to calculate estimated USD spend on the Analytics dashboard.</p>
-              </div>
-              <div class="segmented-toggle" role="group" aria-label="Claude Pricing Model">
-                <button
-                  type="button"
-                  class="seg-btn"
-                  [class.active]="modelPricingTier() === 'haiku-4.5'"
-                  (click)="setModelPricingTier('haiku-4.5')"
-                >
-                  Haiku
-                </button>
-                <button
-                  type="button"
-                  class="seg-btn"
-                  [class.active]="modelPricingTier() === 'sonnet-4.6'"
-                  (click)="setModelPricingTier('sonnet-4.6')"
-                >
-                  Sonnet
-                </button>
-                <button
-                  type="button"
-                  class="seg-btn"
-                  [class.active]="modelPricingTier() === 'opus-4.6'"
-                  (click)="setModelPricingTier('opus-4.6')"
-                >
-                  Opus
-                </button>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Max PDFs per Batch Queue</strong>
-                <p>Limit how many PDFs non-Admin users can queue simultaneously to prevent API/server overload (0 = unlimited).</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="number"
-                  min="0"
-                  max="50"
-                  class="dev-text-input"
-                  style="width: 100px;"
-                  [ngModel]="maxPdfsPerBatch()"
-                  (ngModelChange)="updateMaxPdfsPerBatch($event)"
-                />
-                <span class="panel-sub">PDFs</span>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Max PDF File Size</strong>
-                <p>Maximum allowed PDF upload size in megabytes (0 = unlimited).</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="number"
-                  min="0"
-                  max="500"
-                  class="dev-text-input"
-                  style="width: 100px;"
-                  [ngModel]="pdfSizeMaxMb()"
-                  (ngModelChange)="updatePdfSizeMaxMb($event)"
-                />
-                <span class="panel-sub">MB (0 = unlimited)</span>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Max PDF Page Count</strong>
-                <p>Maximum allowed pages per PDF proof (0 = unlimited).</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="number"
-                  min="0"
-                  max="1000"
-                  class="dev-text-input"
-                  style="width: 100px;"
-                  [ngModel]="pageCountMax()"
-                  (ngModelChange)="updatePageCountMax($event)"
-                />
-                <span class="panel-sub">pages (0 = unlimited)</span>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Daily Claude Token Cap per User</strong>
-                <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="number"
-                  min="0"
-                  step="10000"
-                  class="dev-text-input"
-                  style="width: 130px;"
-                  [ngModel]="maxTokensPerUser()"
-                  (ngModelChange)="updateMaxTokensPerUser($event)"
-                />
-                <span class="panel-sub">tokens / day</span>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Stalled Queue Job Threshold</strong>
-                <p>Flag active or waiting queue jobs as STALLED if they remain unfinished longer than this many minutes (0 = disabled).</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="number"
-                  min="0"
-                  max="120"
-                  class="dev-text-input"
-                  style="width: 100px;"
-                  [ngModel]="stalledThresholdMinutes()"
-                  (ngModelChange)="updateStalledThresholdMinutes($event)"
-                />
-                <span class="panel-sub">minutes</span>
-              </div>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Developer / Raw JSON Drawer</strong>
-                <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
-              </div>
-              <label class="switch-control">
-                <input
-                  type="checkbox"
-                  [checked]="enableRawDrawer()"
-                  (change)="toggleRawDrawerSetting()"
-                />
-                <span class="switch-slider"></span>
-              </label>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Auto-check "Client" on Confirmation Items</strong>
-                <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
-              </div>
-              <label class="switch-control">
-                <input
-                  type="checkbox"
-                  [checked]="autoFlagClientConfirm()"
-                  (change)="toggleAutoFlagClient()"
-                />
-                <span class="switch-slider"></span>
-              </label>
-            </div>
-
-            <div class="dev-setting-card">
-              <div class="dev-setting-info">
-                <strong>Backend API Endpoint</strong>
-                <p>Target .NET Kestrel server URL for proof runs and history sync.</p>
-              </div>
-              <div class="dev-endpoint-controls">
-                <input
-                  type="text"
-                  class="dev-text-input"
-                  [ngModel]="apiEndpoint()"
-                  (ngModelChange)="updateApiEndpoint($event)"
-                />
-                <button type="button" class="toolbar-btn danger" (click)="resetLocalDevSettings()">
-                  Reset Defaults
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- TAB D: ADMIN CHANGELOG EDITOR & GIT IMPORTER -->
-      @if (dashboardTab() === 'changelog' && isAdmin()) {
-        <div class="dashboard-panel" animate.enter="proof-item-enter">
-          <div class="panel-header">
-            <div>
-              <h3>{{ editingChangelogId() ? 'Edit Release Note' : 'Publish New Release Note' }}</h3>
-              <span class="panel-sub">Published updates automatically pop up once for every team member on next login</span>
-            </div>
-            <span class="debug-badge">Admin Release Manager</span>
-          </div>
-
-          <div class="changelog-editor-grid">
-            <div class="changelog-form-row">
-              <input
-                type="text"
-                class="dev-text-input"
-                style="width: 145px;"
-                placeholder="Version (e.g. v1.1.0)"
-                [ngModel]="changelogVersionInput()"
-                (ngModelChange)="changelogVersionInput.set($event)"
-              />
-              <input
-                type="text"
-                class="dev-text-input"
-                style="flex: 1; min-width: 220px;"
-                placeholder="Release headline (e.g. Daily Token Caps & Desktop Alerts)"
-                [ngModel]="changelogTitleInput()"
-                (ngModelChange)="changelogTitleInput.set($event)"
-              />
-              <select
-                class="dev-text-input"
-                style="width: 155px;"
-                [ngModel]="changelogCategoryInput()"
-                (ngModelChange)="changelogCategoryInput.set($event)"
-              >
-                @for (cat of changelogCategories; track cat) {
-                  <option [value]="cat">{{ cat }}</option>
-                }
-              </select>
-            </div>
-
-            <textarea
-              class="changelog-textarea"
-              rows="5"
-              placeholder="- Bullet point 1&#10;- Bullet point 2"
-              [ngModel]="changelogNotesInput()"
-              (ngModelChange)="changelogNotesInput.set($event)"
-            ></textarea>
-
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-              <button type="button" class="toolbar-btn" (click)="loadGitCommitsForDraft()">
-                &#8635; Refresh Recent Git Commits
-              </button>
-              <div style="display: flex; gap: 0.5rem;">
-                @if (editingChangelogId()) {
-                  <button type="button" class="toolbar-btn" (click)="resetChangelogForm()">Cancel Edit</button>
-                }
-                <button
-                  type="button"
-                  class="toolbar-btn primary"
-                  [disabled]="!changelogTitleInput().trim() || !changelogNotesInput().trim()"
-                  (click)="saveChangelogEntry()"
-                >
-                  {{ editingChangelogId() ? 'Save Changes' : 'Publish Update' }}
-                </button>
-              </div>
-            </div>
-
-            @if (gitCommits().length > 0) {
-              <div class="git-commits-drawer">
-                <span class="search-field-label">Click a recent Git commit to append to notes:</span>
-                <div class="git-commits-list">
-                  @for (c of gitCommits(); track c.hash) {
-                    <button type="button" class="git-commit-chip" (click)="appendGitCommitToDraft(c)">
-                      <code>{{ c.hash }}</code> {{ c.subject }} <span class="panel-sub">({{ c.date }})</span>
-                    </button>
-                  }
-                </div>
-              </div>
-            }
-          </div>
-        </div>
-
-        <div class="dashboard-panel">
-          <div class="panel-header">
-            <h3>Published Release History</h3>
-            <span class="panel-sub">Stored in menuchecker.CHANGELOG</span>
-          </div>
-
-          <div class="changelog-feed">
-            @for (entry of changelogEntries(); track entry.id) {
-              <div class="changelog-entry-card">
-                <div class="changelog-entry-top">
-                  <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                    <span class="role-chip">{{ entry.versionTag }}</span>
-                    <span class="mode-status-tag">{{ entry.category }}</span>
-                    <strong>{{ entry.title }}</strong>
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 0.45rem;">
-                    <span class="panel-sub">{{ entry.createdAtUtc | date:'MMM d, y' }} &middot; {{ entry.createdBy }}</span>
-                    <button type="button" class="toolbar-btn" (click)="startEditChangelog(entry)">Edit</button>
-                    <button type="button" class="toolbar-btn danger" (click)="deleteChangelogEntry(entry.id)">Delete</button>
-                  </div>
-                </div>
-                <div class="md-rendered-notes" [innerHTML]="renderChangelogMarkdown(entry.summaryNotes)"></div>
-              </div>
-            } @empty {
-              <p class="empty-state-text">No release notes published yet.</p>
-            }
-          </div>
-        </div>
-      }
-    </section>
-  }
-
+      <!-- Routed View Outlet -->
+      <router-outlet />
     </div>
   </div>
+
   <!-- ======================================================================
        USER SETTINGS MODAL (PER-USER PREFERENCES IN USER_SETTINGS)
   ======================================================================= -->
@@ -2116,18 +253,114 @@
             </label>
           </div>
 
-          <div class="user-setting-field"><div class="daily-token-header"><span class="search-field-label" style="margin-bottom:0;">Max Daily Tokens</span>@if (maxTokensPerUser() <= 0 || isAdmin()) {<span class="token-cap-badge unlimited">Unlimited ({{ currentUserTokensUsed() | number }} used today)</span>} @else {<span class="token-cap-badge" [class.over]="isCurrentUserOverTokenLimit()">{{ currentUserTokensUsed() | number }} / {{ maxTokensPerUser() | number }} ({{ Math.min(100, Math.round((currentUserTokensUsed() / maxTokensPerUser()) * 100)) }}%)</span>}</div><div class="daily-token-track">@if (maxTokensPerUser() > 0 && !isAdmin()) {<div class="daily-token-fill" [class.over]="isCurrentUserOverTokenLimit()" [style.width.%]="Math.min(100, (currentUserTokensUsed() / maxTokensPerUser()) * 100)"></div>} @else {<div class="daily-token-fill unlimited" style="width:100%;"></div>}</div></div>
-<div class="user-setting-field"><label class="search-field-label" for="pref-default-mode">Default Proof Mode</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-mode'"><input id="pref-default-mode" type="text" class="combobox-input" [placeholder]="selectedProofModeLabel()" [ngModel]="modeSearchQuery()" (ngModelChange)="onModeSearch($event)" (focus)="openDropdown('pref-mode')" (keydown)="onModeKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle proof modes" (click)="toggleDropdown('pref-mode')">&#9662;</button></div>@if (openDropdownId() === 'pref-mode') {<div class="combobox-menu" role="listbox">@for (m of filteredProofModes(); track m.value) {<button type="button" class="combobox-option" [class.selected]="defaultProofMode() === m.value" [class.highlighted]="highlightedModeIdx() === $index" [class.option-disabled]="m.disabled" [disabled]="m.disabled" (mouseenter)="!m.disabled && highlightedModeIdx.set($index)" (click)="pickProofMode(m)"><span class="option-primary-label">{{ m.label }}</span><span class="role-chip" [class.removed-chip]="m.disabled">{{ m.tag }}</span></button>}</div>}</div></div>
-<div class="user-setting-field"><label class="search-field-label" for="pref-timezone">Timezone</label><div class="custom-combobox full-width"><div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-timezone'"><input id="pref-timezone" type="text" class="combobox-input" [placeholder]="timezoneId() || 'Search timezone...'" [ngModel]="timezoneSearchQuery()" (ngModelChange)="onTimezoneSearch($event)" (focus)="openDropdown('pref-timezone')" (keydown)="onTimezoneKeydown($event)" /><button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle timezones" (click)="toggleDropdown('pref-timezone')">&#9662;</button></div>@if (openDropdownId() === 'pref-timezone') {<div class="combobox-menu" role="listbox">@for (tz of filteredTimezones(); track tz) {<button type="button" class="combobox-option" [class.selected]="timezoneId() === tz" [class.highlighted]="highlightedTimezoneIdx() === $index" (mouseenter)="highlightedTimezoneIdx.set($index)" (click)="pickTimezone(tz)"><span class="option-primary-label">{{ tz }}</span></button>}</div>}</div></div>
+          <div class="user-setting-field">
+            <div class="daily-token-header">
+              <span class="search-field-label" style="margin-bottom:0;">Max Daily Tokens</span>
+              @if (maxTokensPerUser() <= 0 || isAdmin()) {
+                <span class="token-cap-badge unlimited">Unlimited ({{ currentUserTokensUsed() | number }} used today)</span>
+              } @else {
+                <span class="token-cap-badge" [class.over]="isCurrentUserOverTokenLimit()">
+                  {{ currentUserTokensUsed() | number }} / {{ maxTokensPerUser() | number }} ({{ Math.min(100, Math.round((currentUserTokensUsed() / maxTokensPerUser()) * 100)) }}%)
+                </span>
+              }
+            </div>
+            <div class="daily-token-track">
+              @if (maxTokensPerUser() > 0 && !isAdmin()) {
+                <div class="daily-token-fill" [class.over]="isCurrentUserOverTokenLimit()" [style.width.%]="Math.min(100, (currentUserTokensUsed() / maxTokensPerUser()) * 100)"></div>
+              } @else {
+                <div class="daily-token-fill unlimited" style="width:100%;"></div>
+              }
+            </div>
+          </div>
+
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-default-mode">Default Proof Mode</label>
+            <div class="custom-combobox full-width">
+              <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-mode'">
+                <input
+                  id="pref-default-mode"
+                  type="text"
+                  class="combobox-input"
+                  [placeholder]="selectedProofModeLabel()"
+                  [ngModel]="modeSearchQuery()"
+                  (ngModelChange)="onModeSearch($event)"
+                  (focus)="openDropdown('pref-mode')"
+                  (keydown)="onModeKeydown($event)"
+                />
+                <button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle proof modes" (click)="toggleDropdown('pref-mode')">&#9662;</button>
+              </div>
+              @if (openDropdownId() === 'pref-mode') {
+                <div class="combobox-menu" role="listbox">
+                  @for (m of filteredProofModes(); track m.value) {
+                    <button
+                      type="button"
+                      class="combobox-option"
+                      [class.selected]="defaultProofMode() === m.value"
+                      [class.highlighted]="highlightedModeIdx() === $index"
+                      [class.option-disabled]="m.disabled"
+                      [disabled]="m.disabled"
+                      (mouseenter)="!m.disabled && highlightedModeIdx.set($index)"
+                      (click)="pickProofMode(m)"
+                    >
+                      <span class="option-primary-label">{{ m.label }}</span>
+                      <span class="role-chip" [class.removed-chip]="m.disabled">{{ m.tag }}</span>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+
+          <div class="user-setting-field">
+            <label class="search-field-label" for="pref-timezone">Timezone</label>
+            <div class="custom-combobox full-width">
+              <div class="combobox-input-wrap" [class.open]="openDropdownId() === 'pref-timezone'">
+                <input
+                  id="pref-timezone"
+                  type="text"
+                  class="combobox-input"
+                  [placeholder]="timezoneId() || 'Search timezone...'"
+                  [ngModel]="timezoneSearchQuery()"
+                  (ngModelChange)="onTimezoneSearch($event)"
+                  (focus)="openDropdown('pref-timezone')"
+                  (keydown)="onTimezoneKeydown($event)"
+                />
+                <button type="button" class="combobox-caret-btn" tabindex="-1" aria-label="Toggle timezones" (click)="toggleDropdown('pref-timezone')">&#9662;</button>
+              </div>
+              @if (openDropdownId() === 'pref-timezone') {
+                <div class="combobox-menu" role="listbox">
+                  @for (tz of filteredTimezones(); track tz) {
+                    <button
+                      type="button"
+                      class="combobox-option"
+                      [class.selected]="timezoneId() === tz"
+                      [class.highlighted]="highlightedTimezoneIdx() === $index"
+                      (mouseenter)="highlightedTimezoneIdx.set($index)"
+                      (click)="pickTimezone(tz)"
+                    >
+                      <span class="option-primary-label">{{ tz }}</span>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+
           <div class="user-setting-field">
             <label class="search-field-label" for="pref-theme">Theme</label>
-            <select id="pref-theme" class="dev-text-input user-setting-select"
-              [ngModel]="theme()" (ngModelChange)="setTheme($event)" [disabled]="userSettingsSaving()">
+            <select
+              id="pref-theme"
+              class="dev-text-input user-setting-select"
+              [ngModel]="theme()"
+              (ngModelChange)="setTheme($event)"
+              [disabled]="userSettingsSaving()"
+            >
               <option value="platinum-feel">Platinum Feel (default)</option>
               <option value="platinum-dark">Platinum Dark</option>
               <option value="claude-spired">Claude-Spired</option>
             </select>
           </div>
+
           <div class="user-setting-row">
             <div>
               <label for="pref-animations"><strong>Interface animations</strong></label>
@@ -2136,9 +369,14 @@
               </p>
             </div>
             <label class="switch-control">
-              <input type="checkbox" id="pref-animations" aria-describedby="pref-animations-description"
-                [checked]="animationsEnabled()" [disabled]="prefersReducedMotion()"
-                (change)="setAnimationsEnabled($any($event.target).checked)">
+              <input
+                type="checkbox"
+                id="pref-animations"
+                aria-describedby="pref-animations-description"
+                [checked]="animationsEnabled()"
+                [disabled]="prefersReducedMotion()"
+                (change)="setAnimationsEnabled($any($event.target).checked)"
+              />
               <span class="switch-slider"></span>
             </label>
           </div>
@@ -2206,6 +444,7 @@
   @if (isChangelogModalOpen()) {
     <app-changelog-modal [entries]="changelogEntries()" (closed)="closeChangelogModal()" />
   }
+
   @if (showBackToTop()) {
     <button
       type="button"
@@ -2213,127 +452,22 @@
       aria-label="Back to top"
       title="Back to top"
       (click)="scrollToTop()"
-    ><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
   }
-  <ng-template #historySortMenu>
-    <ng-container *ngTemplateOutlet="searchableMenu; context: {
-      id: 'history-sort', label: 'Sort: ' + historySortLabel(), name: 'Sort proof history',
-      description: 'Sort history by date, percentage fixed, or number of fixes remaining.'
-    }" />
-  </ng-template>
-
-  <ng-template #historyNeedsFixesButton>
-    <button type="button" class="toolbar-btn history-needs-fixes"
-      [attr.aria-pressed]="historyNeedsFixes()"
-      (click)="historyNeedsFixes.set(!historyNeedsFixes())"
-    >Needs fixes</button>
-  </ng-template>
-
-  <ng-template #historyCompletionBadge let-proof>
-    @let badge = completionBadge(proof);
-    <span class="status-badge" [ngClass]="badge">
-      @if (badge === 'done') {
-        DONE
-      } @else {
-        {{ proof.fixedCount ?? 0 }}/{{ proof.totalCount ?? 0 }} fixed
-      }
-    </span>
-  </ng-template>
-
-  <ng-template #searchableMenu let-id="id" let-label="label" let-name="name" let-description="description" let-disabled="disabled">
-    @let open = openDropdownId() === id;
-    <div class="custom-combobox output-combobox" (focusout)="onOutputFocusOut($event, id)">
-      <button type="button" class="toolbar-btn" [id]="id + '-trigger'"
-        [attr.data-tooltip]="description" [attr.aria-description]="description"
-        [attr.aria-expanded]="open" [attr.aria-controls]="open ? id + '-popup' : null"
-        [attr.aria-label]="name ? name + ': ' + label : null"
-        [disabled]="!!disabled" (click)="openSearchableMenu(id)"
-        (keydown.arrowdown)="$event.preventDefault(); $event.stopPropagation(); openSearchableMenu(id)">
-        {{ label }} <span aria-hidden="true">&#9662;</span>
-      </button>
-      @if (open) {
-        @let options = menuOptions(id);
-        <div class="combobox-menu output-menu" [id]="id + '-popup'" [style.left.px]="outputOffset()">
-          <div class="combobox-input-wrap open">
-            <input class="combobox-input" type="text" role="combobox" [id]="id + '-search'"
-              [attr.aria-label]="'Search ' + (name || label) + ' options'" aria-expanded="true"
-              [attr.aria-controls]="id + '-options'"
-              [attr.aria-activedescendant]="options[outputHighlight()] ? id + '-option-' + outputHighlight() : null"
-              placeholder="Search options…" [ngModel]="outputSearch()"
-              (ngModelChange)="outputSearch.set($event); outputHighlight.set(0)"
-              (keydown)="onOutputKeydown($event, id, options)" />
-          </div>
-          <div role="listbox" [id]="id + '-options'" [attr.aria-label]="(name || label) + ' options'">
-            @for (option of options; track option.id) {
-              <button type="button" role="option" tabindex="-1" class="combobox-option"
-                [id]="id + '-option-' + $index" [class.highlighted]="outputHighlight() === $index"
-                [attr.aria-selected]="option.selected ?? (outputHighlight() === $index)"
-                (mouseenter)="outputHighlight.set($index)" (click)="chooseOutput(id, option)">
-                <span>{{ option.label }}</span>
-                @if (option.description) {
-                  <small>{{ option.description }}</small>
-                }
-              </button>
-            } @empty {
-              <div class="combobox-empty">No matching options.</div>
-            }
-          </div>
-        </div>
-      }
-    </div>
-  </ng-template>
-
-  <ng-template #noVisibleCorrections>
-    <p class="empty-state-text">
-      No corrections match the current filters.
-      @if (hideResolved()) {
-        Resolved items are hidden.
-        <button type="button" class="toolbar-btn" (click)="toggleHideResolved()">Show resolved</button>
-      }
-    </p>
-  </ng-template>
 
   @if (tooltip(); as tip) {
-    <div class="action-tooltip" role="tooltip" [class.above]="tip.above"
-      [style.--tooltip-left.px]="tip.left" [style.top.px]="tip.top">{{ tip.text }}</div>
+    <div
+      class="action-tooltip"
+      role="tooltip"
+      [class.above]="tip.above"
+      [style.--tooltip-left.px]="tip.left"
+      [style.top.px]="tip.top"
+    >
+      {{ tip.text }}
+    </div>
   }
-    <style>
-    .back-to-top-btn {
-      position: fixed;
-      right: 1.5rem;
-      bottom: 1.5rem;
-      width: 42px;
-      height: 42px;
-      border-radius: 10px;
-      border: 1px solid #30363d;
-      background: #161b22;
-      color: #c9d1d9;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0;
-      font-size: 1.2rem;
-      line-height: 1;
-      cursor: pointer;
-      z-index: 950;
-      box-shadow: none;
-      filter: none;
-      transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
-    }
-    .back-to-top-btn:hover {
-      transform: scale(1.12);
-      background: #161b22;
-      border-color: #30363d;
-      color: #f0f6fc;
-      box-shadow: none;
-      filter: none;
-    }
-    .back-to-top-btn:active {
-      transform: scale(1.04);
-      background: #161b22;
-      border-color: #30363d;
-      box-shadow: none;
-      filter: none;
-    }
-  </style>
 </div>

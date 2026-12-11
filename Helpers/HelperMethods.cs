@@ -48,6 +48,8 @@ public static class HelperMethods
     {
         var items = run.ProofItems.Where(i => i.Section is "mustFix" or "consistency").ToList();
         var fixedCount = items.Count(i => i.IsDone);
+        var mustFixCount = items.Count(i => i.Section == "mustFix");
+        var consistencyCount = items.Count(i => i.Section == "consistency");
         var notes = ReadProofNotes(run);
         var issueCategories = items
             .Where(i => !i.IsHallucinated)
@@ -69,6 +71,8 @@ public static class HelperMethods
             timeElapsedMs = (long)(run.TimeElapsed ?? 0),
             status = items.Count > 0 && fixedCount == items.Count ? "Done" : "In Progress",
             fixedCount,
+            mustFixCount,
+            consistencyCount,
             hallucinatedCount = items.Count(i => i.IsHallucinated),
             clientEscalationCount = items.Count(i => i.IsSentToClient),
             totalCount = items.Count,

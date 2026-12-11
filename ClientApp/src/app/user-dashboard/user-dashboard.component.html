@@ -1,0 +1,313 @@
+<!-- PURPOSE: Personal User Dashboard landing page with Quick Proof Launcher, user vs. company stats, SVG activity chart, and My Proofs table. -->
+<section class="user-dashboard" animate.enter="proof-page-enter">
+  @if (state.isLoading()) {
+    <div class="dashboard-panel dash-live-run-banner" role="status" animate.enter="proof-item-enter">
+      <div class="dash-live-run-info">
+        <div class="spinner dash-live-spinner" aria-hidden="true">
+          <img src="cleveland-menu-mark.png" width="24" height="24" alt="">
+        </div>
+        <div class="dash-live-run-text">
+          <span class="sheet-eyebrow">LIVE PROOF RUN</span>
+          <strong>{{ state.statusMessage() }}</strong>
+        </div>
+      </div>
+      @if (state.loadingStageIndex() >= 0) {
+        <div class="live-stage-pills dash-live-stages" aria-label="Proof progress">
+          @for (stage of ['Uploading', 'Queued', 'Splitting Pages', 'AI Review', 'Ready']; track stage) {
+            <span
+              class="stage-pill"
+              [class.active]="state.loadingStageIndex() === $index"
+              [class.done]="state.loadingStageIndex() > $index"
+              [attr.aria-current]="state.loadingStageIndex() === $index ? 'step' : null"
+            >
+              {{ stage }}
+            </span>
+          }
+        </div>
+      }
+    </div>
+  }
+
+  <!-- TOP SPLIT: QUICK PROOF LAUNCHER + PERSONAL TELEMETRY -->
+  <div class="user-dash-top-grid">
+    <section class="dashboard-panel user-launcher-panel" aria-labelledby="quick-launcher-heading">
+      <div class="panel-header">
+        <div>
+          <p class="sheet-eyebrow">QUICK PROOF LAUNCHER</p>
+          <h2 id="quick-launcher-heading">Run a New Proof</h2>
+        </div>
+        @if (state.currentUser(); as user) {
+          <span class="role-chip">{{ user.name }} &middot; {{ user.role }}</span>
+        }
+      </div>
+      <app-proof-upload-launcher [showLiveStepper]="false" />
+    </section>
+
+    <div class="user-telemetry-column">
+      <!-- Personal vs Company KPI Cards -->
+      @let stats = state.myDashboardStats();
+      <div class="kpi-grid user-kpi-grid" animate.enter="proof-item-enter">
+        <div class="kpi-card">
+          <span class="kpi-label">MY PROOFS</span>
+          <div class="kpi-value">{{ stats.proofsCount }}</div>
+          <span class="kpi-sub">of {{ stats.companyProofsCount }} workspace proofs</span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">PERSONAL FIX COMPLETION</span>
+          <div class="kpi-value">{{ stats.fixCompletionPct }}%</div>
+          <span class="kpi-sub">{{ stats.fixedItems }} / {{ stats.totalItems }} items resolved</span>
+          <div class="mini-progress-track user-kpi-track" aria-hidden="true">
+            <div class="mini-progress-fill" [style.width.%]="stats.fixCompletionPct"></div>
+          </div>
+        </div>
+
+        <div class="kpi-card user-tokens-kpi">
+          <span class="kpi-label">MY TOKENS VS. COMPANY TOKENS</span>
+          <div class="kpi-value">{{ stats.userTokens | number }}</div>
+          <span class="kpi-sub">
+            <strong>{{ stats.tokenSharePct }}%</strong> share of {{ stats.companyTokens | number }} total
+          </span>
+          <div class="token-compare-bar" [title]="stats.userTokens.toLocaleString() + ' / ' + stats.companyTokens.toLocaleString() + ' tokens'">
+            <div class="token-compare-track" aria-hidden="true">
+              <div class="token-compare-fill" [style.width.%]="Math.min(100, stats.tokenSharePct)"></div>
+            </div>
+            <div class="token-compare-legend">
+              <span>You: {{ stats.userTokens | number }}</span>
+              <span>Company: {{ stats.companyTokens | number }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Personal Proof Activity SVG Chart + Correction Type Breakdown -->
+      <div class="user-charts-grid">
+        <section class="dashboard-panel user-activity-panel" aria-labelledby="personal-activity-heading">
+          <div class="panel-header">
+            <div>
+              <h3 id="personal-activity-heading">Personal Proof Activity</h3>
+              <span class="panel-sub">{{ state.timezoneId() }} &middot; Proofs over time</span>
+            </div>
+            <div class="range-pills compact-pills" role="group" aria-label="Activity time range">
+              <button type="button" class="range-pill" [class.active]="state.userTelemetryRange() === '7d'" (click)="state.userTelemetryRange.set('7d')">7d</button>
+              <button type="button" class="range-pill" [class.active]="state.userTelemetryRange() === '30d'" (click)="state.userTelemetryRange.set('30d')">30d</button>
+              <button type="button" class="range-pill" [class.active]="state.userTelemetryRange() === 'all'" (click)="state.userTelemetryRange.set('all')">All</button>
+            </div>
+          </div>
+
+          @let series = activityChartBars();
+          @if (series.length > 0) {
+            <div class="svg-activity-wrap">
+              <svg
+                class="activity-svg-chart"
+                [attr.viewBox]="'0 0 ' + svgWidth + ' ' + svgHeight"
+                role="img"
+                aria-label="Personal proofs over time"
+                preserveAspectRatio="none"
+              >
+                <!-- Subtle horizontal gridlines -->
+                <line x1="28" [attr.y1]="chartTop" [attr.x2]="svgWidth - 8" [attr.y2]="chartTop" class="svg-grid-line" />
+                <line x1="28" [attr.y1]="chartMidY" [attr.x2]="svgWidth - 8" [attr.y2]="chartMidY" class="svg-grid-line" />
+                <line x1="28" [attr.y1]="chartBottom" [attr.x2]="svgWidth - 8" [attr.y2]="chartBottom" class="svg-axis-line" />
+
+                <!-- Y-axis max and zero labels -->
+                <text x="22" [attr.y]="chartTop + 4" class="svg-axis-label" text-anchor="end">{{ maxDailyCount() }}</text>
+                <text x="22" [attr.y]="chartBottom + 3" class="svg-axis-label" text-anchor="end">0</text>
+
+                @for (bar of series; track bar.day) {
+                  <g class="svg-bar-group">
+                    <rect
+                      class="svg-activity-bar"
+                      [attr.x]="bar.x"
+                      [attr.y]="bar.y"
+                      [attr.width]="bar.width"
+                      [attr.height]="bar.height"
+                      rx="4"
+                    >
+                      <title>{{ bar.label }}: {{ bar.proofsCount }} proof(s) · {{ bar.tokensUsed.toLocaleString() }} tokens</title>
+                    </rect>
+                    @if (bar.proofsCount > 0) {
+                      <text
+                        class="svg-bar-count"
+                        [attr.x]="bar.x + bar.width / 2"
+                        [attr.y]="Math.max(12, bar.y - 5)"
+                        text-anchor="middle"
+                      >{{ bar.proofsCount }}</text>
+                    }
+                    @if (bar.showLabel) {
+                      <text
+                        class="svg-axis-label"
+                        [attr.x]="bar.x + bar.width / 2"
+                        [attr.y]="svgHeight - 6"
+                        text-anchor="middle"
+                      >{{ bar.shortLabel }}</text>
+                    }
+                  </g>
+                }
+              </svg>
+            </div>
+          } @else {
+            <p class="empty-state-text">No personal proof activity in this period yet.</p>
+          }
+        </section>
+
+        <section class="dashboard-panel user-breakdown-panel" aria-labelledby="personal-breakdown-heading">
+          <div class="panel-header">
+            <div>
+              <h3 id="personal-breakdown-heading">Correction Breakdown</h3>
+              <span class="panel-sub">Across your {{ stats.proofsCount }} proof(s)</span>
+            </div>
+          </div>
+
+          <ul class="issue-breakdown">
+            @for (row of correctionBreakdown(); track row.key) {
+              <li>
+                <div class="issue-breakdown-label">
+                  <span>{{ row.label }}</span>
+                  <strong>{{ row.count }}</strong>
+                </div>
+                <div class="mini-progress-track" aria-hidden="true">
+                  <div
+                    class="mini-progress-fill"
+                    [class]="'mini-progress-fill breakdown-' + row.tone"
+                    [style.width.%]="row.pct"
+                  ></div>
+                </div>
+              </li>
+            }
+          </ul>
+          @if (stats.hallucinatedCount > 0) {
+            <p class="panel-sub" style="margin-top: 0.6rem;">
+              {{ stats.hallucinatedCount }} item(s) flagged as hallucinated.
+            </p>
+          }
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- MY PROOFS SECTION -->
+  <section class="dashboard-panel my-proofs-section" aria-labelledby="my-proofs-heading">
+    <div class="panel-header my-proofs-header">
+      <div>
+        <h3 id="my-proofs-heading">My Proofs ({{ filteredMyProofs().length }})</h3>
+        <span class="panel-sub">
+          Showing proofs submitted by <strong>{{ state.currentUser()?.name || 'Active User' }}</strong>
+        </span>
+      </div>
+
+      <div class="my-proofs-controls">
+        <div class="range-pills compact-pills" role="group" aria-label="Filter my proofs by status">
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="statusFilter() === 'all'"
+            (click)="statusFilter.set('all')"
+          >
+            All ({{ state.myProofs().length }})
+          </button>
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="statusFilter() === 'needs-fixes'"
+            (click)="statusFilter.set('needs-fixes')"
+          >
+            Needs fixes ({{ needsFixesCount() }})
+          </button>
+          <button
+            type="button"
+            class="range-pill"
+            [class.active]="statusFilter() === 'completed'"
+            (click)="statusFilter.set('completed')"
+          >
+            Completed ({{ completedCount() }})
+          </button>
+        </div>
+
+        <div class="search-wrapper my-proofs-search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            id="search"
+            aria-label="Search my proofs"
+            placeholder="Search job #, client, project..."
+            [ngModel]="searchText()"
+            (ngModelChange)="searchText.set($event)"
+          />
+        </div>
+      </div>
+    </div>
+
+    @if (filteredMyProofs().length > 0) {
+      <div class="table-wrapper">
+        <table class="person-table my-proofs-table">
+          <thead>
+            <tr>
+              <th>PROOF</th>
+              <th>CLIENT &amp; JOB</th>
+              <th>DATE</th>
+              <th>PROGRESS</th>
+              <th>STATUS</th>
+              <th>TOKENS</th>
+              <th style="text-align: right;">ACTION</th>
+            </tr>
+          </thead>
+          <tbody [appReorderMotion]="state.animationsEnabled()">
+            @for (proof of filteredMyProofs(); track proof.id) {
+              @let total = proof.totalCount ?? 0;
+              @let fixed = proof.fixedCount ?? 0;
+              @let pct = total > 0 ? Math.round((fixed / total) * 100) : 100;
+              <tr data-motion-item animate.enter="proof-item-enter">
+                <td>
+                  <strong>{{ proof.projectName || 'Untitled Proof' }}</strong>
+                  @if (proof.fileSizeMb) {
+                    <span class="file-size-badge" style="margin-left: 0.4rem;">{{ proof.fileSizeMb }} MB</span>
+                  }
+                </td>
+                <td>
+                  <span>{{ proof.clientName || 'Unknown Client' }}</span>
+                  <span class="role-chip" style="margin-left: 0.35rem;">#{{ proof.jobNumber || 'N/A' }}</span>
+                </td>
+                <td>{{ proof.createdAtUtc | date:'MMM d, y, h:mm a' }}</td>
+                <td class="my-proof-progress-cell">
+                  <div class="my-proof-progress-wrap">
+                    <span class="my-proof-progress-label">{{ fixed }} / {{ total }} fixed</span>
+                    <div class="mini-progress-track">
+                      <div class="mini-progress-fill" [style.width.%]="pct"></div>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span class="status-badge" [ngClass]="completionBadge(proof)">
+                    {{ completionBadge(proof) === 'done' ? 'Completed' : 'Needs fixes' }}
+                  </span>
+                </td>
+                <td>{{ ((proof.inputTokens ?? 0) + (proof.outputTokens ?? 0)) | number }}</td>
+                <td style="text-align: right;">
+                  <button
+                    type="button"
+                    class="toolbar-btn primary"
+                    (click)="openInProofDesk(proof)"
+                  >
+                    Open in Workbench &rarr;
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="empty-state-text">
+        @if (state.myProofs().length === 0) {
+          No proofs submitted by {{ state.currentUser()?.name || 'this user' }} yet. Drop a proof above to get started.
+        } @else {
+          No proofs match your current search or status filter.
+        }
+      </p>
+    }
+  </section>
+</section>

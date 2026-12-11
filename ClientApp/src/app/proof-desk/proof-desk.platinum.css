@@ -1,6 +1,6 @@
 /* PURPOSE: Defines the shared Cleveland Menu look and its Platinum light and dark palettes. */
 
-:host([data-theme^="platinum-"]) {
+app-proof-desk[data-theme^="platinum-"] {
   --font-family-primary: "Google Sans Flex", sans-serif;
   --font-family-mono: "Fira Code", "JetBrains Mono", ui-monospace, monospace;
   --platinum-canvas: #F4F4F4;
@@ -46,7 +46,7 @@
   font-family: var(--font-family-primary);
 }
 
-:host([data-theme="platinum-dark"]) {
+app-proof-desk[data-theme="platinum-dark"] {
   --platinum-canvas: #1d1b18;
   --platinum-ink: #f4efe7;
   --platinum-nav: #171614;
@@ -76,51 +76,51 @@
   color-scheme: dark;
 }
 
-:host([data-theme^="platinum-"]) :is(button, input, select, textarea) {
+app-proof-desk[data-theme^="platinum-"] :is(button, input, select, textarea) {
   font-family: var(--font-family-primary);
 }
 
 /* Retain the existing sidebar layout and contrast its selected section with gold. */
-:host([data-theme^="platinum-"]) .app-left-sidebar {
+app-proof-desk[data-theme^="platinum-"] .app-left-sidebar {
   background: var(--platinum-nav);
   border-color: #404040;
 }
 
-:host([data-theme^="platinum-"]) :is(.left-sidebar-header, .left-sidebar-bottom) {
+app-proof-desk[data-theme^="platinum-"] :is(.left-sidebar-header, .left-sidebar-bottom) {
   border-color: #464646;
 }
 
-:host([data-theme^="platinum-"]) :is(.sidebar-nav-btn, .sidebar-collapse-btn) {
+app-proof-desk[data-theme^="platinum-"] :is(.sidebar-nav-btn, .sidebar-collapse-btn) {
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.left-sidebar-title, .sidebar-collapse-btn) {
+app-proof-desk[data-theme^="platinum-"] :is(.left-sidebar-title, .sidebar-collapse-btn) {
   color: var(--platinum-warm);
 }
 
-:host([data-theme^="platinum-"]) .sidebar-collapse-btn {
+app-proof-desk[data-theme^="platinum-"] .sidebar-collapse-btn {
   background: transparent;
   border-color: #646464;
 }
 
-:host([data-theme^="platinum-"]) :is(.sidebar-nav-btn, .sidebar-collapse-btn):hover {
+app-proof-desk[data-theme^="platinum-"] :is(.sidebar-nav-btn, .sidebar-collapse-btn):hover {
   background: #3a3a3a;
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) .sidebar-nav-btn.active-nav {
+app-proof-desk[data-theme^="platinum-"] .sidebar-nav-btn.active-nav {
   background: var(--platinum-gold);
   border-color: var(--platinum-gold);
   color: var(--platinum-nav);
 }
 
-:host([data-theme^="platinum-"]) .app-left-sidebar :is(.role-chip, .queue-live-badge) {
+app-proof-desk[data-theme^="platinum-"] .app-left-sidebar :is(.role-chip, .queue-live-badge) {
   background: var(--platinum-warm);
   color: var(--platinum-nav);
 }
 
 /* Workspace cards, queue and history rows, dashboard panels, and form surfaces. */
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .content-area, .upload-card, .mode-tabs-grid, .history-card, .history-item-btn,
   .toptal-queue-card, .dashboard-toolbar, .kpi-card, .dashboard-panel, .analytics-sync-bar,
   .table-wrapper, .bullet-list-card, .verified-terms-box, .dev-setting-card,
@@ -133,7 +133,7 @@
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .app-title, .history-header-row h3, .history-item-title, .instructions h2, .recent-proofs h2,
   .instructions-list li strong, .upload-card h2, .status-text, .header-job-info h2,
   .table-section-header h3, .where-text, .queue-title-row, .kpi-value, .panel-header h3,
@@ -143,7 +143,7 @@
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .app-subtitle, .instructions-list, .search-field-label, .search-icon, .combobox-search-icon, .combobox-empty,
   .history-item-sub, .history-item-meta, .empty-history-msg, .recent-proof-detail, .recent-proofs-empty,
   .results-meta, .sheet-eyebrow, .meta-separator, .fixed-counter-text, .sheet-export-feedback,
@@ -155,18 +155,18 @@
   color: var(--platinum-muted);
 }
 
-:host([data-theme^="platinum-"]) :is(.divider, .step-line, .mini-progress-track, .daily-token-track) {
+app-proof-desk[data-theme^="platinum-"] :is(.divider, .step-line, .mini-progress-track, .daily-token-track) {
   background: var(--platinum-border);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .results-header, .dashboard-subnav, .bar-chart-container, .raw-dump, .git-commits-drawer,
   .corrections-table td, .person-table td, .person-table th
 ) {
   border-color: var(--platinum-border);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .combobox-input-wrap, .combobox-trigger-btn, .search-wrapper input, .dev-text-input,
   .date-controls input[type="date"], .changelog-textarea
 ) {
@@ -177,52 +177,52 @@
   font-family: var(--font-family-primary);
 }
 
-:host([data-theme^="platinum-"]) input[type="number"]::-webkit-inner-spin-button,
-:host([data-theme^="platinum-"]) input[type="number"]::-webkit-outer-spin-button {
+app-proof-desk[data-theme^="platinum-"] input[type="number"]::-webkit-inner-spin-button,
+app-proof-desk[data-theme^="platinum-"] input[type="number"]::-webkit-outer-spin-button {
   color-scheme: inherit;
 }
 
-:host([data-theme^="platinum-"]) :is(.combobox-input, .combobox-option, .combobox-caret-btn) {
+app-proof-desk[data-theme^="platinum-"] :is(.combobox-input, .combobox-option, .combobox-caret-btn) {
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(.combobox-input, .search-wrapper input, .dev-text-input, .changelog-textarea)::placeholder {
+app-proof-desk[data-theme^="platinum-"] :is(.combobox-input, .search-wrapper input, .dev-text-input, .changelog-textarea)::placeholder {
   color: var(--platinum-muted);
 }
 
-:host([data-theme^="platinum-"]) .combobox-menu {
+app-proof-desk[data-theme^="platinum-"] .combobox-menu {
   background: var(--platinum-surface);
   border-color: var(--platinum-border);
   box-shadow: var(--platinum-shadow);
 }
 
-:host([data-theme^="platinum-"]) .attention-proof:is(:hover, :focus-visible) {
+app-proof-desk[data-theme^="platinum-"] .attention-proof:is(:hover, :focus-visible) {
   border-color: var(--platinum-action-border);
   background: var(--platinum-selection);
 }
 
-:host([data-theme^="platinum-"]) :is(.combobox-input-wrap, .combobox-trigger-btn):is(:hover, :focus-within, .open),
-:host([data-theme^="platinum-"]) :is(.search-wrapper input, .dev-text-input, .date-controls input[type="date"], .changelog-textarea):focus {
+app-proof-desk[data-theme^="platinum-"] :is(.combobox-input-wrap, .combobox-trigger-btn):is(:hover, :focus-within, .open),
+app-proof-desk[data-theme^="platinum-"] :is(.search-wrapper input, .dev-text-input, .date-controls input[type="date"], .changelog-textarea):focus {
   border-color: var(--platinum-action-border);
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(button, input, select, textarea, a):focus-visible {
+app-proof-desk[data-theme^="platinum-"] :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--platinum-action-text);
   outline-offset: 2px;
 }
 
 /* The search input and caret share the wrapper's focus ring. */
-:host([data-theme^="platinum-"]) .combobox-input-wrap :is(.combobox-input, .combobox-caret-btn):focus-visible {
+app-proof-desk[data-theme^="platinum-"] .combobox-input-wrap :is(.combobox-input, .combobox-caret-btn):focus-visible {
   outline: none;
 }
 
-:host([data-theme^="platinum-"]) .app-left-sidebar :focus-visible {
+app-proof-desk[data-theme^="platinum-"] .app-left-sidebar :focus-visible {
   outline-color: var(--platinum-warm);
 }
 
 /* Fill action buttons while keeping primary and selected controls visually distinct. */
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .toolbar-btn, .run-proof-btn, .expand-queue-btn, .nav-pill-btn, .range-pill, .debug-toggle-btn, .back-to-top-btn
 ) {
   --platinum-button-fill: var(--platinum-secondary-action);
@@ -232,7 +232,7 @@
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .toolbar-btn, .run-proof-btn, .expand-queue-btn, .nav-pill-btn, .range-pill, .debug-toggle-btn, .back-to-top-btn
 ):hover:not(:disabled) {
   background: var(--platinum-button-hover);
@@ -240,16 +240,16 @@
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.run-proof-btn, .toolbar-btn.primary) {
+app-proof-desk[data-theme^="platinum-"] :is(.run-proof-btn, .toolbar-btn.primary) {
   --platinum-button-fill: var(--platinum-action);
 }
 
-:host([data-theme^="platinum-"]) .toolbar-btn.danger {
+app-proof-desk[data-theme^="platinum-"] .toolbar-btn.danger {
   --platinum-button-fill: var(--platinum-danger-fill);
   --platinum-button-hover: var(--platinum-danger-hover);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .expand-queue-btn.active, .nav-pill-btn.active-pill, .range-pill.active,
   .toolbar-btn[aria-pressed="true"], .toolbar-btn[aria-expanded="true"]
 ) {
@@ -257,7 +257,7 @@
   box-shadow: inset 0 0 0 1px var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .recent-proof-chip:is(:hover, [aria-current="true"]),
   .history-item-btn:is(:hover, .selected), .queue-screen .selectable-history-card:hover,
   .queue-screen .selected-history-card, .upload-card.dragging, .copyable-snippet:hover
@@ -267,31 +267,31 @@
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) :is(.combobox-option:hover, .combobox-option.highlighted, .combobox-option.selected) {
+app-proof-desk[data-theme^="platinum-"] :is(.combobox-option:hover, .combobox-option.highlighted, .combobox-option.selected) {
   background: var(--platinum-selection);
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(.mode-tab, .subnav-tab, .seg-btn, .dismiss-warn-btn, .staged-remove-btn) {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-tab, .subnav-tab, .seg-btn, .dismiss-warn-btn, .staged-remove-btn) {
   color: var(--platinum-muted);
 }
 
-:host([data-theme^="platinum-"]) :is(.mode-tab:not(.active), .subnav-tab:not(.active), .seg-btn:not(.active)):hover {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-tab:not(.active), .subnav-tab:not(.active), .seg-btn:not(.active)):hover {
   background: var(--platinum-selection);
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) .combobox-option.selected .option-primary-label {
+app-proof-desk[data-theme^="platinum-"] .combobox-option.selected .option-primary-label {
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) :is(.mode-tab.active, .subnav-tab.active, .seg-btn.active, .switch-control input:checked + .switch-slider) {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-tab.active, .subnav-tab.active, .seg-btn.active, .switch-control input:checked + .switch-slider) {
   background: var(--platinum-action);
   border-color: var(--platinum-action);
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.run-proof-btn, .toolbar-btn):disabled {
+app-proof-desk[data-theme^="platinum-"] :is(.run-proof-btn, .toolbar-btn):disabled {
   background: var(--platinum-disabled);
   border-color: var(--platinum-border);
   color: var(--platinum-muted);
@@ -299,45 +299,45 @@
 }
 
 /* Keep the dense History toolbar outlined; the row's View Proof action stays filled. */
-:host([data-theme^="platinum-"]) .history-controls-row .toolbar-btn:not(:disabled) {
+app-proof-desk[data-theme^="platinum-"] .history-controls-row .toolbar-btn:not(:disabled) {
   background: var(--platinum-surface);
   border-color: var(--platinum-action-border);
   color: var(--platinum-action-text);
   box-shadow: none;
 }
 
-:host([data-theme^="platinum-"]) .history-controls-row .toolbar-btn:not(:disabled):is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
+app-proof-desk[data-theme^="platinum-"] .history-controls-row .toolbar-btn:not(:disabled):is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--platinum-selection);
   color: var(--platinum-action-text-hover);
 }
 
-:host([data-theme^="platinum-"]) .history-controls-row .toolbar-btn.danger:not(:disabled) {
+app-proof-desk[data-theme^="platinum-"] .history-controls-row .toolbar-btn.danger:not(:disabled) {
   border-color: var(--platinum-danger);
   color: var(--platinum-danger);
 }
 
-:host([data-theme^="platinum-"]) .history-controls-row .toolbar-btn.danger:hover:not(:disabled) {
+app-proof-desk[data-theme^="platinum-"] .history-controls-row .toolbar-btn.danger:hover:not(:disabled) {
   background: var(--platinum-danger-bg);
 }
 
-:host([data-theme^="platinum-"]) .switch-slider {
+app-proof-desk[data-theme^="platinum-"] .switch-slider {
   background: var(--platinum-switch-off);
   border-color: var(--platinum-control-border);
 }
 
-:host([data-theme^="platinum-"]) .switch-slider::before {
+app-proof-desk[data-theme^="platinum-"] .switch-slider::before {
   background: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.section-badge, .token-cap-badge, .person-proofs-link, .git-commit-chip code) {
+app-proof-desk[data-theme^="platinum-"] :is(.section-badge, .token-cap-badge, .person-proofs-link, .git-commit-chip code) {
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) :is(.title-dot, .drop-icon) {
+app-proof-desk[data-theme^="platinum-"] :is(.title-dot, .drop-icon) {
   color: var(--platinum-gold-ink);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .role-chip, .proof-count-label, .client-ok-badge, .debug-badge, .staged-batch-bar, .staged-ext-badge, .sidebar-live-status
 ) {
   background: var(--platinum-selection);
@@ -345,66 +345,66 @@
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) :is(.bar-fill, .mini-progress-fill, .daily-token-fill, .pulse-dot, .unread-changelog-dot) {
+app-proof-desk[data-theme^="platinum-"] :is(.bar-fill, .mini-progress-fill, .daily-token-fill, .pulse-dot, .unread-changelog-dot) {
   background: var(--platinum-action-border);
 }
 
-:host([data-theme^="platinum-"]) .queue-live-badge {
+app-proof-desk[data-theme^="platinum-"] .queue-live-badge {
   background: var(--platinum-action);
 }
 
-:host([data-theme^="platinum-"]) :is(.mode-status-tag:not(.experimental), .summary-pill.neutral) {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-status-tag:not(.experimental), .summary-pill.neutral) {
   background: var(--platinum-neutral);
   border-color: var(--platinum-border);
   color: var(--platinum-ink);
 }
 
 /* Solid stage markers make the current, completed, and failed steps easy to scan. */
-:host([data-theme^="platinum-"]) .spinner::before {
+app-proof-desk[data-theme^="platinum-"] .spinner::before {
   border-color: var(--platinum-border);
   border-left-color: var(--platinum-action-border);
 }
 
-:host([data-theme^="platinum-"]) :is(.stage-pill.active, .step-node.active .step-circle, .status-badge.progress, .summary-pill.info) {
+app-proof-desk[data-theme^="platinum-"] :is(.stage-pill.active, .step-node.active .step-circle, .status-badge.progress, .summary-pill.info) {
   background: var(--platinum-current);
   border-color: var(--platinum-current);
   color: var(--platinum-on-fill);
   box-shadow: none;
 }
 
-:host([data-theme^="platinum-"]) .step-node.active {
+app-proof-desk[data-theme^="platinum-"] .step-node.active {
   color: var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) :is(.status-badge.done, .stage-pill.done, .step-node.done .step-circle, .mode-status-tag.experimental) {
+app-proof-desk[data-theme^="platinum-"] :is(.status-badge.done, .stage-pill.done, .step-node.done .step-circle, .mode-status-tag.experimental) {
   background: var(--platinum-success-fill);
   border-color: var(--platinum-success-fill);
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) .step-line.done {
+app-proof-desk[data-theme^="platinum-"] .step-line.done {
   background: var(--platinum-success-fill);
 }
 
-:host([data-theme^="platinum-"]) .summary-pill.active {
+app-proof-desk[data-theme^="platinum-"] .summary-pill.active {
   outline-color: var(--platinum-ink);
   outline-offset: 2px;
 }
 
-:host([data-theme^="platinum-"]) .sync-dot.live {
+app-proof-desk[data-theme^="platinum-"] .sync-dot.live {
   background: var(--platinum-success);
   box-shadow: none;
 }
 
-:host([data-theme^="platinum-"]) :is(.correction-quote, .copy-feedback:not(:empty), .token-cap-badge.unlimited, .step-node.done, .job-health-normal) {
+app-proof-desk[data-theme^="platinum-"] :is(.correction-quote, .copy-feedback:not(:empty), .token-cap-badge.unlimited, .step-node.done, .job-health-normal) {
   color: var(--platinum-success);
 }
 
-:host([data-theme^="platinum-"]) :is(.problem-quote, .daily-token-notice.reached, .token-cap-badge.over, .job-health-stalled, .step-node.error) {
+app-proof-desk[data-theme^="platinum-"] :is(.problem-quote, .daily-token-notice.reached, .token-cap-badge.over, .job-health-stalled, .step-node.error) {
   color: var(--platinum-danger);
 }
 
-:host([data-theme^="platinum-"]) :is(
+app-proof-desk[data-theme^="platinum-"] :is(
   .queue-error-banner, .limit-warning-box, .summary-pill.danger, .status-badge.completion-low,
   .status-badge.suspended, .step-node.error .step-circle
 ) {
@@ -413,109 +413,164 @@
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) .toptal-queue-card.failed-card {
+app-proof-desk[data-theme^="platinum-"] .toptal-queue-card.failed-card {
   border-color: var(--platinum-danger-fill);
 }
 
-:host([data-theme^="platinum-"]) .queue-error-banner .toolbar-btn {
+app-proof-desk[data-theme^="platinum-"] .queue-error-banner .toolbar-btn {
   --platinum-button-fill: var(--platinum-danger-hover);
   --platinum-button-hover: #7b191f;
   border-color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) .limit-warning-box .dismiss-warn-btn {
+app-proof-desk[data-theme^="platinum-"] .limit-warning-box .dismiss-warn-btn {
   color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.queue-error-banner, .limit-warning-box) button:focus-visible {
+app-proof-desk[data-theme^="platinum-"] :is(.queue-error-banner, .limit-warning-box) button:focus-visible {
   outline-color: var(--platinum-on-fill);
 }
 
-:host([data-theme^="platinum-"]) :is(.mode-disabled-pill, .role-chip.removed-chip) {
+app-proof-desk[data-theme^="platinum-"] :is(.mode-disabled-pill, .role-chip.removed-chip) {
   background: var(--platinum-danger-bg);
   border-color: var(--platinum-danger-border);
   color: var(--platinum-danger);
 }
 
-:host([data-theme^="platinum-"]) :is(.status-badge.completion-mid, .status-badge.completion-high, .summary-pill.warning) {
+app-proof-desk[data-theme^="platinum-"] :is(.status-badge.completion-mid, .status-badge.completion-high, .summary-pill.warning) {
   background: var(--platinum-warning-bg);
   border-color: var(--platinum-warning-border);
   color: var(--platinum-warning);
 }
 
-:host([data-theme^="platinum-"]) .daily-token-notice.near {
+app-proof-desk[data-theme^="platinum-"] .daily-token-notice.near {
   color: var(--platinum-warning);
 }
 
-:host([data-theme^="platinum-"]) .daily-token-fill.unlimited {
+app-proof-desk[data-theme^="platinum-"] .daily-token-fill.unlimited {
   background: var(--platinum-success);
 }
 
-:host([data-theme^="platinum-"]) .daily-token-fill.over {
+app-proof-desk[data-theme^="platinum-"] .daily-token-fill.over {
   background: var(--platinum-danger);
 }
 
-:host([data-theme^="platinum-"]) .corrections-table th {
+app-proof-desk[data-theme^="platinum-"] .corrections-table th {
   background: var(--platinum-subtle);
   border-color: var(--platinum-border);
   color: var(--platinum-muted);
 }
 
-:host([data-theme^="platinum-"]) .corrections-table td {
+app-proof-desk[data-theme^="platinum-"] .corrections-table td {
   color: var(--platinum-ink);
 }
 
-:host([data-theme^="platinum-"]) .corrections-table tr:hover td {
+app-proof-desk[data-theme^="platinum-"] .corrections-table tr:hover td {
   background: var(--platinum-subtle);
 }
 
-:host([data-theme^="platinum-"]) .corrections-table tr.shortcut-active-row td {
+app-proof-desk[data-theme^="platinum-"] .corrections-table tr.shortcut-active-row td {
   background: var(--platinum-selection);
   border-color: var(--platinum-action-border);
 }
 
-:host([data-theme^="platinum-"]) .corrections-table tr.shortcut-active-row td.shortcut-active-cell {
+app-proof-desk[data-theme^="platinum-"] .corrections-table tr.shortcut-active-row td.shortcut-active-cell {
   background: var(--platinum-focus-cell);
   box-shadow: inset 0 0 0 2px var(--platinum-action-text);
 }
 
-:host([data-theme^="platinum-"]) .team-checkbox:not(:checked) {
+app-proof-desk[data-theme^="platinum-"] .team-checkbox:not(:checked) {
   background: var(--platinum-surface);
   border-color: var(--platinum-control-border);
 }
 
-:host([data-theme^="platinum-"]) .team-checkbox.check-client:checked {
+app-proof-desk[data-theme^="platinum-"] .team-checkbox.check-client:checked {
   background: var(--platinum-action);
   border-color: var(--platinum-action);
 }
 
-:host([data-theme^="platinum-"]) :is(.problem-quote, .correction-quote, pre, code, kbd) {
+app-proof-desk[data-theme^="platinum-"] :is(.problem-quote, .correction-quote, pre, code, kbd) {
   font-family: var(--font-family-mono);
 }
 
 /* Overlays use the same surfaces as the workspace, with a deeper backdrop. */
-:host([data-theme^="platinum-"]) .modal-backdrop {
+app-proof-desk[data-theme^="platinum-"] .modal-backdrop {
   background: var(--platinum-backdrop);
 }
 
-:host([data-theme^="platinum-"]) .admin-modal-card {
+app-proof-desk[data-theme^="platinum-"] .admin-modal-card {
   background: var(--platinum-surface);
   border-color: var(--platinum-border);
   color: var(--platinum-ink);
   box-shadow: var(--platinum-shadow);
 }
 
-:host([data-theme^="platinum-"]) .modal-footer {
+app-proof-desk[data-theme^="platinum-"] .modal-footer {
   border-color: var(--platinum-border);
 }
 
-:host([data-theme^="platinum-"]) :is(.dev-setting-card.featured, .changelog-entry-card.latest-release) {
+app-proof-desk[data-theme^="platinum-"] :is(.dev-setting-card.featured, .changelog-entry-card.latest-release) {
   background: var(--platinum-subtle);
   border-color: var(--platinum-action-border);
 }
 
-:host([data-theme^="platinum-"]) .action-tooltip {
+app-proof-desk[data-theme^="platinum-"] .action-tooltip {
   background: var(--platinum-nav);
   border-color: var(--platinum-border);
   color: var(--platinum-on-fill);
+}
+
+app-proof-desk[data-theme^="platinum-"] :is(.desk-compact-topbar, .launcher-live-status) {
+  background: var(--platinum-surface);
+  border-color: var(--platinum-border);
+  color: var(--platinum-ink);
+}
+
+app-proof-desk[data-theme^="platinum-"] :is(.user-launcher-panel h2, .svg-bar-count, .dash-live-run-text strong) {
+  color: var(--platinum-ink);
+  fill: var(--platinum-ink);
+}
+
+app-proof-desk[data-theme^="platinum-"] :is(.token-compare-legend, .my-proof-progress-label, .desk-topbar-recent-row h2) {
+  color: var(--platinum-muted);
+}
+
+app-proof-desk[data-theme^="platinum-"] .token-compare-track {
+  background: var(--platinum-border);
+}
+
+app-proof-desk[data-theme^="platinum-"] .token-compare-fill {
+  background: linear-gradient(90deg, var(--platinum-action), var(--platinum-success-fill));
+}
+
+app-proof-desk[data-theme^="platinum-"] .svg-grid-line {
+  stroke: var(--platinum-border);
+}
+
+app-proof-desk[data-theme^="platinum-"] .svg-axis-line {
+  stroke: var(--platinum-control-border);
+}
+
+app-proof-desk[data-theme^="platinum-"] .svg-axis-label {
+  fill: var(--platinum-muted);
+}
+
+app-proof-desk[data-theme^="platinum-"] .svg-activity-bar {
+  fill: var(--platinum-action);
+}
+
+app-proof-desk[data-theme^="platinum-"] .svg-bar-group:hover .svg-activity-bar {
+  fill: var(--platinum-action-hover);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mini-progress-fill.breakdown-danger {
+  background: var(--platinum-danger-fill);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mini-progress-fill.breakdown-warning {
+  background: var(--platinum-gold);
+}
+
+app-proof-desk[data-theme^="platinum-"] .mini-progress-fill.breakdown-info {
+  background: var(--platinum-action);
 }

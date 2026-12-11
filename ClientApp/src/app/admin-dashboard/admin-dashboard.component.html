@@ -1,0 +1,793 @@
+<!-- PURPOSE: Admin route (/admin) hosting Analytics & Telemetry, Users & Access, Dev Settings, and Changelog tabs. -->
+<section class="admin-dashboard" animate.enter="proof-page-enter">
+  <div class="dashboard-subnav" role="tablist" aria-label="Admin Sections">
+    <button
+      type="button"
+      class="subnav-tab"
+      [class.active]="state.dashboardTab() === 'analytics'"
+      (click)="state.dashboardTab.set('analytics')"
+    >
+      Analytics &amp; Telemetry
+    </button>
+    <button
+      type="button"
+      class="subnav-tab"
+      [class.active]="state.dashboardTab() === 'users'"
+      (click)="state.dashboardTab.set('users')"
+    >
+      Users &amp; Access ({{ state.users().length }})
+    </button>
+    @if (state.isAdmin()) {
+      <button
+        type="button"
+        class="subnav-tab"
+        [class.active]="state.dashboardTab() === 'dev'"
+        (click)="state.dashboardTab.set('dev')"
+      >
+        Dev Settings
+      </button>
+    }
+    @if (state.isAdmin()) {
+      <button
+        type="button"
+        class="subnav-tab"
+        [class.active]="state.dashboardTab() === 'changelog'"
+        (click)="state.dashboardTab.set('changelog'); state.loadGitCommitsForDraft()"
+      >
+        Changelog ({{ state.changelogEntries().length }})
+      </button>
+    }
+  </div>
+
+  <!-- TAB A: ANALYTICS & USER TELEMETRY -->
+  @if (state.dashboardTab() === 'analytics') {
+    <div class="analytics-sync-bar" animate.enter="proof-item-enter">
+      <div class="analytics-sync-status">
+        <span class="sync-dot" [class.live]="state.analyticsLiveSync()"></span>
+        <span>
+          Auto-refresh: <strong>Every {{ state.analyticsAutoRefreshMinutes() }}m</strong>
+          &middot; Live Sync: <strong>{{ state.analyticsLiveSync() ? 'ON' : 'OFF' }}</strong>
+        </span>
+        @if (state.lastAnalyticsRefreshUtc()) {
+          <span class="panel-sub">&middot; Last synced {{ state.lastAnalyticsRefreshUtc() | date:'h:mm:ss a' }}</span>
+        }
+      </div>
+      <div class="analytics-sync-actions">
+        <button type="button" class="toolbar-btn" (click)="toggleAnalyticsLiveSync()">
+          {{ state.analyticsLiveSync() ? 'Pause Live Sync' : 'Resume Live Sync' }}
+        </button>
+        <button type="button" class="toolbar-btn" (click)="refreshAnalyticsNow()">
+          &#8635; Sync Now
+        </button>
+      </div>
+    </div>
+
+    <div class="dashboard-toolbar">
+      <div class="range-pills">
+        <button type="button" class="range-pill" [class.active]="state.dashboardRange() === 'week'" (click)="state.setDashboardRange('week')">This week</button>
+        <button type="button" class="range-pill" [class.active]="state.dashboardRange() === '7d'" (click)="state.setDashboardRange('7d')">Last 7 days</button>
+        <button type="button" class="range-pill" [class.active]="state.dashboardRange() === 'month'" (click)="state.setDashboardRange('month')">This month</button>
+        <button type="button" class="range-pill" [class.active]="state.dashboardRange() === '30d'" (click)="state.setDashboardRange('30d')">Last 30 days</button>
+        <button type="button" class="range-pill" [class.active]="state.dashboardRange() === 'all'" (click)="state.setDashboardRange('all')">All time</button>
+      </div>
+
+      <div class="date-controls">
+        <label>From <input type="date" [ngModel]="state.dateFrom()" (ngModelChange)="state.dateFrom.set($event); state.setDashboardRange('custom')" /></label>
+        <label>to <input type="date" [ngModel]="state.dateTo()" (ngModelChange)="state.dateTo.set($event); state.setDashboardRange('custom')" /></label>
+        <button type="button" class="toolbar-btn" (click)="downloadDashboardCsv()">Download CSV</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid" animate.enter="proof-item-enter">
+      <div class="kpi-card">
+        <span class="kpi-label">PROOFS RUN</span>
+        <div class="kpi-value">{{ state.dashboardStats().totalProofs }}</div>
+        <span class="kpi-sub">avg {{ state.dashboardStats().avgIssues }} issues per proof</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">REGISTERED USERS</span>
+        <div class="kpi-value">{{ state.dashboardStats().peopleCount }}</div>
+        <span class="kpi-sub">{{ state.activeUsers().length }} active in dropdown</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">TOKENS &amp; EST. COST</span>
+        <div class="kpi-value">{{ state.dashboardStats().totalTokens | number }}</div>
+        <span class="kpi-sub">
+          Est. <strong>{{ state.dashboardStats().estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong> ({{ state.activePricingRates().label.split(' (')[0] }})
+        </span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">TICKED OFF</span>
+        <div class="kpi-value">{{ state.dashboardStats().tickedPct }}%</div>
+        <span class="kpi-sub">{{ state.dashboardStats().totalFixed }} of {{ state.dashboardStats().totalIssues }} corrections</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">FLAGGED HALLUCINATED</span>
+        <div class="kpi-value">{{ state.dashboardStats().hallucinatedCount }}</div>
+        <span class="kpi-sub">{{ state.dashboardStats().hallucinatedPct }}% of corrections</span>
+      </div>
+    </div>
+
+    <div class="dashboard-panel" animate.enter="proof-item-enter">
+      <div class="panel-header daily-proof-header">
+        <div>
+          <h3>Proof runs by day</h3>
+          <span class="panel-sub">{{ state.timezoneId() }} · Date processing finished</span>
+        </div>
+        <div class="panel-sub processing-summary">
+          <span>Avg. processing
+            <strong>{{ state.dashboardStats().averageProcessingSeconds === null ? '—' : (state.dashboardStats().averageProcessingSeconds | number:'1.0-1') + 's / proof' }}</strong>
+          </span>
+          <span [title]="state.activePricingRates().label">Est. cost
+            <strong>{{ state.dashboardStats().averageCostUsd === null ? '—' : (state.dashboardStats().averageCostUsd | currency:'USD':'symbol':'1.2-4') + ' / proof' }}</strong>
+          </span>
+        </div>
+      </div>
+      <div class="bar-chart-container" role="region" aria-label="Daily proof counts" tabindex="0" [appReorderMotion]="state.animationsEnabled()">
+        @for (bar of state.dashboardDailyProofs(); track bar.day) {
+          <div class="bar-col" data-motion-item animate.enter="proof-item-enter">
+            <strong class="bar-count">{{ bar.count }}</strong>
+            <div
+              class="bar-fill"
+              [style.height.px]="Math.max(2, 96 * bar.count / dashboardMaxDailyProofs())"
+              aria-hidden="true"
+            ></div>
+            <time class="bar-label" [attr.datetime]="bar.day" [title]="bar.day">{{ (bar.day + 'T00:00:00Z') | date:'MMM d':'UTC' }}</time>
+          </div>
+        } @empty {
+          <p class="empty-state-text">No proof runs in this date range.</p>
+        }
+      </div>
+    </div>
+
+    <div class="dashboard-insights-grid" animate.enter="proof-item-enter">
+      <section class="dashboard-panel" aria-labelledby="attention-heading">
+        <div class="panel-header">
+          <div>
+            <h3 id="attention-heading">Needs Attention</h3>
+            <span class="panel-sub">Unresolved work across all dates</span>
+          </div>
+        </div>
+        @let attention = state.dashboardAttention();
+        <div class="attention-group">
+          <h4>Open proofs ({{ attention.openProofs.length }})</h4>
+          <ul class="attention-list">
+            @for (proof of attention.openProofs; track proof.id) {
+              <li>
+                <button type="button" class="attention-proof" (click)="state.selectHistoryItem(proof)">
+                  <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
+                  <span>{{ proof.fixedCount ?? 0 }}/{{ proof.totalCount }} done · {{ state.getAttentionAge(proof.createdAtUtc) }}</span>
+                </button>
+              </li>
+            } @empty {
+              <li class="panel-sub">No open proofs.</li>
+            }
+          </ul>
+        </div>
+        <div class="attention-group">
+          <h4>Client escalations pending ({{ attention.escalatedProofs.length }})</h4>
+          <ul class="attention-list">
+            @for (proof of attention.escalatedProofs; track proof.id) {
+              <li>
+                <button type="button" class="attention-proof" (click)="state.selectHistoryItem(proof)">
+                  <strong>Job #{{ proof.jobNumber }} · {{ proof.projectName }}</strong>
+                  <span>{{ proof.clientEscalationCount }} marked Send to Client · {{ state.getAttentionAge(proof.createdAtUtc) }}</span>
+                </button>
+              </li>
+            } @empty {
+              <li class="panel-sub">No pending client escalations.</li>
+            }
+          </ul>
+        </div>
+        <div class="attention-group">
+          <h4>Failed or stuck jobs ({{ attention.queueJobs.length }})</h4>
+          <ul class="attention-list">
+            @for (job of attention.queueJobs; track job.id) {
+              <li class="attention-job">
+                <div>
+                  <strong>{{ job.fileName }}</strong>
+                  <div class="panel-sub">
+                    @if (job.status === 'failed') {
+                      {{ job.errorMessage || job.stageLabel }}
+                    } @else if (state.isQueueJobRetryable(job)) {
+                      Processing deadline expired
+                    } @else {
+                      {{ job.stageLabel }} · Possible stall ({{ state.getJobStalledMinutes(job) }} min elapsed)
+                    }
+                  </div>
+                </div>
+                @if (state.isQueueJobRetryable(job)) {
+                  <button
+                    type="button"
+                    class="toolbar-btn danger"
+                    [attr.aria-label]="'Retry ' + job.fileName"
+                    [disabled]="!state.canRunProofs() || state.retryingQueueIds().has(job.id)"
+                    (click)="state.retryQueueJob(job.id, false)"
+                  >
+                    {{ state.retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
+                  </button>
+                }
+              </li>
+            } @empty {
+              <li class="panel-sub">No failed or stuck jobs.</li>
+            }
+          </ul>
+        </div>
+      </section>
+
+      <section class="dashboard-panel" aria-labelledby="breakdown-heading">
+        <div class="panel-header">
+          <div>
+            <h3 id="breakdown-heading">Correction &amp; Model Breakdown</h3>
+            <span class="panel-sub">Top issue categories · Selected dates</span>
+          </div>
+        </div>
+        @let categories = state.dashboardIssueCategories();
+        <ul class="issue-breakdown">
+          @for (category of categories; track category.label) {
+            <li>
+              <div class="issue-breakdown-label"><span>{{ category.label }}</span><strong>{{ category.count }}</strong></div>
+              <div class="mini-progress-track" aria-hidden="true">
+                <div class="mini-progress-fill" [style.width.%]="100 * category.count / categories[0].count"></div>
+              </div>
+            </li>
+          } @empty {
+            <li class="panel-sub">No classified corrections in this date range.</li>
+          }
+        </ul>
+        <p class="panel-sub">“Other corrections” are proof corrections that didn’t match a named category.</p>
+        <p class="panel-sub">Categories are estimated from saved corrections. Items flagged as hallucinated are excluded.</p>
+        <p class="panel-sub">Cost estimates use the selected {{ state.activePricingRates().label.split(' (')[0] }} rates.</p>
+      </section>
+    </div>
+
+    <div class="dashboard-panel">
+      <div class="panel-header">
+        <h3>User Activity &amp; Token Telemetry</h3>
+        <span class="panel-sub">Usage for the selected dates. Items ticked are credited to the proof’s uploader. Select a user to view their proofs.</span>
+      </div>
+      <table class="person-table">
+        <thead>
+          <tr>
+            <th>USER</th>
+            <th>ROLE</th>
+            <th>PROOFS</th>
+            <th>TOKENS USED</th>
+            <th>EST. COST</th>
+            <th>ITEMS TICKED</th>
+            <th>LAST ACTIVE</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of state.personLeaderboard(); track row.person) {
+            <tr>
+              <td>
+                <button
+                  type="button"
+                  class="person-proofs-link"
+                  [attr.aria-label]="'View proofs for ' + row.person"
+                  (click)="openUserProofs(row.person)"
+                >{{ row.person }}</button>
+              </td>
+              <td><span class="role-chip">{{ row.role }}</span></td>
+              <td class="person-bar-cell">
+                <span>{{ row.proofs }}</span>
+                <div class="mini-progress-track">
+                  <div class="mini-progress-fill" [style.width.%]="row.barPct"></div>
+                </div>
+              </td>
+              <td>{{ row.tokens | number }}</td>
+              <td><strong>{{ row.estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong></td>
+              <td>{{ row.fixed }}</td>
+              <td>{{ row.lastUpload | date:'MMM d, h:mm a' }}</td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="7" class="empty-state-text">
+                No user telemetry yet. Add users in the <strong>Users &amp; Access</strong> tab.
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <!-- TAB B: USERS & ACCESS MANAGEMENT -->
+  @if (state.dashboardTab() === 'users') {
+    <div class="dashboard-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Create Team User</h3>
+          <span class="panel-sub">Users added here immediately appear in the top-bar user dropdown</span>
+        </div>
+        <span class="debug-badge">Admin Control</span>
+      </div>
+
+      <div class="add-user-bar">
+        <input
+          type="text"
+          class="dev-text-input user-name-input"
+          placeholder="Full name (e.g. Alex Hrytsyuk)"
+          [ngModel]="state.newUserName()"
+          (ngModelChange)="state.newUserName.set($event)"
+          (keyup.enter)="state.addUser()"
+        />
+
+        <div class="custom-combobox role-select-box">
+          <button
+            type="button"
+            class="combobox-trigger-btn"
+            [class.open]="state.openDropdownId() === 'new-user-role'"
+            (click)="toggleDropdown('new-user-role')"
+          >
+            <span class="role-chip">{{ state.newUserRole() }}</span>
+            <span class="combobox-caret">&#9662;</span>
+          </button>
+
+          @if (state.openDropdownId() === 'new-user-role') {
+            <div class="combobox-menu" role="listbox">
+              @for (r of availableRoles; track r) {
+                <button
+                  type="button"
+                  class="combobox-option"
+                  [class.selected]="state.newUserRole() === r"
+                  (click)="pickNewUserRole(r)"
+                >
+                  <span class="option-primary-label">{{ r }}</span>
+                  <span class="role-chip">{{ r }}</span>
+                </button>
+              }
+            </div>
+          }
+        </div>
+
+        <button
+          type="button"
+          class="toolbar-btn primary"
+          [disabled]="!state.isAdmin() || !state.newUserName().trim()"
+          (click)="state.addUser()"
+        >
+          + Add User
+        </button>
+      </div>
+    </div>
+
+    <div class="dashboard-panel">
+      <div class="panel-header">
+        <div>
+          <h3>Registered Users &amp; Access</h3>
+          <span class="panel-sub">Manage roles, suspend dropdown visibility, or remove accounts</span>
+        </div>
+        <span class="panel-sub">{{ state.users().length }} total &middot; {{ state.activeUsers().length }} active</span>
+      </div>
+
+      @if (state.users().length > 0) {
+        <table class="person-table">
+          <thead>
+            <tr>
+              <th>NAME</th>
+              <th>ROLE</th>
+              <th>ACCESS STATUS</th>
+              <th>PROOFS</th>
+              <th>TOKENS (IN / OUT)</th>
+              <th>LAST ACTIVE</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (u of state.users(); track u.id) {
+              <tr [class.user-suspended-row]="!u.active">
+                <td>
+                  <strong>{{ u.name }}</strong>
+                  @if (state.currentUser()?.id === u.id) {
+                    <span class="client-ok-badge" style="margin-left: 0.4rem;">ACTIVE SESSION</span>
+                  }
+                </td>
+                <td>
+                  <div class="custom-combobox role-select-box compact">
+                    <button
+                      type="button"
+                      class="combobox-trigger-btn compact"
+                      [disabled]="!state.isAdmin()"
+                      [class.open]="state.openDropdownId() === 'user-role-' + u.id"
+                      (click)="toggleDropdown('user-role-' + u.id)"
+                    >
+                      <span class="role-chip">{{ u.role }}</span>
+                      <span class="combobox-caret">&#9662;</span>
+                    </button>
+
+                    @if (state.openDropdownId() === 'user-role-' + u.id) {
+                      <div class="combobox-menu" role="listbox">
+                        @for (r of availableRoles; track r) {
+                          <button
+                            type="button"
+                            class="combobox-option"
+                            [class.selected]="u.role === r"
+                            (click)="pickExistingUserRole(u.id, r)"
+                          >
+                            <span class="option-primary-label">{{ r }}</span>
+                            <span class="role-chip">{{ r }}</span>
+                          </button>
+                        }
+                      </div>
+                    }
+                  </div>
+                </td>
+                <td>
+                  <span class="status-badge" [class.done]="u.active" [class.suspended]="!u.active">
+                    {{ u.active ? 'ENABLED' : 'SUSPENDED' }}
+                  </span>
+                </td>
+                <td>{{ u.proofsRun }}</td>
+                <td>{{ u.inputTokens | number }} / {{ u.outputTokens | number }}</td>
+                <td>{{ (u.lastActiveUtc || u.createdAtUtc) | date:'MMM d, y, h:mm a' }}</td>
+                <td style="text-align: right;">
+                  <div class="user-row-actions">
+                    <button
+                      type="button"
+                      class="toolbar-btn"
+                      [disabled]="!state.isAdmin()"
+                      (click)="state.toggleUserAccess(u.id)"
+                    >
+                      {{ u.active ? 'Suspend' : 'Enable' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="toolbar-btn danger"
+                      [disabled]="!state.isAdmin()"
+                      (click)="state.deleteUser(u.id)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else {
+        <p class="empty-state-text">
+          No users configured yet. Add your first team member above to populate the user selector dropdown.
+        </p>
+      }
+    </div>
+  }
+
+  <!-- TAB C: DEVELOPER SETTINGS, PRICING MODEL & DAILY LIMITERS -->
+  @if (state.dashboardTab() === 'dev' && state.isAdmin()) {
+    <div class="dashboard-panel dev-settings-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>Developer Settings &amp; Usage Limiters</h3>
+          <span class="panel-sub">Configure ingestion pipeline mode, cost rates, batch/daily token caps, and stall thresholds</span>
+        </div>
+        <span class="debug-badge">Admin / Dev</span>
+      </div>
+
+      <div class="dev-settings-grid">
+        <div class="dev-setting-card featured">
+          <div class="dev-setting-info">
+            <div class="dev-setting-title-row">
+              <strong>Ingestion Engine Mode</strong>
+              <span class="mode-status-tag" [class.experimental]="state.pipelinePhase() === 2">
+                {{ state.pipelinePhase() === 2 ? 'Experimental (Phase 2)' : 'Standard (Phase 1)' }}
+              </span>
+            </div>
+            <p>
+              Switch between sending the full raw PDF directly to Claude (Phase 1) or using local PdfPig text extraction + rendered page images (Phase 2) to reduce token cost.
+            </p>
+          </div>
+
+          <div class="segmented-toggle" role="group" aria-label="Ingestion Engine Mode">
+            <button
+              type="button"
+              class="seg-btn"
+              [class.active]="state.pipelinePhase() === 1"
+              (click)="state.setPipelinePhase(1)"
+            >
+              Standard PDF
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              [class.active]="state.pipelinePhase() === 2"
+              (click)="state.setPipelinePhase(2)"
+            >
+              High-Performance (Token Saver)
+            </button>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Claude Pricing Model (Cost Estimator)</strong>
+            <p>Select which Anthropic token rate card is used to calculate estimated USD spend on the Analytics dashboard.</p>
+          </div>
+          <div class="segmented-toggle" role="group" aria-label="Claude Pricing Model">
+            <button
+              type="button"
+              class="seg-btn"
+              [class.active]="state.modelPricingTier() === 'haiku-4.5'"
+              (click)="state.setModelPricingTier('haiku-4.5')"
+            >
+              Haiku
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              [class.active]="state.modelPricingTier() === 'sonnet-4.6'"
+              (click)="state.setModelPricingTier('sonnet-4.6')"
+            >
+              Sonnet
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              [class.active]="state.modelPricingTier() === 'opus-4.6'"
+              (click)="state.setModelPricingTier('opus-4.6')"
+            >
+              Opus
+            </button>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Max PDFs per Batch Queue</strong>
+            <p>Limit how many PDFs non-Admin users can queue simultaneously to prevent API/server overload (0 = unlimited).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              max="50"
+              class="dev-text-input"
+              style="width: 100px;"
+              [ngModel]="state.maxPdfsPerBatch()"
+              (ngModelChange)="state.updateMaxPdfsPerBatch($event)"
+            />
+            <span class="panel-sub">PDFs</span>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Max PDF File Size</strong>
+            <p>Maximum allowed PDF upload size in megabytes (0 = unlimited).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              max="500"
+              class="dev-text-input"
+              style="width: 100px;"
+              [ngModel]="state.pdfSizeMaxMb()"
+              (ngModelChange)="state.updatePdfSizeMaxMb($event)"
+            />
+            <span class="panel-sub">MB (0 = unlimited)</span>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Max PDF Page Count</strong>
+            <p>Maximum allowed pages per PDF proof (0 = unlimited).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              max="1000"
+              class="dev-text-input"
+              style="width: 100px;"
+              [ngModel]="state.pageCountMax()"
+              (ngModelChange)="state.updatePageCountMax($event)"
+            />
+            <span class="panel-sub">pages (0 = unlimited)</span>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Daily Claude Token Cap per User</strong>
+            <p>Prevent any single non-Admin user from exceeding this daily token allowance (resets at midnight, 0 = unlimited).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              step="10000"
+              class="dev-text-input"
+              style="width: 130px;"
+              [ngModel]="state.maxTokensPerUser()"
+              (ngModelChange)="state.updateMaxTokensPerUser($event)"
+            />
+            <span class="panel-sub">tokens / day</span>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Stalled Queue Job Threshold</strong>
+            <p>Flag active or waiting queue jobs as STALLED if they remain unfinished longer than this many minutes (0 = disabled).</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="number"
+              min="0"
+              max="120"
+              class="dev-text-input"
+              style="width: 100px;"
+              [ngModel]="state.stalledThresholdMinutes()"
+              (ngModelChange)="state.updateStalledThresholdMinutes($event)"
+            />
+            <span class="panel-sub">minutes</span>
+          </div>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Developer / Raw JSON Drawer</strong>
+            <p>Show the collapsible raw Claude API response payload at the bottom of corrections sheets.</p>
+          </div>
+          <label class="switch-control">
+            <input
+              type="checkbox"
+              [checked]="state.enableRawDrawer()"
+              (change)="state.toggleRawDrawerSetting()"
+            />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Auto-check "Client" on Confirmation Items</strong>
+            <p>Automatically tick the blue CLIENT checkbox when Claude flags an item as needing client approval.</p>
+          </div>
+          <label class="switch-control">
+            <input
+              type="checkbox"
+              [checked]="state.autoFlagClientConfirm()"
+              (change)="state.toggleAutoFlagClient()"
+            />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="dev-setting-card">
+          <div class="dev-setting-info">
+            <strong>Backend API Endpoint</strong>
+            <p>Target .NET Kestrel server URL for proof runs and history sync.</p>
+          </div>
+          <div class="dev-endpoint-controls">
+            <input
+              type="text"
+              class="dev-text-input"
+              [ngModel]="state.apiEndpoint()"
+              (ngModelChange)="state.updateApiEndpoint($event)"
+            />
+            <button type="button" class="toolbar-btn danger" (click)="state.resetLocalDevSettings()">
+              Reset Defaults
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- TAB D: ADMIN CHANGELOG EDITOR & GIT IMPORTER -->
+  @if (state.dashboardTab() === 'changelog' && state.isAdmin()) {
+    <div class="dashboard-panel" animate.enter="proof-item-enter">
+      <div class="panel-header">
+        <div>
+          <h3>{{ state.editingChangelogId() ? 'Edit Release Note' : 'Publish New Release Note' }}</h3>
+          <span class="panel-sub">Published updates automatically pop up once for every team member on next login</span>
+        </div>
+        <span class="debug-badge">Admin Release Manager</span>
+      </div>
+
+      <div class="changelog-editor-grid">
+        <div class="changelog-form-row">
+          <input
+            type="text"
+            class="dev-text-input"
+            style="width: 145px;"
+            placeholder="Version (e.g. v1.1.0)"
+            [ngModel]="state.changelogVersionInput()"
+            (ngModelChange)="state.changelogVersionInput.set($event)"
+          />
+          <input
+            type="text"
+            class="dev-text-input"
+            style="flex: 1; min-width: 220px;"
+            placeholder="Release headline (e.g. Daily Token Caps & Desktop Alerts)"
+            [ngModel]="state.changelogTitleInput()"
+            (ngModelChange)="state.changelogTitleInput.set($event)"
+          />
+          <select
+            class="dev-text-input"
+            style="width: 155px;"
+            [ngModel]="state.changelogCategoryInput()"
+            (ngModelChange)="state.changelogCategoryInput.set($event)"
+          >
+            @for (cat of changelogCategories; track cat) {
+              <option [value]="cat">{{ cat }}</option>
+            }
+          </select>
+        </div>
+
+        <textarea
+          class="changelog-textarea"
+          rows="5"
+          placeholder="- Bullet point 1&#10;- Bullet point 2"
+          [ngModel]="state.changelogNotesInput()"
+          (ngModelChange)="state.changelogNotesInput.set($event)"
+        ></textarea>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <button type="button" class="toolbar-btn" (click)="state.loadGitCommitsForDraft()">
+            &#8635; Refresh Recent Git Commits
+          </button>
+          <div style="display: flex; gap: 0.5rem;">
+            @if (state.editingChangelogId()) {
+              <button type="button" class="toolbar-btn" (click)="state.resetChangelogForm()">Cancel Edit</button>
+            }
+            <button
+              type="button"
+              class="toolbar-btn primary"
+              [disabled]="!state.changelogTitleInput().trim() || !state.changelogNotesInput().trim()"
+              (click)="state.saveChangelogEntry()"
+            >
+              {{ state.editingChangelogId() ? 'Save Changes' : 'Publish Update' }}
+            </button>
+          </div>
+        </div>
+
+        @if (state.gitCommits().length > 0) {
+          <div class="git-commits-drawer">
+            <span class="search-field-label">Click a recent Git commit to append to notes:</span>
+            <div class="git-commits-list">
+              @for (c of state.gitCommits(); track c.hash) {
+                <button type="button" class="git-commit-chip" (click)="appendRichGitCommit(c)">
+                  <code>{{ c.hash }}</code> {{ c.subject }} <span class="panel-sub">({{ c.date }})</span>
+                </button>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+
+    <div class="dashboard-panel">
+      <div class="panel-header">
+        <h3>Published Release History</h3>
+        <span class="panel-sub">Stored in menuchecker.CHANGELOG</span>
+      </div>
+
+      <div class="changelog-feed">
+        @for (entry of state.changelogEntries(); track entry.id) {
+          <div class="changelog-entry-card">
+            <div class="changelog-entry-top">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <span class="role-chip">{{ entry.versionTag }}</span>
+                <span class="mode-status-tag">{{ entry.category }}</span>
+                <strong>{{ entry.title }}</strong>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.45rem;">
+                <span class="panel-sub">{{ entry.createdAtUtc | date:'MMM d, y' }} &middot; {{ entry.createdBy }}</span>
+                <button type="button" class="toolbar-btn" (click)="state.startEditChangelog(entry)">Edit</button>
+                <button type="button" class="toolbar-btn danger" (click)="state.deleteChangelogEntry(entry.id)">Delete</button>
+              </div>
+            </div>
+            <div class="md-rendered-notes" [innerHTML]="renderChangelogMarkdown(entry.summaryNotes)"></div>
+          </div>
+        } @empty {
+          <p class="empty-state-text">No release notes published yet.</p>
+        }
+      </div>
+    </div>
+  }
+</section>

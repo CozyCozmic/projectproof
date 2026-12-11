@@ -139,5 +139,91 @@ public static class UserEndpoints
             return Results.Ok(runs.Select(HelperMethods.MapProofSummary));
         });
 
+        // User-scoped telemetry + company token totals for the User Dashboard
+        app.MapGet("/api/users/{id:int}/telemetry", async (int id, DateTime? from, DateTime? to, AppDbContext db) =>
+        {
+            var userExists = await db.AppUsers.AsNoTracking().AnyAsync(u => u.UserId == id);
+            if (!userExists) return Results.NotFound();
+
+            var allRunsQuery = db.ProofRuns.AsNoTracking().AsQueryable();
+            if (from.HasValue) allRunsQuery = allRunsQuery.Where(r => r.CreatedAtUtc >= from.Value);
+            if (to.HasValue) allRunsQuery = allRunsQuery.Where(r => r.CreatedAtUtc <= to.Value);
+
+            var companyTotals = await allRunsQuery
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    proofsCount = g.Count(),
+                    inputTokens = g.Sum(r => (long)(r.InputTokens ?? 0)),
+                    outputTokens = g.Sum(r => (long)(r.OutputTokens ?? 0)),
+                })
+                .FirstOrDefaultAsync();
+
+            var userRuns = await allRunsQuery
+                .Where(r => r.SubmittingUserId == id)
+                .Include(r => r.ProofItems)
+                .OrderBy(r => r.CreatedAtUtc)
+                .ToListAsync();
+
+            long userInputTokens = userRuns.Sum(r => (long)(r.InputTokens ?? 0));
+            long userOutputTokens = userRuns.Sum(r => (long)(r.OutputTokens ?? 0));
+            long userTotalTokens = userInputTokens + userOutputTokens;
+
+            long companyInputTokens = companyTotals?.inputTokens ?? 0;
+            long companyOutputTokens = companyTotals?.outputTokens ?? 0;
+            long companyTotalTokens = companyInputTokens + companyOutputTokens;
+
+            var reviewItems = userRuns
+                .SelectMany(r => r.ProofItems)
+                .Where(i => i.Section is "mustFix" or "consistency")
+                .ToList();
+
+            int totalItems = reviewItems.Count;
+            int fixedItems = reviewItems.Count(i => i.IsDone);
+            int mustFixCount = reviewItems.Count(i => i.Section == "mustFix");
+            int consistencyCount = reviewItems.Count(i => i.Section == "consistency");
+            int sendToClientCount = reviewItems.Count(i => i.IsSentToClient);
+            int hallucinatedCount = reviewItems.Count(i => i.IsHallucinated);
+
+            double fixCompletionPct = totalItems > 0 ? Math.Round((fixedItems * 100.0) / totalItems, 1) : 0;
+            double tokenSharePct = companyTotalTokens > 0 ? Math.Round((userTotalTokens * 100.0) / companyTotalTokens, 1) : 0;
+
+            var dailyActivity = userRuns
+                .GroupBy(r => HelperMethods.AsUtc(r.CreatedAtUtc).ToString("yyyy-MM-dd"))
+                .OrderBy(g => g.Key)
+                .Select(g => new
+                {
+                    day = g.Key,
+                    proofsCount = g.Count(),
+                    tokensUsed = g.Sum(r => (long)(r.InputTokens ?? 0) + (long)(r.OutputTokens ?? 0)),
+                    mustFixCount = g.SelectMany(r => r.ProofItems).Count(i => i.Section == "mustFix"),
+                    consistencyCount = g.SelectMany(r => r.ProofItems).Count(i => i.Section == "consistency"),
+                    sendToClientCount = g.SelectMany(r => r.ProofItems).Count(i => (i.Section is "mustFix" or "consistency") && i.IsSentToClient),
+                })
+                .ToList();
+
+            return Results.Ok(new
+            {
+                userId = id.ToString(),
+                userProofsCount = userRuns.Count,
+                companyProofsCount = companyTotals?.proofsCount ?? 0,
+                userTotalItems = totalItems,
+                userFixedItems = fixedItems,
+                userFixCompletionPct = fixCompletionPct,
+                userInputTokens,
+                userOutputTokens,
+                userTotalTokens,
+                companyInputTokens,
+                companyOutputTokens,
+                companyTotalTokens,
+                userTokenSharePct = tokenSharePct,
+                mustFixCount,
+                consistencyCount,
+                sendToClientCount,
+                hallucinatedCount,
+                dailyActivity
+            });
+        });
+
     }
 }

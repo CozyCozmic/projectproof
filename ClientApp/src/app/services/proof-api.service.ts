@@ -23,6 +23,7 @@ import {
   ReassignProofOwnerRequest,
   UserRole,
   UserSettingsPayload,
+  UserTelemetrySummary,
 } from '../models/api-contracts';
 
 @Injectable({ providedIn: 'root' })
@@ -224,8 +225,16 @@ export class ProofApiService {
     return this.http.get<UserSettingsPayload>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`);
   }
 
-  /** PUT /api/users/{id}/settings â€” Saves per-user settings to USER_SETTINGS. */
+  /** PUT /api/users/{id}/settings — Saves per-user settings to USER_SETTINGS. */
   saveUserSettings(apiEndpoint: string, userId: string, payload: UserSettingsPayload): Observable<void> {
     return this.http.put<void>(`${this.base(apiEndpoint)}/api/users/${userId}/settings`, payload);
+  }
+
+  /** GET /api/users/{id}/telemetry — Loads user-scoped metrics and company token totals. */
+  getUserTelemetry(apiEndpoint: string, userId: string, from?: string, to?: string): Observable<UserTelemetrySummary> {
+    let params = new HttpParams();
+    if (from) params = params.set('from', from);
+    if (to) params = params.set('to', to);
+    return this.http.get<UserTelemetrySummary>(`${this.base(apiEndpoint)}/api/users/${encodeURIComponent(userId)}/telemetry`, { params });
   }
 }

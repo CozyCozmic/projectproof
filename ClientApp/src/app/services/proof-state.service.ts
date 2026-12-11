@@ -11,6 +11,7 @@
  */
 
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { finalize, firstValueFrom, lastValueFrom, map, Subscription } from 'rxjs';
 import { ProofApiService } from './proof-api.service';
 import { ProofSyncService } from './proof-sync.service';
@@ -31,6 +32,7 @@ import {
   ReviewItem,
   UserRole,
   UserSettingsPayload,
+  UserTelemetrySummary,
 } from '../models/api-contracts';
 
 export type HistorySort = 'newest' | 'completion-asc' | 'completion-desc' | 'remaining-desc' | 'remaining-asc';
@@ -74,18 +76,38 @@ export function completionBadge(proof: ProofSummary): 'done' | 'completion-low' 
 @Injectable({ providedIn: 'root' })
 export class ProofStateService {
   private api = inject(ProofApiService);
+  private router = inject(Router, { optional: true });
 
   private sync = inject(ProofSyncService);
   private syncSubs = new Subscription();
+  private telemetryLoad = new Subscription();
 
   // ==========================================================================
   // 1. NAVIGATION & VIEW STATE
   // ==========================================================================
-  activeView = signal<'workspace' | 'queue' | 'dashboard'>('workspace');
+  activeView = signal<'home' | 'workspace' | 'queue' | 'dashboard'>('home');
   sidebarCollapsed = signal<boolean>(false);
   dashboardTab = signal<DashboardTab>('analytics');
   selectedMode = signal<ProofMode>('standard');
   activeFilter = signal<IssueFilter>('all');
+  openDropdownId = signal<string | null>(null);
+  uploadModalOpen = signal<boolean>(false);
+  shortcutsModalOpen = signal<boolean>(false);
+  private readonly reducedMotionQuery = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined;
+  readonly prefersReducedMotion = signal(this.reducedMotionQuery?.matches ?? false);
+  private readonly motionPreference = signal(localStorage.getItem('pd_animations_enabled') !== 'false');
+  readonly animationsEnabled = computed(() => this.motionPreference() && !this.prefersReducedMotion());
+
+  setAnimationsEnabled(enabled: boolean): void {
+    this.motionPreference.set(enabled);
+    localStorage.setItem('pd_animations_enabled', String(enabled));
+  }
+
+  constructor() {
+    this.reducedMotionQuery?.addEventListener('change', (event: MediaQueryListEvent) => {
+      this.prefersReducedMotion.set(event.matches);
+    });
+  }
 
   // ==========================================================================
   // 2. USER REGISTRY & ROLE-BASED ACCESS SIGNALS
@@ -144,7 +166,7 @@ export class ProofStateService {
   });
   readonly statusMessage = computed(() => {
     const job = this.workspaceJob();
-    return job ? `${job.stageLabel} — ${job.fileName}` : this.proofLoading()?.message ?? '';
+    return job ? `${job.stageLabel}: ${job.fileName}` : this.proofLoading()?.message ?? '';
   });
   limitWarning = signal<string | null>(null);
   actionError = signal('');
@@ -468,6 +490,112 @@ export class ProofStateService {
     return val === u.name || val === u.id || val === u.email;
   }
 
+  isCurrentUserProof(proof: ProofSummary): boolean {
+    const u = this.currentUser();
+    if (!u) return false;
+    if (proof.submittingUserId) {
+      return proof.submittingUserId === u.id;
+    }
+    return this.matchesCurrentUser(proof.createdByUser);
+  }
+
+  userTelemetry = signal<UserTelemetrySummary | null>(null);
+  userTelemetryRange = signal<'7d' | '30d' | 'all'>('30d');
+
+  myProofs = computed(() => {
+    const u = this.currentUser();
+    if (!u) return [];
+    return this.proofHistory()
+      .filter((p) => this.isCurrentUserProof(p))
+      .sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc));
+  });
+
+  myDashboardStats = computed(() => {
+    const u = this.currentUser();
+    const myList = this.myProofs();
+    const allList = this.proofHistory();
+    const server = this.userTelemetry();
+    const matchesServer = !!u && server?.userId === u.id;
+
+    const proofsCount = myList.length > 0 ? myList.length : (matchesServer ? server.userProofsCount : 0);
+    const totalItems = myList.length > 0
+      ? myList.reduce((sum, p) => sum + (p.totalCount ?? 0), 0)
+      : (matchesServer ? server.userTotalItems : 0);
+    const fixedItems = myList.length > 0
+      ? myList.reduce((sum, p) => sum + (p.fixedCount ?? 0), 0)
+      : (matchesServer ? server.userFixedItems : 0);
+    const fixCompletionPct = totalItems > 0
+      ? Math.round((fixedItems / totalItems) * 100)
+      : (matchesServer ? Math.round(server.userFixCompletionPct) : 0);
+
+    const userTokensFromHistory = myList.reduce((sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0), 0);
+    const companyTokensFromHistory = allList.reduce((sum, p) => sum + (p.inputTokens ?? 0) + (p.outputTokens ?? 0), 0);
+
+    const userTokens = myList.length > 0 || !matchesServer ? userTokensFromHistory : server.userTotalTokens;
+    const companyTokens = companyTokensFromHistory > 0 || !matchesServer ? companyTokensFromHistory : server.companyTotalTokens;
+    const tokenSharePct = companyTokens > 0
+      ? Number(((userTokens * 100) / companyTokens).toFixed(1))
+      : (matchesServer ? server.userTokenSharePct : 0);
+
+    const hasSectionCounts = myList.some((p) => p.mustFixCount !== undefined || p.consistencyCount !== undefined);
+    const mustFixCount = hasSectionCounts
+      ? myList.reduce((sum, p) => sum + (p.mustFixCount ?? 0), 0)
+      : (matchesServer ? server.mustFixCount : 0);
+    const consistencyCount = hasSectionCounts
+      ? myList.reduce((sum, p) => sum + (p.consistencyCount ?? 0), 0)
+      : (matchesServer ? server.consistencyCount : 0);
+    const sendToClientCount = myList.length > 0
+      ? myList.reduce((sum, p) => sum + (p.clientEscalationCount ?? 0), 0)
+      : (matchesServer ? server.sendToClientCount : 0);
+    const hallucinatedCount = myList.length > 0
+      ? myList.reduce((sum, p) => sum + (p.hallucinatedCount ?? 0), 0)
+      : (matchesServer ? server.hallucinatedCount : 0);
+
+    const range = this.userTelemetryRange();
+    let cutoffDay = '';
+    if (range !== 'all') {
+      const today = this.dashboardCalendarDay(new Date(this.queueNow()));
+      const d = new Date(`${today}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - (range === '7d' ? 6 : 29));
+      cutoffDay = d.toISOString().slice(0, 10);
+    }
+
+    const dailyMap = new Map<string, { day: string; proofsCount: number; tokensUsed: number }>();
+    if (myList.length > 0) {
+      for (const p of myList) {
+        const day = this.dashboardCalendarDay(new Date(p.createdAtUtc));
+        if (!day || (cutoffDay && day < cutoffDay)) continue;
+        const prev = dailyMap.get(day) ?? { day, proofsCount: 0, tokensUsed: 0 };
+        prev.proofsCount += 1;
+        prev.tokensUsed += (p.inputTokens ?? 0) + (p.outputTokens ?? 0);
+        dailyMap.set(day, prev);
+      }
+    } else if (matchesServer && server.dailyActivity.length > 0) {
+      for (const pt of server.dailyActivity) {
+        if (cutoffDay && pt.day < cutoffDay) continue;
+        dailyMap.set(pt.day, { day: pt.day, proofsCount: pt.proofsCount, tokensUsed: pt.tokensUsed });
+      }
+    }
+
+    const dailyActivity = [...dailyMap.values()].sort((a, b) => a.day.localeCompare(b.day));
+
+    return {
+      proofsCount,
+      companyProofsCount: allList.length > 0 ? allList.length : (matchesServer ? server.companyProofsCount : 0),
+      totalItems,
+      fixedItems,
+      fixCompletionPct,
+      userTokens,
+      companyTokens,
+      tokenSharePct,
+      mustFixCount,
+      consistencyCount,
+      sendToClientCount,
+      hallucinatedCount,
+      dailyActivity,
+    };
+  });
+
   private searchHistory(restrictToSelf: boolean, userFilter = ''): ProofSummary[] {
     const q = this.searchQuery().trim().toLowerCase();
     const needsFixes = this.historyNeedsFixes();
@@ -760,6 +888,7 @@ export class ProofStateService {
   }
 
   destroy(): void {
+    this.telemetryLoad.unsubscribe();
     this.userSettingsLoad.unsubscribe();
     this.userSettingsSave.unsubscribe();
     this.proofLoad.unsubscribe();
@@ -831,6 +960,7 @@ export class ProofStateService {
     this.syncSubs.add(
       this.sync.proofCompleted$.subscribe((evt) => {
         this.loadHistory();
+        this.loadUserTelemetry();
         this.fetchBackendQueue();
         this.notifyJobCompleted(evt.projectName || evt.clientName || 'Proof', evt.jobNumber);
       })
@@ -845,6 +975,7 @@ export class ProofStateService {
       this.sync.analyticsUpdated$.subscribe(() => {
         if (!this.analyticsLiveSync()) return;
         this.loadHistory();
+        this.loadUserTelemetry();
       })
     );
     void this.sync.connect(this.apiEndpoint());
@@ -908,7 +1039,7 @@ export class ProofStateService {
     this.userSettingsSave.unsubscribe();
     const targetId = this.currentUser()?.id;
     const key = this.userSettingsKey();
-    if (!targetId || !key) return;
+    if (!targetId || !key || typeof this.api.getUserSettings !== 'function') return;
 
     this.userSettingsReady.set(false);
     this.userSettingsError.set('');
@@ -997,12 +1128,35 @@ export class ProofStateService {
           localStorage.removeItem('pd_active_user_id');
         }
         if (!this.userSettingsReady()) this.loadUserSettings();
+        this.loadUserTelemetry();
       },
       error: (err) => {
         console.error('Failed to load users from backend:', err);
         this.users.set([]);
       },
     });
+  }
+
+  loadUserTelemetry(userId = this.currentUser()?.id): void {
+    this.telemetryLoad.unsubscribe();
+    this.telemetryLoad = new Subscription();
+    if (!userId || typeof this.api.getUserTelemetry !== 'function') {
+      if (!userId) this.userTelemetry.set(null);
+      return;
+    }
+    const endpoint = this.apiEndpoint();
+    this.telemetryLoad.add(
+      this.api.getUserTelemetry(endpoint, userId).subscribe({
+        next: (summary) => {
+          if (this.apiEndpoint() === endpoint && this.currentUser()?.id === userId) {
+            this.userTelemetry.set(summary);
+          }
+        },
+        error: () => {
+          // Keep reactive history-derived stats if telemetry endpoint is unavailable.
+        },
+      })
+    );
   }
 
   selectUser(userId: string): void {
@@ -1013,10 +1167,11 @@ export class ProofStateService {
     if (profileChanged) {
       this.closeUserSettings();
       this.loadUserSettings();
+      this.loadUserTelemetry(userId);
     }
 
     if (!this.canViewDashboard() && this.activeView() === 'dashboard') {
-      this.activeView.set('workspace');
+      this.setView('home');
     }
 
     // Pop up release notes once if the newly selected user hasn't seen the latest version
@@ -1214,19 +1369,54 @@ export class ProofStateService {
     this.sidebarCollapsed.update((v) => !v);
   }
 
-  setView(view: 'workspace' | 'queue' | 'dashboard'): void {
+  setView(view: 'home' | 'workspace' | 'queue' | 'dashboard', navigate = true): void {
     if (view === 'dashboard' && !this.canViewDashboard()) {
-      this.activeView.set('workspace');
+      this.setView('home', navigate);
       return;
     }
     if (view === 'workspace' && this.activeView() !== view) this.checkOpenProofStillExists();
     this.activeView.set(view);
-    if (view === 'dashboard') {
-      this.loadHistory();
+    if (navigate && this.router && this.router.config.length > 0) {
+      const targetUrl =
+        view === 'home'
+          ? '/'
+          : view === 'workspace'
+            ? (this.activeProofId() ? `/proof-desk/${this.activeProofId()}` : '/proof-desk')
+            : view === 'queue'
+              ? '/proof-queue'
+              : '/admin';
+      if (this.router.url !== targetUrl) {
+        void this.router.navigateByUrl(targetUrl);
+      }
     }
-    if (view === 'queue' || view === 'dashboard') {
+    if (view === 'home' || view === 'dashboard') {
+      this.loadHistory();
+      this.loadUserTelemetry();
+    }
+    if (view === 'queue' || view === 'dashboard' || view === 'home') {
       this.fetchBackendQueue();
     }
+  }
+
+  syncViewFromUrl(url: string): void {
+    const path = (url || '/').split('?')[0];
+    if (path.startsWith('/admin')) {
+      if (!this.canViewDashboard()) {
+        this.setView('home');
+        return;
+      }
+      this.activeView.set('dashboard');
+      return;
+    }
+    if (path.startsWith('/proof-queue')) {
+      this.activeView.set('queue');
+      return;
+    }
+    if (path.startsWith('/proof-desk')) {
+      this.activeView.set('workspace');
+      return;
+    }
+    this.activeView.set('home');
   }
 
   setMode(mode: ProofMode): void {
@@ -1350,9 +1540,15 @@ export class ProofStateService {
     }
     if (watched.size !== pending.size) this.pendingWatchQueueIds.set(watched);
     if (completed?.proofId) {
-      if (!this.workspaceJob()) this.activeView.set('workspace');
+      if (!this.workspaceJob()) {
+        this.activeView.set('workspace');
+        if (this.router && this.router.config.length > 0) {
+          void this.router.navigate(['/proof-desk', completed.proofId]);
+        }
+      }
       this.loadWorkspaceProof(completed.proofId, `Ready — loading ${completed.projectName || completed.fileName}…`, '', true);
       this.loadHistory();
+      this.loadUserTelemetry();
       this.loadUsersFromBackend();
     }
   }
@@ -1447,7 +1643,7 @@ export class ProofStateService {
     this.activeFilter.set('all');
 
     if (files.length > 1) {
-      this.activeView.set('queue');
+      this.setView('queue');
     }
 
     files.forEach((file, idx) => {
@@ -1558,6 +1754,7 @@ export class ProofStateService {
         this.proofHistory.set(list);
         this.syncHistoryIntoQueueLibrary(list);
         this.lastAnalyticsRefreshUtc.set(new Date().toISOString());
+        this.loadUserTelemetry();
       },
       error: (err) => {
         console.error('Failed to load proof history from MySQL:', err);
@@ -1702,12 +1899,29 @@ export class ProofStateService {
   }
 
   selectHistoryItem(item: ProofSummary): void {
+    this.activeView.set('workspace');
+    if (this.router && this.router.config.length > 0 && this.router.url !== `/proof-desk/${item.id}`) {
+      void this.router.navigate(['/proof-desk', item.id]);
+    }
     this.loadWorkspaceProof(item.id, `Loading saved proof — ${item.projectName || `Job #${item.jobNumber}`}…`, item.createdAtUtc);
   }
 
   openRecentProof(proof: RecentProof): void {
+    this.activeView.set('workspace');
+    if (this.router && this.router.config.length > 0 && this.router.url !== `/proof-desk/${proof.id}`) {
+      void this.router.navigate(['/proof-desk', proof.id]);
+    }
     if (this.activeProofId() === proof.id && !this.proofLoading()) return;
     this.loadWorkspaceProof(proof.id, `Loading saved proof — ${proof.title}…`);
+  }
+
+  openProofById(proofId: string): void {
+    if (!proofId) return;
+    if (this.activeProofId() === proofId && this.proofResult() && !this.proofLoading()) return;
+    if (this.proofLoading()?.id === proofId) return;
+    const summary = this.proofHistory().find((p) => p.id === proofId);
+    const label = summary ? (summary.projectName || `Job #${summary.jobNumber}`) : `Proof #${proofId}`;
+    this.loadWorkspaceProof(proofId, `Loading saved proof — ${label}…`, summary?.createdAtUtc ?? '');
   }
 
   private saveRecentProofs(proofs: RecentProof[]): void {
@@ -1745,6 +1959,9 @@ export class ProofStateService {
     this.pendingWatchQueueIds.set(new Set());
     this.cancelProofLoad();
     this.resetSheet();
+    if (this.router && this.router.config.length > 0 && this.router.url.startsWith('/proof-desk/')) {
+      void this.router.navigate(['/proof-desk']);
+    }
   }
 
   private cancelProofLoad(): void {

@@ -1,0 +1,529 @@
+<!-- PURPOSE: Queue/History route (/proof-queue) with active worker stepper, stall detection, bulk history management, and Admin Job Settings modal. -->
+<section class="queue-screen" animate.enter="proof-page-enter">
+  <div class="dashboard-toolbar">
+    <div class="range-pills">
+      <button
+        type="button"
+        class="range-pill"
+        data-tooltip="Show active and failed queue jobs. Saved proofs are listed in History."
+        [class.active]="state.queueFilterStatus() === 'all'"
+        (click)="state.queueFilterStatus.set('all')"
+      >
+        All Jobs ({{ state.queueJobs().length }})
+      </button>
+      <button
+        type="button"
+        class="range-pill"
+        data-tooltip="Show jobs waiting for or running on the worker."
+        [class.active]="state.queueFilterStatus() === 'active'"
+        (click)="state.queueFilterStatus.set('active')"
+      >
+        In Progress ({{ state.activeQueueCount() }})
+      </button>
+      <button
+        type="button"
+        class="range-pill"
+        data-tooltip="Show completed jobs retained in the worker queue."
+        [class.active]="state.queueFilterStatus() === 'completed'"
+        (click)="state.queueFilterStatus.set('completed')"
+      >
+        Completed
+      </button>
+      <button
+        type="button"
+        class="range-pill"
+        data-tooltip="Show failed jobs that may need a retry."
+        [class.active]="state.queueFilterStatus() === 'failed'"
+        (click)="state.queueFilterStatus.set('failed')"
+      >
+        Failed
+      </button>
+    </div>
+
+    <div class="date-controls">
+      <!-- Searchable Queue User Filter Combobox -->
+      <div class="custom-combobox queue-user-box">
+        <div class="combobox-input-wrap" [class.open]="state.openDropdownId() === 'queue-user'">
+          <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            class="combobox-input"
+            aria-label="Filter queue by user"
+            data-tooltip="Filter the worker queue by the job’s submitter."
+            [placeholder]="selectedQueueFilterDisplay()"
+            [ngModel]="queueUserSearchQuery()"
+            (ngModelChange)="onQueueUserSearch($event)"
+            (focus)="openDropdown('queue-user')"
+            (keydown)="onQueueUserKeydown($event)"
+          />
+          <button
+            type="button"
+            class="combobox-caret-btn"
+            tabindex="-1"
+            aria-label="Toggle user filter list"
+            (click)="toggleDropdown('queue-user')"
+          >
+            &#9662;
+          </button>
+        </div>
+
+        @if (state.openDropdownId() === 'queue-user') {
+          <div class="combobox-menu" role="listbox">
+            @for (opt of filteredQueueFilterOptions(); track opt.value) {
+              <button
+                type="button"
+                class="combobox-option"
+                [class.selected]="state.queueFilterUser() === opt.value"
+                [class.highlighted]="highlightedQueueUserIdx() === $index"
+                (mouseenter)="highlightedQueueUserIdx.set($index)"
+                (click)="pickQueueFilterUser(opt.value)"
+              >
+                <span class="option-primary-label">{{ opt.label }}</span>
+                <span class="role-chip" [class.removed-chip]="opt.removed">{{ opt.roleTag }}</span>
+              </button>
+            } @empty {
+              <div class="combobox-empty">No user matches "{{ queueUserSearchQuery() }}"</div>
+            }
+          </div>
+        }
+      </div>
+
+      <input
+        type="text"
+        id="search"
+        class="dev-text-input"
+        aria-label="Search queue and history"
+        data-tooltip="Search for a job by file, job number, or client."
+        placeholder="Filter file, job #, client..."
+        [ngModel]="state.searchQuery()"
+        (ngModelChange)="state.searchQuery.set($event)"
+      />
+      <button type="button" class="toolbar-btn" data-tooltip="Fetch the latest job status from the server." (click)="state.fetchBackendQueue()">
+        Refresh Queue
+      </button>
+      @if (state.isAdmin()) {
+        <button
+          type="button"
+          class="toolbar-btn danger"
+          data-tooltip="Admin: halt and remove queued and active jobs."
+          (click)="clearAllQueueJobs()"
+        >
+          Clear Queue
+        </button>
+      }
+      <button type="button" class="toolbar-btn primary" data-tooltip="Open the Workbench." (click)="state.setView('workspace')">
+        &larr; Workbench
+      </button>
+    </div>
+  </div>
+
+  <div class="queue-section-block">
+    <div class="queue-section-header">
+      <h3>{{ state.queueFilterStatus() === 'completed' ? 'Completed Queue Jobs' : 'Active Queue' }} ({{ state.activeQueueJobs().length }})</h3>
+    </div>
+    <div class="queue-cards-list" [appReorderMotion]="state.animationsEnabled()">
+      @for (job of state.activeQueueJobs(); track job.id) {
+        <div
+          class="toptal-queue-card"
+          data-motion-item
+          animate.enter="proof-item-enter"
+          [class.failed-card]="job.status === 'failed' || state.getJobStalledMinutes(job) !== null"
+        >
+          <div class="queue-card-top">
+            <div>
+              <div class="queue-title-row">
+                <strong>{{ job.projectName || job.fileName }}</strong>
+                @if (job.jobNumber) {
+                  <span class="role-chip">Job #{{ job.jobNumber }}</span>
+                }
+                <span class="mode-status-tag">{{ job.mode }}</span>
+                @if (job.fileSizeMb && job.fileSizeMb !== '') {
+                  <span class="file-size-badge">{{ job.fileSizeMb }} MB</span>
+                }
+                @if (state.getJobStalledMinutes(job); as stalledMins) {
+                  <span class="status-badge suspended" title="Job has been in queue without completing past threshold">
+                    STALLED ({{ stalledMins }}m)
+                  </span>
+                } @else if (['queued', 'splitting', 'analyzing'].includes(job.status)) {
+                  <span class="status-badge done" title="Actively queued / within healthy runtime window">
+                    ACTIVE ({{ state.getJobElapsedLabel(job) }})
+                  </span>
+                }
+                @if (state.isRemovedOrInactiveUser(job.submittedBy)) {
+                  <span class="status-badge suspended" title="Original user was removed or suspended">
+                    OWNER REMOVED
+                  </span>
+                }
+              </div>
+              <div class="queue-sub-meta">
+                {{ job.fileName }}
+                @if (job.fileSizeMb && job.fileSizeMb !== '') {
+                  ({{ job.fileSizeMb }} MB)
+                }
+                &middot; Submitted by <strong>{{ job.submittedBy }}</strong> &middot; {{ job.createdAtUtc | date:'MMM d, h:mm a' }}
+              </div>
+            </div>
+
+            <div class="queue-card-actions">
+              @if (job.status === 'completed' && job.proofId) {
+                <button
+                  type="button"
+                  class="toolbar-btn primary"
+                  data-tooltip="Open the saved corrections for this job."
+                  (click)="state.openCompletedQueueProof(job)"
+                >
+                  View Proof
+                </button>
+              } @else if (state.isQueueJobRetryable(job)) {
+                <button
+                  type="button"
+                  class="toolbar-btn danger"
+                  data-tooltip="Send this job back to the worker queue."
+                  [disabled]="!state.canRunProofs() || state.retryingQueueIds().has(job.id)"
+                  (click)="state.retryQueueJob(job.id, true)"
+                >
+                  {{ state.retryingQueueIds().has(job.id) ? 'Retrying…' : 'Retry' }}
+                </button>
+              } @else {
+                <span class="status-badge progress">{{ job.stageLabel }}</span>
+              }
+
+              @if (state.isAdmin()) {
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  data-tooltip="Inspect queue health, reassign the owner, or delete the job."
+                  (click)="openJobSettingsModal(job)"
+                >
+                  &#9881; Job Settings
+                </button>
+              }
+            </div>
+          </div>
+
+          <div class="toptal-stepper">
+            <div class="step-node" [class.done]="true">
+              <span class="step-circle">&#10003;</span>
+              <span class="step-text">Queued</span>
+            </div>
+            <div class="step-line" [class.done]="job.status !== 'queued'"></div>
+
+            <div
+              class="step-node"
+              [class.active]="job.status === 'splitting'"
+              [class.done]="['analyzing', 'completed'].includes(job.status)"
+            >
+              <span class="step-circle">2</span>
+              <span class="step-text">Splitting Pages</span>
+            </div>
+            <div class="step-line" [class.done]="['analyzing', 'completed'].includes(job.status)"></div>
+
+            <div
+              class="step-node"
+              [class.active]="job.status === 'analyzing'"
+              [class.done]="job.status === 'completed'"
+              [class.error]="job.status === 'failed'"
+            >
+              <span class="step-circle">3</span>
+              <span class="step-text">AI Review</span>
+            </div>
+            <div class="step-line" [class.done]="job.status === 'completed'"></div>
+
+            <div class="step-node" [class.done]="job.status === 'completed'" [class.error]="job.status === 'failed'">
+              <span class="step-circle">{{ job.status === 'failed' ? '!' : '4' }}</span>
+              <span class="step-text">{{ job.status === 'failed' ? 'Failed' : 'Ready' }}</span>
+            </div>
+          </div>
+
+          @if (job.errorMessage) {
+            <div class="queue-error-banner">{{ job.errorMessage }}</div>
+          }
+        </div>
+      } @empty {
+        <div class="dashboard-panel">
+          <p class="empty-state-text">No queue jobs match the selected filter.</p>
+        </div>
+      }
+    </div>
+  </div>
+
+  <div class="queue-section-block">
+    <div class="queue-section-header queue-history-header">
+      <h3 #queueHistoryHeading tabindex="-1">History ({{ visibleHistoryJobs.length }})</h3>
+      <div class="history-controls-row">
+        <button type="button" class="toolbar-btn" data-tooltip="Select all jobs in the visible history list." (click)="selectAllVisibleHistory()">Select All</button>
+        <button type="button" class="toolbar-btn" data-tooltip="Select your jobs in the visible history list." (click)="selectMyHistoryJobs()">My Jobs</button>
+        @if (state.selectedProofIds().length > 0) {
+          <button type="button" class="toolbar-btn" data-tooltip="Clear the selection without deleting any proofs." (click)="clearHistorySelection()">Clear ({{ state.selectedProofIds().length }})</button>
+        }
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-user', label: historyFilterUser() || 'All Users', name: 'History user',
+          description: 'Show saved proofs submitted by a specific user.'
+        }" />
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-type', label: historyFilterMode || 'All Job Types', name: 'History job type',
+          description: 'Show saved proofs of a specific job type.'
+        }" />
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-client', label: historyFilterClient || 'All Clients', name: 'History client',
+          description: 'Show saved proofs for a specific client.'
+        }" />
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-size', label: 'Show: ' + (state.historyPageSize() || 'All'), name: 'History page size',
+          description: 'Choose how many matching proofs to show.'
+        }" />
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-sort', label: 'Sort: ' + historySortLabel(), name: 'Sort proof history',
+          description: 'Sort history by date, percentage fixed, or number of fixes remaining.'
+        }" />
+        <button
+          type="button"
+          class="toolbar-btn history-needs-fixes"
+          [attr.aria-pressed]="state.historyNeedsFixes()"
+          (click)="state.historyNeedsFixes.set(!state.historyNeedsFixes())"
+        >
+          Needs fixes
+        </button>
+        <ng-container *ngTemplateOutlet="searchableMenu; context: {
+          id: 'history-export', label: 'Export', description: 'Download a history CSV or print a proof report.', disabled: !historyExportRows.length
+        }" />
+        @if (state.isAdmin() && state.selectedProofIds().length > 0) {
+          <button type="button" class="toolbar-btn danger" data-tooltip="Delete the selected saved proofs." (click)="state.deleteSelectedProofs()">
+            Delete Selected ({{ state.selectedProofIds().length }})
+          </button>
+        }
+      </div>
+    </div>
+
+    <div class="history-list" [appReorderMotion]="state.animationsEnabled()">
+      @for (item of visibleHistoryJobs; track item.id) {
+        <div
+          class="history-card selectable-history-card"
+          data-motion-item
+          animate.enter="proof-item-enter"
+          [class.selected-history-card]="state.selectedProofIds().includes(item.id)"
+          (click)="state.toggleProofSelection(item.id)"
+        >
+          <div class="history-header-row queue-history-row">
+            <div class="history-card-main">
+              <div class="queue-title-row">
+                <strong>{{ item.projectName || item.fileName || 'Untitled Proof' }}</strong>
+                @if (item.jobNumber) {
+                  <span class="role-chip">Job #{{ item.jobNumber }}</span>
+                }
+                @if (item.mode || item.proofMode) {
+                  <span class="mode-status-tag">{{ item.mode || item.proofMode }}</span>
+                }
+                @if (item.fileSizeMb && item.fileSizeMb !== '') {
+                  <span class="file-size-badge">{{ item.fileSizeMb }} MB</span>
+                }
+                @let badge = completionBadge(item);
+                <span class="status-badge" [ngClass]="badge">
+                  @if (badge === 'done') {
+                    DONE
+                  } @else {
+                    {{ item.fixedCount ?? 0 }}/{{ item.totalCount ?? 0 }} fixed
+                  }
+                </span>
+              </div>
+              <div class="queue-sub-meta">
+                @if (item.fileName && item.fileName !== item.projectName) {
+                  <span>{{ item.fileName }} &middot; </span>
+                }
+                <span>{{ item.clientName }}</span>
+                &middot; Submitted by <strong>{{ item.createdByUser }}</strong>
+                @if (item.createdAtUtc) {
+                  &middot; {{ item.createdAtUtc | date:'MMM d, y, h:mm a' }}
+                }
+                @if (getHistoryDurationLabel(item); as durLabel) {
+                  &middot; Completed in <strong>{{ durLabel }}</strong>
+                } @else if (item.completedAtUtc) {
+                  &middot; Completed {{ item.completedAtUtc | date:'h:mm a' }}
+                }
+              </div>
+            </div>
+            <div class="queue-card-actions history-row-actions" (click)="$event.stopPropagation()">
+              @if (state.isAdmin()) {
+                <button type="button" class="toolbar-btn" data-tooltip="Open job settings." (click)="openHistorySettings(item, $event)">
+                  &#9881; Settings
+                </button>
+              }
+              <button type="button" class="toolbar-btn primary" data-tooltip="Open this proof’s corrections in the Workbench." (click)="openHistoryInWorkspace(item, $event)">
+                View Proof &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+      } @empty {
+        <div class="empty-queue-note">No proof history entries match the current filter.</div>
+      }
+    </div>
+  </div>
+
+  <!-- ADMIN JOB SETTINGS POP-UP MODAL -->
+  @if (state.isAdmin() && state.editingQueueJob(); as targetJob) {
+    <div class="modal-backdrop" (click)="closeJobSettingsModal()">
+      <div class="admin-modal-card" animate.enter="proof-dialog-enter" (click)="$event.stopPropagation()">
+        <div class="panel-header">
+          <div>
+            <h3>Job Settings &amp; Ownership</h3>
+            <span class="panel-sub">{{ targetJob.projectName || targetJob.fileName }}</span>
+          </div>
+          <button type="button" class="dismiss-warn-btn" (click)="closeJobSettingsModal()">&times;</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="modal-meta-grid">
+            <div><span class="kpi-label">JOB NUMBER</span><strong>#{{ targetJob.jobNumber || 'Pending' }}</strong></div>
+            <div><span class="kpi-label">CURRENT OWNER</span><strong>{{ targetJob.submittedBy }}</strong></div>
+            <div>
+              <span class="kpi-label">QUEUE HEALTH</span>
+              @if (state.getJobStalledMinutes(targetJob); as stalledMins) {
+                <strong class="job-health-stalled">Stalled ({{ stalledMins }}m)</strong>
+              } @else {
+                <strong class="job-health-normal">{{ targetJob.stageLabel }} ({{ state.getJobElapsedLabel(targetJob) }})</strong>
+              }
+            </div>
+          </div>
+
+          <label class="search-field-label" style="margin-top: 1rem;">Reassign Job Owner To</label>
+          <div class="custom-combobox full-width">
+            <div class="combobox-input-wrap" [class.open]="state.openDropdownId() === 'reassign-user'">
+              <svg class="combobox-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                class="combobox-input"
+                aria-label="Search new job owner"
+                [placeholder]="selectedReassignUserDisplay()"
+                [ngModel]="reassignSearchQuery()"
+                (ngModelChange)="onReassignSearch($event)"
+                (focus)="openDropdown('reassign-user')"
+                (keydown)="onReassignKeydown($event)"
+              />
+              <button
+                type="button"
+                class="combobox-caret-btn"
+                tabindex="-1"
+                aria-label="Toggle active users"
+                (click)="toggleDropdown('reassign-user')"
+              >
+                &#9662;
+              </button>
+            </div>
+
+            @if (state.openDropdownId() === 'reassign-user') {
+              <div class="combobox-menu" role="listbox">
+                @for (u of filteredReassignUsers(); track u.id) {
+                  <button
+                    type="button"
+                    class="combobox-option"
+                    [class.selected]="state.reassignTargetUserId() === u.id"
+                    [class.highlighted]="highlightedReassignIdx() === $index"
+                    (mouseenter)="highlightedReassignIdx.set($index)"
+                    (click)="pickReassignUser(u)"
+                  >
+                    <span class="option-primary-label">{{ u.name }}</span>
+                    <span class="role-chip">{{ u.role }}</span>
+                  </button>
+                } @empty {
+                  <div class="combobox-empty">No active user matches "{{ reassignSearchQuery() }}"</div>
+                }
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="modal-footer" style="justify-content: space-between;">
+          <button
+            type="button"
+            class="toolbar-btn danger"
+            (click)="deleteEditingQueueJob()"
+          >
+            {{ targetJob.id.startsWith('hist-') ? 'Delete Proof' : 'Delete Job' }}
+          </button>
+          <div style="display: flex; gap: 0.55rem;">
+            <button type="button" class="toolbar-btn" (click)="closeJobSettingsModal()">Cancel</button>
+            <button
+              type="button"
+              class="toolbar-btn primary"
+              [disabled]="!state.reassignTargetUserId()"
+              (click)="confirmJobOwnerReassignment()"
+            >
+              Save Owner Change
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <ng-template #searchableMenu let-id="id" let-label="label" let-name="name" let-description="description" let-disabled="disabled">
+    @let open = state.openDropdownId() === id;
+    <div class="custom-combobox output-combobox" (focusout)="onOutputFocusOut($event, id)">
+      <button
+        type="button"
+        class="toolbar-btn"
+        [id]="id + '-trigger'"
+        [attr.data-tooltip]="description"
+        [attr.aria-description]="description"
+        [attr.aria-expanded]="open"
+        [attr.aria-controls]="open ? id + '-popup' : null"
+        [attr.aria-label]="name ? name + ': ' + label : null"
+        [disabled]="!!disabled"
+        (click)="openSearchableMenu(id)"
+        (keydown.arrowdown)="$event.preventDefault(); $event.stopPropagation(); openSearchableMenu(id)"
+      >
+        {{ label }} <span aria-hidden="true">&#9662;</span>
+      </button>
+      @if (open) {
+        @let options = menuOptions(id);
+        <div class="combobox-menu output-menu" [id]="id + '-popup'" [style.left.px]="outputOffset()">
+          <div class="combobox-input-wrap open">
+            <input
+              class="combobox-input"
+              type="text"
+              role="combobox"
+              [id]="id + '-search'"
+              [attr.aria-label]="'Search ' + (name || label) + ' options'"
+              aria-expanded="true"
+              [attr.aria-controls]="id + '-options'"
+              [attr.aria-activedescendant]="options[outputHighlight()] ? id + '-option-' + outputHighlight() : null"
+              placeholder="Search options…"
+              [ngModel]="outputSearch()"
+              (ngModelChange)="outputSearch.set($event); outputHighlight.set(0)"
+              (keydown)="onOutputKeydown($event, id, options)"
+            />
+          </div>
+          <div role="listbox" [id]="id + '-options'" [attr.aria-label]="(name || label) + ' options'">
+            @for (option of options; track option.id) {
+              <button
+                type="button"
+                role="option"
+                tabindex="-1"
+                class="combobox-option"
+                [id]="id + '-option-' + $index"
+                [class.highlighted]="outputHighlight() === $index"
+                [attr.aria-selected]="option.selected ?? (outputHighlight() === $index)"
+                (mouseenter)="outputHighlight.set($index)"
+                (click)="chooseOutput(id, option)"
+              >
+                <span>{{ option.label }}</span>
+                @if (option.description) {
+                  <small>{{ option.description }}</small>
+                }
+              </button>
+            } @empty {
+              <div class="combobox-empty">No matching options.</div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </ng-template>
+</section>

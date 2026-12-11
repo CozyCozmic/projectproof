@@ -2,7 +2,7 @@
 /* ==========================================================================
    1. ROOT HOST & PAGE SHELL
    ========================================================================== */
-:host {
+app-proof-desk {
   display: block;
   min-height: 100vh;
   background-color: #0d1117;
@@ -704,10 +704,16 @@
 }
 
 .status-badge {
-  font-size: 0.65rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 0.72rem;
   font-weight: 700;
-  padding: 0.12rem 0.45rem;
-  border-radius: 4px;
+  line-height: 1.2;
+  padding: 0.24rem 0.6rem;
+  border-radius: 6px;
 }
 
 .status-badge.done {
@@ -915,9 +921,19 @@
 
 .sheet-toolbar {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 1rem;
+}
+
+.sheet-toolbar progress {
+  width: 6rem;
+  accent-color: #58a6ff;
+}
+
+.sheet-delete-btn {
+  margin-left: auto;
 }
 
 .toolbar-btn {
@@ -1033,11 +1049,17 @@
 }
 
 .col-copy {
-  width: 4.25rem;
+  width: 5.5rem;
 }
 
 .copy-row-btn {
-  padding-inline: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 4.35rem;
+  padding-inline: 0.45rem;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -2664,4 +2686,408 @@ input[type="number"]::-webkit-inner-spin-button {
   background: rgba(88, 166, 255, 0.28);
   box-shadow: inset 0 0 0 2px #58a6ff;
   border-radius: 4px;
+}
+
+/* ==========================================================================
+   USER DASHBOARD (DEFAULT LANDING VIEW)
+   ========================================================================== */
+.user-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.user-dash-top-grid {
+  display: grid;
+  grid-template-columns: minmax(310px, 380px) minmax(0, 1fr);
+  gap: 1.35rem;
+  align-items: stretch;
+}
+
+.dash-live-run-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.85rem 1.2rem;
+}
+
+.dash-live-run-info {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.dash-live-spinner {
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.dash-live-spinner::before {
+  border-width: 2.5px;
+}
+
+.dash-live-spinner img {
+  width: 22px;
+  height: 22px;
+}
+
+.dash-live-run-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.dash-live-run-text strong {
+  font-size: 0.92rem;
+  color: #f0f6fc;
+  overflow-wrap: anywhere;
+}
+
+.dash-live-stages {
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+.user-launcher-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.user-launcher-panel .panel-header {
+  margin-bottom: 0.25rem;
+}
+
+.user-launcher-panel h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #f0f6fc;
+}
+
+.upload-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.upload-launcher.compact .upload-card {
+  padding: 1.1rem 1rem;
+}
+
+.launcher-live-status {
+  margin-top: 0.25rem;
+  padding: 1.15rem 1rem;
+  border-radius: 10px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+}
+
+.user-telemetry-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.user-kpi-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+
+.user-kpi-track {
+  margin-top: 0.55rem;
+}
+
+.token-compare-bar {
+  margin-top: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.token-compare-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #21262d;
+  overflow: hidden;
+}
+
+.token-compare-fill {
+  height: 100%;
+  min-width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #58a6ff, #3fb950);
+  transition: width 220ms ease;
+}
+
+.token-compare-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: #8b949e;
+}
+
+.user-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(240px, 1fr);
+  gap: 1.25rem;
+  align-items: stretch;
+  flex: 1 1 auto;
+}
+
+.user-activity-panel,
+.user-breakdown-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.compact-pills {
+  flex-wrap: wrap;
+}
+
+.svg-activity-wrap {
+  width: 100%;
+  margin-top: 0.35rem;
+}
+
+.activity-svg-chart {
+  width: 100%;
+  height: 175px;
+  display: block;
+  overflow: visible;
+}
+
+.svg-grid-line {
+  stroke: #21262d;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.svg-axis-line {
+  stroke: #30363d;
+  stroke-width: 1;
+}
+
+.svg-axis-label {
+  fill: #8b949e;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.svg-bar-count {
+  fill: #c9d1d9;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.svg-activity-bar {
+  fill: #58a6ff;
+  transition: opacity 150ms ease, fill 150ms ease;
+}
+
+.svg-bar-group:hover .svg-activity-bar {
+  fill: #79c0ff;
+}
+
+.mini-progress-fill.breakdown-danger {
+  background: #f85149;
+}
+
+.mini-progress-fill.breakdown-warning {
+  background: #d29922;
+}
+
+.mini-progress-fill.breakdown-info {
+  background: #58a6ff;
+}
+
+.my-proofs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.my-proofs-header {
+  flex-wrap: wrap;
+  gap: 0.85rem;
+}
+
+.my-proofs-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.my-proofs-search {
+  min-width: 220px;
+}
+
+.my-proofs-table {
+  width: 100%;
+}
+
+.my-proofs-table td:nth-child(5),
+.my-proofs-table td:last-child {
+  white-space: nowrap;
+}
+
+.my-proof-progress-cell {
+  min-width: 140px;
+}
+
+.my-proof-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.my-proof-progress-label {
+  font-size: 0.78rem;
+  color: #8b949e;
+}
+
+/* ==========================================================================
+   FOCUSED PROOF DESK WORKSPACE
+   ========================================================================== */
+.focused-workspace-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  width: 100%;
+}
+
+.desk-compact-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.75rem 1.1rem;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 12px;
+}
+
+.desk-topbar-recent {
+  flex: 1 1 360px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.desk-topbar-recent-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.desk-topbar-recent-row h2 {
+  margin: 0;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8b949e;
+  white-space: nowrap;
+}
+
+.desk-topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.desk-switcher-box {
+  min-width: 240px;
+}
+
+.desk-switcher-menu {
+  min-width: 280px;
+  right: 0;
+  left: auto;
+}
+
+.desk-upload-trigger {
+  white-space: nowrap;
+}
+
+.desk-full-width {
+  width: 100%;
+  max-width: none;
+}
+
+.desk-empty-cta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
+}
+
+.desk-upload-modal {
+  max-width: 500px;
+}
+
+.back-to-top-btn {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid #30363d;
+  background: #161b22;
+  color: #c9d1d9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 950;
+  box-shadow: none;
+  filter: none;
+  transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.back-to-top-btn:hover {
+  transform: scale(1.12);
+  background: #161b22;
+  border-color: #30363d;
+  color: #f0f6fc;
+}
+
+.back-to-top-btn:active {
+  transform: scale(1.04);
+}
+
+@media (max-width: 1080px) {
+  .user-dash-top-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .user-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .user-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .desk-switcher-box {
+    min-width: 180px;
+  }
 }

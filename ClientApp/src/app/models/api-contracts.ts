@@ -65,6 +65,8 @@ export interface ProofSummary {
   timeElapsedMs: number;
   status: 'Done' | 'In Progress';
   fixedCount?: number;
+  mustFixCount?: number;
+  consistencyCount?: number;
   hallucinatedCount?: number;
   clientEscalationCount?: number;
   totalCount?: number;
@@ -72,6 +74,36 @@ export interface ProofSummary {
   inputTokens?: number | null;
   outputTokens?: number | null;
   fileSizeMb?: string | null;
+}
+
+export interface UserDailyActivityPoint {
+  day: string;
+  proofsCount: number;
+  tokensUsed: number;
+  mustFixCount: number;
+  consistencyCount: number;
+  sendToClientCount: number;
+}
+
+export interface UserTelemetrySummary {
+  userId: string;
+  userProofsCount: number;
+  companyProofsCount: number;
+  userTotalItems: number;
+  userFixedItems: number;
+  userFixCompletionPct: number;
+  userInputTokens: number;
+  userOutputTokens: number;
+  userTotalTokens: number;
+  companyInputTokens: number;
+  companyOutputTokens: number;
+  companyTotalTokens: number;
+  userTokenSharePct: number;
+  mustFixCount: number;
+  consistencyCount: number;
+  sendToClientCount: number;
+  hallucinatedCount: number;
+  dailyActivity: UserDailyActivityPoint[];
 }
 
 export interface ProofDetailResponse {

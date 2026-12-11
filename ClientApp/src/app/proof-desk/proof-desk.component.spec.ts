@@ -1,7 +1,9 @@
-// PURPOSE: Verifies proof navigation, dashboard analytics, queue exports, and corrections-sheet actions.
+// PURPOSE: Verifies routed Proof Desk shell, User Dashboard, Focused Proof Desk, Queue/History, Admin analytics, and guards.
 import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
 import { of, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+import { routes } from '../app.routes';
 import { AppUser, ProofFormat, ProofSummary, QueueJobItem, UserSettingsPayload } from '../models/api-contracts';
 import { ExportService } from '../services/export.service';
 import { ProofApiService } from '../services/proof-api.service';
@@ -9,7 +11,60 @@ import { ProofStateService } from '../services/proof-state.service';
 import { ProofSyncService } from '../services/proof-sync.service';
 import { ProofDeskComponent } from './proof-desk.component';
 
-describe('ProofDeskComponent user activity', () => {
+describe('ProofDeskComponent navigation & admin user activity', () => {
+  it('renders sidebar links in order (Dashboard, Workbench, Queue/History, Admin, User Settings) and enforces adminGuard', async () => {
+    const adminUser: AppUser = {
+      id: 'sam', name: 'Sam', role: 'Admin', active: true,
+      createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 1, inputTokens: 100, outputTokens: 50, itemsChecked: 1,
+    };
+    const proofreader: AppUser = { ...adminUser, id: 'alex', name: 'Alex', role: 'Proofreader' };
+
+    TestBed.configureTestingModule({
+      imports: [ProofDeskComponent],
+      providers: [
+        provideRouter(routes),
+        { provide: ProofApiService, useValue: { getProofs: () => of([]), getQueue: () => of([]), getUsers: () => of([adminUser, proofreader]) } },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
+    vi.spyOn(state, 'init').mockImplementation(() => {});
+    vi.spyOn(state, 'destroy').mockImplementation(() => {});
+    state.users.set([adminUser, proofreader]);
+    state.selectedUserId.set(adminUser.id);
+
+    const fixture = TestBed.createComponent(ProofDeskComponent);
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+
+    const desk: HTMLElement = fixture.nativeElement;
+    const topNavLabels = [...desk.querySelectorAll('.left-sidebar-nav-list .sidebar-nav-btn span:first-child')]
+      .map((el) => el.textContent?.trim());
+    expect(topNavLabels).toEqual(['Dashboard', 'Workbench', 'Queue/History', 'Admin']);
+    const bottomLabels = [...desk.querySelectorAll('.left-sidebar-bottom .sidebar-nav-btn span:first-child')]
+      .map((el) => el.textContent?.trim());
+    expect(bottomLabels).toContain('User Settings');
+    expect(desk.querySelector('app-user-dashboard')).not.toBeNull();
+
+    await router.navigateByUrl('/admin');
+    await fixture.whenStable();
+    expect(router.url).toBe('/admin');
+    expect(desk.querySelector('app-admin-dashboard')).not.toBeNull();
+
+    // Switching to non-admin/non-executive hides Admin link and redirects /admin -> /
+    state.selectUser(proofreader.id);
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+    const restrictedNavLabels = [...desk.querySelectorAll('.left-sidebar-nav-list .sidebar-nav-btn span:first-child')]
+      .map((el) => el.textContent?.trim());
+    expect(restrictedNavLabels).toEqual(['Dashboard', 'Workbench', 'Queue/History']);
+
+    await router.navigateByUrl('/admin');
+    await fixture.whenStable();
+    expect(router.url).toBe('/');
+  });
+
   it('opens the selected user’s queue and includes proofs outside the dashboard date range', async () => {
     const recentDate = '2026-11-20T12:00:00Z';
     const otherProof: ProofSummary = {
@@ -51,6 +106,7 @@ describe('ProofDeskComponent user activity', () => {
     TestBed.configureTestingModule({
       imports: [ProofDeskComponent],
       providers: [
+        provideRouter(routes),
         {
           provide: ProofApiService,
           useValue: {
@@ -59,16 +115,16 @@ describe('ProofDeskComponent user activity', () => {
             getProofsByUser: () => scopedHistory,
           },
         },
-        { provide: ProofSyncService, useValue: {} },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
       ],
     });
     const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
     vi.spyOn(state, 'init').mockImplementation(() => {});
     vi.spyOn(state, 'destroy').mockImplementation(() => {});
     state.users.set([sam, { ...sam, id: 'alex', name: 'Alex', role: 'Proofreader' }]);
     state.selectedUserId.set(sam.id);
     state.hideOtherUsersProofs.set(true);
-    state.setView('dashboard');
     state.loadUserHistory();
     state.dateFrom.set('2026-11-01');
     state.proofHistory.set([otherProof, recentProof]);
@@ -79,8 +135,7 @@ describe('ProofDeskComponent user activity', () => {
     state.selectedProofIds.set([otherProof.id]);
 
     const fixture = TestBed.createComponent(ProofDeskComponent);
-    fixture.componentInstance.historyFilterClient = 'stale client';
-    fixture.componentInstance.historyFilterMode = 'compare';
+    await router.navigateByUrl('/admin');
     await fixture.whenStable();
 
     const desk: HTMLElement = fixture.nativeElement;
@@ -164,16 +219,18 @@ describe('ProofDeskComponent user activity', () => {
     TestBed.configureTestingModule({
       imports: [ProofDeskComponent],
       providers: [
+        provideRouter(routes),
         { provide: ProofApiService, useValue: {
           getProofs: () => of([firstProof, secondProof, olderProof]),
           getQueue: () => of(jobs),
           getProofById,
           retryQueueJob,
         } },
-        { provide: ProofSyncService, useValue: {} },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
       ],
     });
     const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
     vi.spyOn(state, 'init').mockImplementation(() => {});
     vi.spyOn(state, 'destroy').mockImplementation(() => {});
     state.stalledThresholdMinutes.set(5);
@@ -181,10 +238,13 @@ describe('ProofDeskComponent user activity', () => {
     state.timezoneId.set('America/Los_Angeles');
     state.dateFrom.set('2026-12-02');
     state.dateTo.set('2026-12-02');
-    state.setView('dashboard');
 
     const fixture = TestBed.createComponent(ProofDeskComponent);
+    await router.navigateByUrl('/admin');
+    state.loadHistory();
+    state.fetchBackendQueue();
     await fixture.whenStable();
+
     const desk: HTMLElement = fixture.nativeElement;
     expect(desk.querySelectorAll('.bar-col')).toHaveLength(1);
     expect(desk.querySelector('.bar-col')?.textContent).toMatch(/2\s*Dec 2/);
@@ -208,7 +268,110 @@ describe('ProofDeskComponent user activity', () => {
     escalation!.click();
     await fixture.whenStable();
     expect(state.activeView()).toBe('workspace');
+    expect(router.url).toBe(`/proof-desk/${olderProof.id}`);
     expect(getProofById).toHaveBeenCalledWith(state.apiEndpoint(), olderProof.id);
+  });
+});
+
+describe('UserDashboardComponent & Focused ProofDeskWorkspaceComponent', () => {
+  it('shows personal stats, token comparison, SVG chart, and only current user proofs on /', async () => {
+    const alex: AppUser = {
+      id: 'alex', name: 'Alex', role: 'Proofreader', active: true,
+      createdAtUtc: '2026-12-01T00:00:00Z', proofsRun: 2, inputTokens: 5000, outputTokens: 1000, itemsChecked: 3,
+    };
+    const sam: AppUser = { ...alex, id: 'sam', name: 'Sam', role: 'Admin' };
+    const alexOpen: ProofSummary = {
+      id: '21', jobNumber: '201', clientName: 'Bistro', projectName: 'Alex Open Menu',
+      submittingUserId: 'alex', createdByUser: 'Alex', createdAtUtc: '2026-12-05T12:00:00Z',
+      timeElapsedMs: 12000, status: 'In Progress', fixedCount: 1, totalCount: 4,
+      mustFixCount: 3, consistencyCount: 1, clientEscalationCount: 1,
+      inputTokens: 4000, outputTokens: 1000,
+    };
+    const alexDone: ProofSummary = {
+      id: '22', jobNumber: '202', clientName: 'Cafe', projectName: 'Alex Done Menu',
+      submittingUserId: 'alex', createdByUser: 'Alex', createdAtUtc: '2026-12-06T12:00:00Z',
+      timeElapsedMs: 10000, status: 'Done', fixedCount: 2, totalCount: 2,
+      mustFixCount: 2, consistencyCount: 0, clientEscalationCount: 0,
+      inputTokens: 2000, outputTokens: 500,
+    };
+    const samProof: ProofSummary = {
+      id: '23', jobNumber: '203', clientName: 'Grill', projectName: 'Sam Secret Menu',
+      submittingUserId: 'sam', createdByUser: 'Sam', createdAtUtc: '2026-12-06T14:00:00Z',
+      timeElapsedMs: 10000, status: 'In Progress', fixedCount: 0, totalCount: 5,
+      inputTokens: 10000, outputTokens: 2500,
+    };
+    const detailResult: ProofFormat = {
+      job: '201', client: 'Bistro', project: 'Alex Open Menu', proof: '1',
+      mustFix: [], consistency: [], clientReview: [], coverPage: [], checked: '',
+    };
+    const getProofById = vi.fn(() => of({ id: alexOpen.id, createdAtUtc: alexOpen.createdAtUtc, result: detailResult }));
+
+    TestBed.configureTestingModule({
+      imports: [ProofDeskComponent],
+      providers: [
+        provideRouter(routes),
+        {
+          provide: ProofApiService,
+          useValue: {
+            getProofs: () => of([alexOpen, alexDone, samProof]),
+            getProofById,
+          },
+        },
+        { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
+    vi.spyOn(state, 'init').mockImplementation(() => {});
+    vi.spyOn(state, 'destroy').mockImplementation(() => {});
+    state.users.set([alex, sam]);
+    state.selectedUserId.set(alex.id);
+    state.userTelemetryRange.set('all');
+    state.proofHistory.set([alexOpen, alexDone, samProof]);
+
+    const fixture = TestBed.createComponent(ProofDeskComponent);
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+
+    const desk: HTMLElement = fixture.nativeElement;
+    const dashboard = desk.querySelector('app-user-dashboard')!;
+    expect(dashboard).not.toBeNull();
+    expect(dashboard.querySelector('app-proof-upload-launcher')).not.toBeNull();
+    // 7,500 user tokens out of 20,000 company tokens = 37.5%
+    expect(dashboard.textContent).toContain('37.5%');
+    expect(dashboard.textContent).toContain('7,500');
+    expect(dashboard.textContent).toContain('20,000');
+    // Fix completion: 3 / 6 = 50%
+    expect(dashboard.textContent).toContain('50%');
+    expect(dashboard.querySelectorAll('.svg-activity-bar')).toHaveLength(2);
+    // Only Alex's proofs appear in My Proofs table
+    const myProofsText = dashboard.querySelector('.my-proofs-table')?.textContent ?? '';
+    expect(myProofsText).toContain('Alex Open Menu');
+    expect(myProofsText).toContain('Alex Done Menu');
+    expect(myProofsText).not.toContain('Sam Secret Menu');
+
+    // Filter to Needs fixes and verify status badges do not wrap across lines
+    const statusBadge = dashboard.querySelector('.my-proofs-table .status-badge')!;
+    expect(getComputedStyle(statusBadge).whiteSpace).toBe('nowrap');
+    const needsFixesBtn = [...dashboard.querySelectorAll('.my-proofs-controls button')]
+      .find((b) => b.textContent?.includes('Needs fixes')) as HTMLButtonElement;
+    needsFixesBtn.click();
+    await fixture.whenStable();
+    expect(dashboard.querySelector('.my-proofs-table')?.textContent).toContain('Alex Open Menu');
+    expect(dashboard.querySelector('.my-proofs-table')?.textContent).not.toContain('Alex Done Menu');
+
+    // Open in Proof Desk navigates to /proof-desk/:id
+    const openBtn = dashboard.querySelector<HTMLButtonElement>('.my-proofs-table .toolbar-btn.primary')!;
+    openBtn.click();
+    await fixture.whenStable();
+    expect(router.url).toBe(`/proof-desk/${alexOpen.id}`);
+    expect(getProofById).toHaveBeenCalledWith(state.apiEndpoint(), alexOpen.id);
+    // Focused Proof Desk has no inline dropzone/history sidebar and opens + Upload Proof modal on click
+    const workspace = desk.querySelector('app-proof-desk-workspace')!;
+    expect(workspace.querySelector('aside.sidebar')).toBeNull();
+    workspace.querySelector<HTMLButtonElement>('.desk-upload-trigger')!.click();
+    await fixture.whenStable();
+    expect(workspace.querySelector('.desk-upload-modal app-proof-upload-launcher')).not.toBeNull();
   });
 });
 
@@ -227,18 +390,21 @@ describe('ProofDeskComponent output and checklist controls', () => {
     consistency: [], clientReview: ['Review prices.'], coverPage: [], checked: '',
   };
 
-  function createDesk(apiMocks = {}) {
+  async function createDesk(apiMocks = {}, initialUrl = '/proof-desk') {
     TestBed.configureTestingModule({
       imports: [ProofDeskComponent],
       providers: [
+        provideRouter(routes),
         { provide: ProofApiService, useValue: apiMocks },
         { provide: ProofSyncService, useValue: { disconnect: vi.fn() } },
       ],
     });
     const state = TestBed.inject(ProofStateService);
+    const router = TestBed.inject(Router);
     vi.spyOn(state, 'init').mockImplementation(() => {});
     const fixture = TestBed.createComponent(ProofDeskComponent);
-    return { fixture, state, desk: fixture.nativeElement as HTMLElement };
+    await router.navigateByUrl(initialUrl);
+    return { fixture, state, router, desk: fixture.nativeElement as HTMLElement };
   }
 
   it('defaults to Platinum Feel and saves Platinum Dark only for the selected profile', async () => {
@@ -259,7 +425,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
       settings.theme = payload.theme;
       return of(undefined);
     });
-    const { fixture, state, desk } = createDesk({ getUserSettings, saveUserSettings, getUsers: () => of([alex, sam]) });
+    const { fixture, state, desk } = await createDesk({ getUserSettings, saveUserSettings, getUsers: () => of([alex, sam]) });
     const savedProfile = localStorage.getItem('pd_active_user_id');
     state.selectedUserId.set(alex.id);
     state.loadUsersFromBackend();
@@ -283,13 +449,13 @@ describe('ProofDeskComponent output and checklist controls', () => {
 
     try {
       expect(desk.getAttribute('data-theme')).toBe('platinum-feel');
-      await clickButton('Settings');
+      await clickButton('User Settings');
       await previewTheme('claude-spired');
       await clickButton('Cancel');
       expect(desk.getAttribute('data-theme')).toBe('platinum-feel');
       expect(saveUserSettings).not.toHaveBeenCalled();
 
-      await clickButton('Settings');
+      await clickButton('User Settings');
       await previewTheme('platinum-dark');
       await clickButton('Save Settings');
       expect(saveUserSettings).toHaveBeenCalledWith(state.apiEndpoint(), alex.id,
@@ -316,7 +482,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
     const previous = localStorage.getItem(key);
     localStorage.removeItem(key);
     try {
-      const { fixture, desk } = createDesk();
+      const { fixture, state, desk } = await createDesk();
       await fixture.whenStable();
       fixture.componentInstance.openUserSettingsModal();
       await fixture.whenStable();
@@ -330,7 +496,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
       motion.click();
       await fixture.whenStable();
       expect(desk.classList.contains('motion-off')).toBe(false);
-      fixture.componentInstance.prefersReducedMotion.set(true);
+      state.prefersReducedMotion.set(true);
       await fixture.whenStable();
       expect(motion.disabled).toBe(true);
       expect(desk.classList.contains('motion-off')).toBe(true);
@@ -341,9 +507,8 @@ describe('ProofDeskComponent output and checklist controls', () => {
     }
   });
 
-  it('searches the history filters and sorts completion across both history views', async () => {
-    const { fixture, state, desk } = createDesk();
-    state.activeView.set('queue');
+  it('searches the history filters and sorts completion on the Queue/History route', async () => {
+    const { fixture, state, desk } = await createDesk({}, '/proof-queue');
     const users: AppUser[] = [{
       id: 'alex', name: 'Alex', role: 'Admin', active: true, createdAtUtc: proof.createdAtUtc,
       proofsRun: 0, inputTokens: 0, outputTokens: 0, itemsChecked: 0,
@@ -407,17 +572,12 @@ describe('ProofDeskComponent output and checklist controls', () => {
     await select('history-client', 'all clients');
     expect(await select('history-sort', 'high to low')).toContain('Completion: high to low');
     expect(desk.querySelector('.queue-screen .history-list .status-badge')?.classList).toContain('done');
-
-    state.activeView.set('workspace');
-    await fixture.whenStable();
-    expect(desk.querySelector('#history-sort-trigger')?.textContent).toContain('Completion: high to low');
-    expect(desk.querySelector('.sidebar .history-list .status-badge')?.classList).toContain('done');
     expect(await select('history-sort', 'low to high')).toContain('Completion: low to high');
-    expect(desk.querySelector('.sidebar .history-list .status-badge')?.classList).toContain('completion-low');
+    expect(desk.querySelector('.queue-screen .history-list .status-badge')?.classList).toContain('completion-low');
   });
 
   it('runs all four corrections-sheet exports from a single menu', async () => {
-    const { fixture, state, desk } = createDesk();
+    const { fixture, state, desk } = await createDesk();
     state.activeProofId.set(proof.id);
     state.proofResult.set(result);
     const exporter = TestBed.inject(ExportService);
@@ -455,8 +615,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
     const other = { ...proof, id: '11', projectName: 'Other Menu' };
     const detail = new Subject<{ id: string; result: ProofFormat; createdAtUtc: string }>();
     const getProofById = vi.fn(() => detail);
-    const { fixture, state, desk } = createDesk({ getProofById });
-    state.activeView.set('queue');
+    const { fixture, state, desk } = await createDesk({ getProofById }, '/proof-queue');
     state.proofHistory.set([other, proof]);
     state.selectedProofIds.set([proof.id]);
     state.activeProofId.set(other.id);
@@ -509,7 +668,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
   });
 
   it('hides only Done rows, preserves row numbers and progress, and copies the whole sheet in each format', async () => {
-    const { fixture, state, desk } = createDesk();
+    const { fixture, state, desk } = await createDesk();
     state.activeProofId.set(proof.id);
     state.proofResult.set(result);
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -565,7 +724,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
 
   it('toggles the highlighted checkbox with Space after arrow navigation from outside the sheet', async () => {
     const patchProofItem = vi.fn(() => of(undefined));
-    const { fixture, state, desk } = createDesk({ patchProofItem, getProofs: () => of([]) });
+    const { fixture, state, desk } = await createDesk({ patchProofItem, getProofs: () => of([]) });
     state.activeProofId.set(proof.id);
     state.proofResult.set(result);
     await fixture.whenStable();
@@ -596,7 +755,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
   });
 
   it('asks before resetting the saved proof', async () => {
-    const { fixture, state, desk } = createDesk();
+    const { fixture, state, desk } = await createDesk();
     state.activeProofId.set(proof.id);
     state.proofResult.set(result);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -617,7 +776,7 @@ describe('ProofDeskComponent output and checklist controls', () => {
   });
 
   it('shows tooltips only after 500 ms and cancels quick passes and pending tooltips', async () => {
-    const { fixture, state, desk } = createDesk();
+    const { fixture, state, desk } = await createDesk();
     state.activeProofId.set(proof.id);
     state.proofResult.set(result);
     await fixture.whenStable();

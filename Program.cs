@@ -68,4 +68,6 @@ app.MapUserEndpoints();
 //register all /api/changelog endpoints
 app.MapChangelogEndpoints();
 
+app.MapFallbackToFile("index.html");
+
 app.Run();
