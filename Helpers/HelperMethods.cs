@@ -17,11 +17,25 @@ public static class HelperMethods
     public static string? FormatBytesToMb(long? bytes) =>
         bytes.HasValue && bytes.Value > 0 ? (bytes.Value / 1024.0 / 1024.0).ToString("0.00") : null;
 
-    private static (string CheckedSummary, List<string> MustFixWhys, List<string> ConsistencyWhys) ReadProofNotes(ProofRun run)
+    private sealed record ProofRunNotes(
+        string CheckedSummary,
+        List<string> MustFixWhys,
+        List<string> ConsistencyWhys,
+        string? Provider,
+        string? ModelId,
+        decimal? InputCostPerMillion,
+        decimal? OutputCostPerMillion
+    );
+
+    private static ProofRunNotes ReadProofNotes(ProofRun run)
     {
         string checkedSummary = "";
         List<string> mustFixWhys = [];
         List<string> consistencyWhys = [];
+        string? provider = null;
+        string? modelId = null;
+        decimal? inputCostPerMillion = null;
+        decimal? outputCostPerMillion = null;
 
         if (!string.IsNullOrWhiteSpace(run.VerifiedTermsJson))
         {
@@ -37,11 +51,22 @@ public static class HelperMethods
                     if (wm.TryGetProperty("consistency", out var co))
                         consistencyWhys = co.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
                 }
+                if (doc.RootElement.TryGetProperty("modelTelemetry", out var mt) && mt.ValueKind == JsonValueKind.Object)
+                {
+                    if (mt.TryGetProperty("provider", out var pr))
+                        provider = pr.GetString();
+                    if (mt.TryGetProperty("modelId", out var mid))
+                        modelId = mid.GetString();
+                    if (mt.TryGetProperty("inputCostPerMillion", out var ic) && ic.TryGetDecimal(out var icVal))
+                        inputCostPerMillion = icVal;
+                    if (mt.TryGetProperty("outputCostPerMillion", out var oc) && oc.TryGetDecimal(out var ocVal))
+                        outputCostPerMillion = ocVal;
+                }
             }
             catch { }
         }
 
-        return (checkedSummary, mustFixWhys, consistencyWhys);
+        return new ProofRunNotes(checkedSummary, mustFixWhys, consistencyWhys, provider, modelId, inputCostPerMillion, outputCostPerMillion);
     }
 
     public static object MapProofSummary(ProofRun run)
@@ -79,7 +104,11 @@ public static class HelperMethods
             totalCount = items.Count,
             issueCategories,
             inputTokens = run.InputTokens,
-            outputTokens = run.OutputTokens
+            outputTokens = run.OutputTokens,
+            provider = notes.Provider,
+            modelId = notes.ModelId,
+            inputCostPerMillion = notes.InputCostPerMillion,
+            outputCostPerMillion = notes.OutputCostPerMillion
         };
     }
 
@@ -119,7 +148,10 @@ public static class HelperMethods
 
     public static object MapRunToProofFormat(ProofRun run, List<ProofItem> items)
     {
-        var (checkedSummary, mustFixWhys, consistencyWhys) = ReadProofNotes(run);
+        var notes = ReadProofNotes(run);
+        var checkedSummary = notes.CheckedSummary;
+        var mustFixWhys = notes.MustFixWhys;
+        var consistencyWhys = notes.ConsistencyWhys;
 
         var mustFix = items.Where(i => i.Section == "mustFix").Select((i, idx) => new
         {

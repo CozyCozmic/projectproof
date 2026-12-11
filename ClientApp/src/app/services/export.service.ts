@@ -504,7 +504,7 @@ ${pairEntries}
   downloadDashboardAnalyticsCsv(
     list: ProofSummary[],
     localDateStamp: string,
-    estimateCostFn?: (inputTokens: number, outputTokens: number) => number
+    estimateCostFn?: (inputTokens: number, outputTokens: number, proof?: ProofSummary) => number
   ): void {
     const escape = (val: string) => `"${(val || '').replace(/"/g, '""')}"`;
     const rows = [
@@ -512,7 +512,7 @@ ${pairEntries}
       ...list.map((p) => {
         const inTok = p.inputTokens ?? 0;
         const outTok = p.outputTokens ?? 0;
-        const cost = estimateCostFn ? estimateCostFn(inTok, outTok).toFixed(4) : '0.0000';
+        const cost = estimateCostFn ? estimateCostFn(inTok, outTok, p).toFixed(4) : '0.0000';
         return [
           escape(p.jobNumber),
           escape(p.clientName),

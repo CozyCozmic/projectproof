@@ -137,6 +137,13 @@ public class QueueBackgroundWorker : BackgroundService
                 {
                     mustFix = mustFixItems.Select(m => m.why ?? "").ToList(),
                     consistency = consistencyItems.Select(c => c.why ?? "").ToList()
+                },
+                modelTelemetry = new
+                {
+                    provider = result.provider,
+                    modelId = result.model_id,
+                    inputCostPerMillion = result.input_cost_per_million,
+                    outputCostPerMillion = result.output_cost_per_million
                 }
             });
 

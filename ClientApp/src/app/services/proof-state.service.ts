@@ -363,6 +363,15 @@ export class ProofStateService {
     return (inputTokens / 1_000_000) * rates.inputPerM + (outputTokens / 1_000_000) * rates.outputPerM;
   }
 
+  estimateProofCostUsd(proof: ProofSummary): number {
+    const inTok = proof.inputTokens ?? 0;
+    const outTok = proof.outputTokens ?? 0;
+    if (proof.inputCostPerMillion != null && proof.outputCostPerMillion != null) {
+      return (inTok / 1_000_000) * proof.inputCostPerMillion + (outTok / 1_000_000) * proof.outputCostPerMillion;
+    }
+    return this.estimateTokensCostUsd(inTok, outTok);
+  }
+
   /** Ensures MySQL DATETIME strings without a timezone suffix are parsed as UTC. */
   private ensureUtcIso(ts?: string | null): string {
     if (!ts) return '';
@@ -764,6 +773,27 @@ export class ProofStateService {
     };
   });
 
+  dashboardCostSummary = computed(() => {
+    const models = new Set<string>();
+    for (const proof of this.dashboardFilteredProofs()) {
+      const m = proof.modelId?.trim();
+      if (m) models.add(m);
+    }
+    const distinctModels = [...models];
+    const isMultiModel = distinctModels.length > 1;
+    const activeName = this.activePricingRates().label.split(' (')[0];
+    return {
+      distinctModels,
+      isMultiModel,
+      label: isMultiModel
+        ? 'Factoring tokens & models used'
+        : (distinctModels[0] ?? activeName),
+      tooltip: isMultiModel
+        ? `Models used: ${distinctModels.join(', ')}`
+        : this.activePricingRates().label,
+    };
+  });
+
   dashboardStats = computed(() => {
     const list = this.dashboardFilteredProofs();
     const totalProofs = list.length;
@@ -775,7 +805,7 @@ export class ProofStateService {
     const inputTokens = list.reduce((sum, p) => sum + (p.inputTokens ?? 0), 0);
     const outputTokens = list.reduce((sum, p) => sum + (p.outputTokens ?? 0), 0);
     const totalTokens = inputTokens + outputTokens;
-    const estimatedCostUsd = this.estimateTokensCostUsd(inputTokens, outputTokens);
+    const estimatedCostUsd = list.reduce((sum, p) => sum + this.estimateProofCostUsd(p), 0);
     const timedProofs = list.filter((proof) => proof.timeElapsedMs > 0);
     const costedProofs = list.filter((proof) => proof.inputTokens != null && proof.outputTokens != null);
 
@@ -798,7 +828,7 @@ export class ProofStateService {
         ? timedProofs.reduce((sum, proof) => sum + proof.timeElapsedMs, 0) / timedProofs.length / 1000
         : null,
       averageCostUsd: costedProofs.length
-        ? costedProofs.reduce((sum, proof) => sum + this.estimateTokensCostUsd(proof.inputTokens ?? 0, proof.outputTokens ?? 0), 0) / costedProofs.length
+        ? costedProofs.reduce((sum, proof) => sum + this.estimateProofCostUsd(proof), 0) / costedProofs.length
         : null,
     };
   });
@@ -815,6 +845,7 @@ export class ProofStateService {
         fixed: number;
         inputTokens: number;
         outputTokens: number;
+        estimatedCostUsd: number;
         lastUpload: string;
       }
     >();
@@ -823,6 +854,7 @@ export class ProofStateService {
       const person = item.createdByUser || 'Unassigned';
       const inTok = item.inputTokens ?? 0;
       const outTok = item.outputTokens ?? 0;
+      const itemCost = this.estimateProofCostUsd(item);
       const prev = historyByPerson.get(person);
       if (!prev) {
         historyByPerson.set(person, {
@@ -831,6 +863,7 @@ export class ProofStateService {
           fixed: item.fixedCount ?? 0,
           inputTokens: inTok,
           outputTokens: outTok,
+          estimatedCostUsd: itemCost,
           lastUpload: item.createdAtUtc,
         });
       } else {
@@ -839,6 +872,7 @@ export class ProofStateService {
         prev.fixed += item.fixedCount ?? 0;
         prev.inputTokens += inTok;
         prev.outputTokens += outTok;
+        prev.estimatedCostUsd += itemCost;
         if (new Date(item.createdAtUtc) > new Date(prev.lastUpload)) {
           prev.lastUpload = item.createdAtUtc;
         }
@@ -856,6 +890,7 @@ export class ProofStateService {
         inputTokens: number;
         outputTokens: number;
         tokens: number;
+        estimatedCostUsd: number;
         lastUpload: string;
       }
     >();
@@ -873,6 +908,7 @@ export class ProofStateService {
         inputTokens,
         outputTokens,
         tokens: inputTokens + outputTokens,
+        estimatedCostUsd: hist?.estimatedCostUsd ?? 0,
         lastUpload: hist?.lastUpload ?? u.lastActiveUtc ?? '',
       });
     }
@@ -888,6 +924,7 @@ export class ProofStateService {
           inputTokens: hist.inputTokens,
           outputTokens: hist.outputTokens,
           tokens: hist.inputTokens + hist.outputTokens,
+          estimatedCostUsd: hist.estimatedCostUsd,
           lastUpload: hist.lastUpload,
         });
       }
@@ -900,7 +937,6 @@ export class ProofStateService {
       ...r,
       barPct: Math.round((r.proofs / maxProofs) * 100),
       tickedPct: r.issues > 0 ? Math.round((r.fixed / r.issues) * 100) : 0,
-      estimatedCostUsd: this.estimateTokensCostUsd(r.inputTokens, r.outputTokens),
     }));
   });
 

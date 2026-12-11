@@ -77,6 +77,10 @@ export interface ProofSummary {
   issueCategories?: Record<string, number>;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  provider?: string | null;
+  modelId?: string | null;
+  inputCostPerMillion?: number | null;
+  outputCostPerMillion?: number | null;
   fileSizeMb?: string | null;
 }
 

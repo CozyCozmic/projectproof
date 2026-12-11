@@ -103,8 +103,14 @@
       <div class="kpi-card">
         <span class="kpi-label">TOKENS &amp; EST. COST</span>
         <div class="kpi-value">{{ state.dashboardStats().totalTokens | number }}</div>
-        <span class="kpi-sub">
-          Est. <strong>{{ state.dashboardStats().estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong> ({{ state.activePricingRates().label.split(' (')[0] }})
+        @let costSummary = state.dashboardCostSummary();
+        <span class="kpi-sub" [title]="costSummary.tooltip">
+          Est. <strong>{{ state.dashboardStats().estimatedCostUsd | currency:'USD':'symbol':'1.2-2' }}</strong>
+          @if (costSummary.isMultiModel) {
+            &middot; {{ costSummary.label }}
+          } @else {
+            ({{ costSummary.label }})
+          }
         </span>
       </div>
       <div class="kpi-card">
@@ -129,7 +135,7 @@
           <span>Avg. processing
             <strong>{{ state.dashboardStats().averageProcessingSeconds === null ? '—' : (state.dashboardStats().averageProcessingSeconds | number:'1.0-1') + 's / proof' }}</strong>
           </span>
-          <span [title]="state.activePricingRates().label">Est. cost
+          <span [title]="state.dashboardCostSummary().tooltip">Est. cost
             <strong>{{ state.dashboardStats().averageCostUsd === null ? '—' : (state.dashboardStats().averageCostUsd | currency:'USD':'symbol':'1.2-4') + ' / proof' }}</strong>
           </span>
         </div>
@@ -248,7 +254,13 @@
         </ul>
         <p class="panel-sub">“Other corrections” are proof corrections that didn’t match a named category.</p>
         <p class="panel-sub">Categories are estimated from saved corrections. Items flagged as hallucinated are excluded.</p>
-        <p class="panel-sub">Cost estimates use the selected {{ state.activePricingRates().label.split(' (')[0] }} rates.</p>
+        <p class="panel-sub">
+          @if (state.dashboardCostSummary().isMultiModel) {
+            Cost estimates factor tokens and each model’s configured rates ({{ state.dashboardCostSummary().distinctModels.join(', ') }}).
+          } @else {
+            Cost estimates factor tokens and the selected {{ state.dashboardCostSummary().label }} rates.
+          }
+        </p>
       </section>
     </div>
 

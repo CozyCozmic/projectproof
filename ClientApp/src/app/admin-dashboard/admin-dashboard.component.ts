@@ -525,7 +525,8 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     this.exporter.downloadDashboardAnalyticsCsv(
       this.state.dashboardFilteredProofs(),
       this.state.toLocalDateString(new Date()),
-      (inTok, outTok) => this.state.estimateTokensCostUsd(inTok, outTok)
+      (_inTok, _outTok, proof) =>
+        proof ? this.state.estimateProofCostUsd(proof) : this.state.estimateTokensCostUsd(_inTok, _outTok)
     );
   }
 

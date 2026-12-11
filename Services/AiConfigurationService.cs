@@ -83,6 +83,8 @@ public sealed class AiConfigurationService
                 apiKey,
                 Math.Clamp(active.MaxOutputTokens > 0 ? active.MaxOutputTokens : 16384, 256, 128000),
                 active.Temperature,
+                active.InputCostPerMillion,
+                active.OutputCostPerMillion,
                 _config.ActiveSchemaPresetId,
                 schemaElement,
                 schemaJson

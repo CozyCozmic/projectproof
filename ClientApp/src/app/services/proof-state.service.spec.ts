@@ -917,4 +917,38 @@ describe('ProofStateService personal dashboard telemetry', () => {
     expect(state.maxTokensPerUser()).toBe(250000);
     expect(state.aiConfig()?.connections?.length).toBe(2);
   });
+
+  it('aggregates estimated cost across multiple models used and updates the dashboard cost label', () => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ProofApiService, useValue: {} },
+        { provide: ProofSyncService, useValue: {} },
+      ],
+    });
+    const state = TestBed.inject(ProofStateService);
+    state.dateFrom.set('2026-12-01');
+    state.dateTo.set('2026-12-31');
+    state.timezoneId.set('UTC');
+    state.proofHistory.set([
+      {
+        id: '1', jobNumber: '100', clientName: 'A', projectName: 'Menu 1',
+        createdAtUtc: '2026-12-10T10:00:00Z', createdByUser: 'Sam', timeElapsedMs: 1000, status: 'Done',
+        inputTokens: 1_000_000, outputTokens: 0, modelId: 'claude-sonnet-4-6',
+        inputCostPerMillion: 3, outputCostPerMillion: 15,
+      },
+      {
+        id: '2', jobNumber: '101', clientName: 'B', projectName: 'Menu 2',
+        createdAtUtc: '2026-12-11T10:00:00Z', createdByUser: 'Sam', timeElapsedMs: 1000, status: 'Done',
+        inputTokens: 1_000_000, outputTokens: 1_000_000, modelId: 'gpt-4.1',
+        inputCostPerMillion: 2, outputCostPerMillion: 8,
+      },
+    ]);
+
+    // $3.00 (Sonnet 1M in) + $2.00 + $8.00 (GPT-4.1 1M in + 1M out) = $13.00
+    expect(state.dashboardStats().estimatedCostUsd).toBeCloseTo(13.0, 4);
+    expect(state.dashboardStats().averageCostUsd).toBeCloseTo(6.5, 4);
+    expect(state.personLeaderboard()[0].estimatedCostUsd).toBeCloseTo(13.0, 4);
+    expect(state.dashboardCostSummary().isMultiModel).toBe(true);
+    expect(state.dashboardCostSummary().label).toBe('Factoring tokens & models used');
+  });
 });

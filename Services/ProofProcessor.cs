@@ -87,7 +87,11 @@ public class ProofProcessor
             result_json = extractedJson,
             time_elapsed_ms = stopwatch.ElapsedMilliseconds,
             input_tokens = modelResponse.InputTokens,
-            output_tokens = modelResponse.OutputTokens
+            output_tokens = modelResponse.OutputTokens,
+            provider = runtime.Provider,
+            model_id = runtime.ModelId,
+            input_cost_per_million = runtime.InputCostPerMillion,
+            output_cost_per_million = runtime.OutputCostPerMillion
         };
     }
 

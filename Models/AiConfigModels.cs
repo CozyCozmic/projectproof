@@ -219,6 +219,8 @@ public sealed record AiRuntimeSnapshot(
     string ApiKey,
     int MaxOutputTokens,
     double? Temperature,
+    decimal InputCostPerMillion,
+    decimal OutputCostPerMillion,
     string ActiveSchemaPresetId,
     JsonElement ActiveSchemaElement,
     string ActiveSchemaJson
